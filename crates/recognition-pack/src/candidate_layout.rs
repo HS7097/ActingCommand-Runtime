@@ -3353,7 +3353,7 @@ fn feature_value(
     Ok(match feature.value {
         CandidateFeatureValue::Passed => Some(CandidateFeature::Boolean {
             value: evaluation.passed,
-            confidence,
+            confidence: passed_confidence(evaluation, confidence),
         }),
         CandidateFeatureValue::MeasureMilli => {
             measure_milli(evaluation)?.map(|value| CandidateFeature::Integer { value, confidence })
@@ -3410,6 +3410,18 @@ fn feature_value(
             ));
         }
     })
+}
+
+/// The confidence of a `passed` feature, given `confidence`, the evaluation's own
+/// (`confidence_milli`): a template that did not pass is as sure of its "no" as its score is low,
+/// so it carries 1000 less its score, the score held to 0..=1000 first; every other verdict, a
+/// template's that passed included, carries the evaluation's own.
+fn passed_confidence(evaluation: &TargetEvaluation, confidence: Option<i64>) -> Option<i64> {
+    if matches!(evaluation.kind, TargetKind::Template) && !evaluation.passed {
+        confidence.map(|score| 1000 - score.clamp(0, 1000))
+    } else {
+        confidence
+    }
 }
 
 /// The backend's own confidence in integer milli: the template score, the OCR confidence and
@@ -4975,3 +4987,8 @@ mod gate_503_list_d;
 #[cfg(test)]
 #[path = "gate_506_s5.rs"]
 mod gate_506_s5;
+
+// PASSED-CONF: a template's `passed` feature that did not pass carries 1000 less its score.
+#[cfg(test)]
+#[path = "gate_passed_conf.rs"]
+mod gate_passed_conf;

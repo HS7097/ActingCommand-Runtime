@@ -183,9 +183,11 @@ by identity already reads as no row. A mark says which check stands for which nu
   against the range as every reading is (`out_of_range`), at the confidence the check's
   evaluation gives (a template's score, an OCR result's confidence, an NN target's selected score,
   converted to milli as a feature's is; `confidence_missing` when it gives none), and the mark's
-  text is not read on that frame. The mark's `minimum_confidence_milli` is the floor of its text's
-  read; a check passes by its own declared threshold. Where none passes, the text is read and
-  judged as before.
+  text is not read on that frame. Only a check that passed gives a reading, so a template check's
+  is always its score; the 1000 less its score that a template check that did not pass carries as
+  a card's `passed` feature plays no part here. The mark's `minimum_confidence_milli` is the floor
+  of its text's read; a check passes by its own declared threshold. Where none passes, the text is
+  read and judged as before.
 - **A check that cannot be judged.** A check whose evaluation fails (its region cannot be placed,
   its provider fails) counts as not seen, and the next entry, then the text, is judged: a number
   that is readable is still read, and a number hidden under a stamp the check could not see fails
@@ -1147,7 +1149,7 @@ published just before it, in the same stage (section "How many were passed over"
 | `observed_at_unix_ms` | the device capture time of the viewport the end check passed on |
 | `expires_at_unix_ms` | `observed_at_unix_ms + valid_for_ms` |
 | `ttl_policy` | `{"minimum_ms": valid_for_ms, "maximum_ms": valid_for_ms, "source": "detector_contract"}` |
-| `confidence_milli` | the lowest confidence of the features the rows read that carry one (an identity always does; a `passed` feature of a color or composite target carries none); 1000 for an empty list, whose evidence is its passed start and end checks |
+| `confidence_milli` | the lowest confidence of the features the rows read that carry one (an identity always does; a `passed` feature of a color or composite target carries none); 1000 for an empty list, whose evidence is its passed start and end checks. A `passed` feature whose template did not pass carries how sure its "no" is, 1000 less the template's score ([selection-graph.md](selection-graph.md), "Feature values"), so a column of such misses no longer pulls the record down |
 | `source_detector` | `list_reading:<entry task id>/<operation id>` |
 | `source_snapshot_id` | `run:<run id>/frame:<frame id>/<operation id>`, the frame of the observation time |
 | `schema_version` | `fact.v1` |

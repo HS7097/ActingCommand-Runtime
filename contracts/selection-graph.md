@@ -595,7 +595,9 @@ through `ocr_confidence_milli`, `floor(clamp(confidence, 0, 1) * 1000)`, the one
 resource readings use as well ([resource-readings.md](resource-readings.md)); every other score
 is widened from `f32` to `f64` before it is multiplied. An OCR result without a confidence or an
 NN result without a selected score has no measure and no confidence: its `measure_milli` feature
-is absent and its `confidence` is `null`; no value is defaulted.
+is absent and its `confidence` is `null`; no value is defaulted. A `passed` feature of a template
+that did not pass carries `1000 - clamp(floor(score × 1000), 0, 1000)` as its `confidence`, how
+sure its "no" is; every other feature of the table keeps the column's value.
 
 Workflow #404 FS-2 (since 0.12.43): an `anchor_milli` feature of a `repeated_anchor` layout
 reads no target. It is an integer, `floor(score × 1000)` of the instance's own anchor match

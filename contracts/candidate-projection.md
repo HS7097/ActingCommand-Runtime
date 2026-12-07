@@ -53,7 +53,9 @@ is a boolean; a `measure_milli` feature is an integer, and so (Workflow #404 FS-
 is an `anchor_milli` feature, the instance's own anchor match score, whose `confidence` is its
 value. `confidence` is the backend's own
 confidence in integer milli for template, OCR and NN targets (the same value as their
-measure), and `null` for color, color digest and composite targets. v1 does not hand
+measure; a `passed` feature whose template did not pass carries 1000 less it, as
+[selection-graph.md](selection-graph.md), "Feature values", says), and `null` for color, color
+digest and composite targets. v1 does not hand
 `confidence` to the evaluator.
 
 The optional identity, OCR-integer and consensus features, their typed Unknown results and
