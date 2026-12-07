@@ -154,7 +154,7 @@ impl RecognitionEvaluator {
         // second place). Fix round 1 (the coordinator's ruling of 12-06, item 13): one whose gray
         // reached the bar and whose colour, floor or second place then refused it is judged as it
         // was, with no second comparison.
-        if self.retries_smoothed(scene) && !self.reached_in_gray(&evaluation) {
+        if self.retries_smoothed(scene, target) && !self.reached_in_gray(&evaluation) {
             let smoothed = {
                 let mut spectra = context.spectra.borrow_mut();
                 scene.smoothed_exact_score_maps(

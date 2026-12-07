@@ -444,7 +444,11 @@ DA-3.
   reaches its bar neither time is judged as before, at the first comparison's score and box. A
   candidate layout's region batch (its features read at an offset and its pool) and a
   `repeated_anchor` anchor's enumeration are not compared a second time yet: on a resampled frame
-  they compare once, as before. A match the second comparison found carries `smoothed`
+  they compare once, as before. Nor is a template read from one of the instance's template
+  variants (Workflow #392 RM-1b; [runtime-config.md](runtime-config.md), "Template variants"), an
+  image already cut for its display: it is compared once, its region not widened, and judged as
+  with the switch off; a template the same evaluator reads at its own path is compared a second
+  time as above. A match the second comparison found carries `smoothed`
   `{sigma_milli, scale_milli, dx, dy}` on its template evaluation (`ledger` revision 13; the task
   diagnostics' template row, the Lab's answers): σ 1000, the factor 1000 (the scene as resampled,
   this release's only one), and how far its box lies outside its region along each axis (0 inside,

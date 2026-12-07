@@ -2617,8 +2617,10 @@ the coordinator's rulings of 12-06).
   compares by `ccoeff_normed` none of whose candidates reached its bar in gray on a resampled frame
   is compared once more; off, every frame is judged as before 0.12.141, byte for byte. A package
   that compares by `ccorr_normed` (one that declares no metric) and a frame of the base's size are
-  judged as before either way (fix round 1, the coordinator's ruling of 12-06, item 11). No
-  package, threshold or allowance changes.
+  judged as before either way (fix round 1, the coordinator's ruling of 12-06, item 11). A
+  template the instance reads from one of its variants ("Template variants" above) is compared
+  once, as with the switch off, its region not widened (Workflow #392 RM-1b); one read at its own
+  path is compared a second time. No package, threshold or allowance changes.
 - **Records.** A match found by the second comparison carries `smoothed`
   `{sigma_milli, scale_milli, dx, dy}` on its template evaluation (the task diagnostics' template
   row, `ledger` revision 13, [task-diagnostic-stream.md](task-diagnostic-stream.md); a Lab answer's
