@@ -2857,7 +2857,21 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
             },
         )?;
         let operation_id = operation.id().to_owned();
-        let placed = crate::install::update::run(operation, &loaded)?;
+        let placed = match crate::install::update::run(operation, &loaded) {
+            Ok(placed) => placed,
+            // C3 (the coordinator's ruling of 12-08 on the Lab's gaps): the items placed and
+            // checked, the release of the hold owed (`place::release_waiting`): the operation stays
+            // unfinished, and the answer says what was placed, checked and handed back, the hold
+            // kept on the instances owed, and `next` names `op resume` of it (`place::owed`).
+            Err(failure) => {
+                let Some((result, owed)) = place::owed(context.host, &paths, &operation_id) else {
+                    return Err(failure);
+                };
+                steps.push(step("place", &failure, result));
+                members.extend(owed);
+                return Ok(composite_exit(context, steps, failure, members));
+            }
+        };
         if stops(&placed) {
             return Ok(stopped(context, steps, placed));
         }

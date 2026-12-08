@@ -2665,6 +2665,237 @@ fn wait_idle(
     }
 }
 
+/// C3 (the coordinator's ruling of 12-08 on the Lab's gaps): the member of the evidence of a
+/// placement's step `release_hold` that names the instances its release still owes
+/// ([`OwedEvidence`]'s `unreleased`); present only while the step is owed (`started`, the operation
+/// unfinished).
+const UNRELEASED: &str = "unreleased";
+
+/// C3: the evidence of a placement's step `release_hold` that its wait left owed
+/// ([`release_waiting`]): the hold's reason, what it handed back as the release records it
+/// (`resumed`, `held_again`, `left`), the instances owed (`unreleased`, [`UNRELEASED`]), the wait
+/// (`wait_ms`, `install.hot.idle_wait_ms`) and how long this run waited, and the last refusal or
+/// status read that failed (`last_failure`, as a warning; `null` when no resume was refused).
+#[derive(Serialize)]
+struct OwedEvidence<'a> {
+    reason: &'a actingcommand_contract::SchedulingPauseReason,
+    resumed: &'a [String],
+    held_again: &'a [super::hold::HeldAgain],
+    left: &'a [String],
+    unreleased: &'a [String],
+    wait_ms: u64,
+    waited_ms: u64,
+    last_failure: Option<Value>,
+}
+
+/// C3: what an earlier run of a placement's step `release_hold` that left it owed had handed back,
+/// as its evidence records it ([`release_waiting`]); nothing for a step that recorded none.
+fn earlier_release(evidence: Option<&Value>) -> super::hold::OwnRelease {
+    let Some(evidence) = evidence.filter(|evidence| evidence.get(UNRELEASED).is_some()) else {
+        return super::hold::OwnRelease::default();
+    };
+    let names = |member: &str| {
+        evidence
+            .get(member)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let held_again = evidence
+        .get("held_again")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some(super::hold::HeldAgain {
+                alias: row.get("alias")?.as_str()?.to_owned(),
+                reason: actingcommand_contract::SchedulingPauseReason::new(
+                    row.get("reason")?.as_str()?,
+                )
+                .ok()?,
+                revision: row.get("revision")?.as_u64()?,
+            })
+        })
+        .collect();
+    super::hold::OwnRelease {
+        resumed: names("resumed"),
+        left: names("left"),
+        global: false,
+        held_again,
+    }
+}
+
+/// C3 (the coordinator's ruling of 12-08 on the Lab's gaps, C3a to C3c;
+/// `contracts/install-cli.md`, "A placement's release owed"): the release of a placement's own hold
+/// `reason`, its step `release_hold` (`n`), once its items are placed and checked. Each instance
+/// the hold's pause steps paused (`owned`) is handed back one at a time
+/// ([`super::hold::release_own_pass`]), the status read again every [`POLL_MS`] while one is owed:
+/// an instance whose status shows a lease or a queued request is not asked until it shows neither,
+/// and one whose resume the Runtime refuses (a run holds the instance and the reconnect's turn in
+/// its queue did not come within the Runtime's own wait, `lease_queue_expired`) is asked again,
+/// all within `install.hot.idle_wait_ms` of this run of the step (C3b: the hot placement's idle
+/// wait; the Runtime's own wait of a resume is not the placement's to set). What an earlier run of
+/// the step handed back counts as handed back. With no Runtime answering the release refuses as
+/// before (`runtime_not_running`, the inner `Err`): the pauses persist and the hold is kept. When
+/// the wait passes with an instance owed (C3c), the step's evidence records what was handed back
+/// and the instances owed ([`UNRELEASED`]), and the step fails (the outer `Err`) with
+/// `instances_not_idle` (`hold_reason`, and `aliases` and `count` the instances owed; the last
+/// refusal, or the status read that failed, its cause): the step stays `started` and the operation
+/// unfinished (`install_operation_interrupted`), so that `op status` shows the step owed and
+/// `op resume` runs it again. A Runtime that answers never makes it `runtime_not_running` (C3a).
+pub(crate) fn release_waiting(
+    operation: &mut Operation<'_>,
+    n: usize,
+    loaded: &Loaded,
+    reason: &actingcommand_contract::SchedulingPauseReason,
+    owned: &super::hold::OwnedHold,
+) -> Result<Result<super::hold::OwnRelease, Outcome>, Outcome> {
+    let host = operation.host();
+    let runtime = host.runtime();
+    let command = operation.journal().kind.location();
+    let mut released = earlier_release(operation.journal().steps[n - 1].evidence.as_ref());
+    // Owed until a status read says otherwise: what the hold paused and no run handed back.
+    let handed = released
+        .resumed
+        .iter()
+        .chain(released.held_again.iter().map(|again| &again.alias))
+        .collect::<BTreeSet<_>>();
+    let mut owed = owned
+        .paused
+        .iter()
+        .filter(|alias| !handed.contains(alias))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut last = None;
+    let since = host.now_unix_ms();
+    let waited = loop {
+        let read = match runtime.status(&loaded.state_root) {
+            Ok(None) => {
+                return Ok(Err(super::refusal(
+                    command,
+                    InstallRefusal::RuntimeNotRunning,
+                )));
+            }
+            Ok(Some(seen)) => {
+                let pass = super::hold::release_own_pass(
+                    runtime,
+                    &loaded.state_root,
+                    reason,
+                    owned,
+                    &seen,
+                )?;
+                released.resumed.extend(pass.released.resumed);
+                released.held_again.extend(pass.released.held_again);
+                for alias in pass.released.left {
+                    if !released.left.contains(&alias) {
+                        released.left.push(alias);
+                    }
+                }
+                owed = pass.busy;
+                for (alias, refusal) in pass.refused {
+                    owed.push(alias);
+                    last = Some(refusal);
+                }
+                owed.sort();
+                true
+            }
+            Err(failure) => {
+                last = Some(failure);
+                false
+            }
+        };
+        if read && owed.is_empty() {
+            return Ok(Ok(released));
+        }
+        let waited = host.now_unix_ms().saturating_sub(since);
+        if waited >= loaded.settings.hot_idle_wait_ms {
+            break waited;
+        }
+        host.pause_ms(POLL_MS);
+    };
+    operation.progress(
+        n,
+        super::hold::record_value(OwedEvidence {
+            reason,
+            resumed: &released.resumed,
+            held_again: &released.held_again,
+            left: &released.left,
+            unreleased: &owed,
+            wait_ms: loaded.settings.hot_idle_wait_ms,
+            waited_ms: waited,
+            last_failure: last.as_ref().map(crate::cli_line::warning),
+        }),
+    )?;
+    let refusal = super::refusal(command, InstallRefusal::InstancesNotIdle)
+        .hold_reason(reason.as_str().to_owned())
+        .count(owed.len())
+        .aliases(owed);
+    Err(match last {
+        Some(last) => refusal.joined(CauseRelation::CausedBy, last),
+        None => refusal,
+    })
+}
+
+/// C3: of the operation `operation_id` whose release of its hold is owed (its journal unfinished,
+/// its step `release_hold` started with [`UNRELEASED`] in its evidence: [`release_waiting`]), what
+/// the step `place` of the rescue module's answer says: `game`, `placed` (each item's evidence),
+/// `checks` (the checks after the placement, which passed) and `release` (what the step recorded);
+/// and the answer's members: `hold` (its reason, `kept` true, that record as its `release`) and
+/// `next` naming `op resume` of the operation. `None` for any other operation and for a journal
+/// that cannot be read.
+pub(crate) fn owed(
+    host: &dyn Host,
+    paths: &Paths,
+    operation_id: &str,
+) -> Option<(Value, Map<String, Value>)> {
+    let operation = Operation::load(host, paths, operation_id, PLACE).ok()?;
+    let journal = operation.journal();
+    if journal.finished() || journal.kind != OperationKind::PackPlace {
+        return None;
+    }
+    let release = journal
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::ReleaseHold && step.state == StepState::Started)?
+        .evidence
+        .clone()
+        .filter(|evidence| evidence.get(UNRELEASED).is_some())?;
+    let (reason, _) = held_of(&operation);
+    let reason = reason?;
+    let done = |kind: StepKind| {
+        journal
+            .steps
+            .iter()
+            .filter(|step| step.kind == kind && step.state == StepState::Done)
+            .filter_map(|step| step.evidence.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut members = Map::new();
+    members.insert(
+        "hold".to_owned(),
+        super::hold::HoldReport {
+            reason: &reason,
+            kept: true,
+            release: Some(&release),
+        }
+        .value(),
+    );
+    members.insert(
+        "next".to_owned(),
+        json!({"resume": ["op", "resume", operation_id]}),
+    );
+    let result = json!({
+        "game": journal.inputs.get("game"),
+        "placed": done(StepKind::PackItem),
+        "checks": done(StepKind::PostCheck).into_iter().next(),
+        "release": release,
+    });
+    Some((result, members))
+}
+
 /// Writes `bytes` to `path` (its parent created), flushed to disk.
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Outcome> {
     if let Some(parent) = path.parent() {

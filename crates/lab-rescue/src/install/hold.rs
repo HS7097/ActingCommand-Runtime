@@ -990,6 +990,69 @@ pub(crate) fn release_own(
     Ok(released)
 }
 
+/// C3 (the coordinator's ruling of 12-08 on the Lab's gaps): what one pass of
+/// [`release_own_pass`] did: what it handed back (`released`, as [`release_own`] records it), the
+/// instances it did not ask because their status showed a lease or a queued request (`busy`), and
+/// those whose resume the Runtime refused, each with its refusal (`refused`). The last two stay
+/// paused with the hold's reason.
+#[derive(Default)]
+pub(crate) struct OwnPass {
+    pub(crate) released: OwnRelease,
+    pub(crate) busy: Vec<String>,
+    pub(crate) refused: Vec<(String, Outcome)>,
+}
+
+/// C3: one pass of the release of the rescue module's own hold `reason` over the status `seen`,
+/// each instance judged as [`release_own`] judges it, but one at a time: an instance the hold's
+/// pause steps paused (`owned.paused`) whose status shows a lease or a queued request is not asked
+/// yet (`busy`), and one whose resume the Runtime refuses is kept with its refusal (`refused`), the
+/// pass going on with the next instead of ending there. An instance the hold was to pause that
+/// shows `reason` though its step did not pause it is left (`left`). No global pause is resumed:
+/// the hold of a placement, the one caller, sets none.
+pub(crate) fn release_own_pass(
+    runtime: &dyn RuntimeLink,
+    state_root: &Path,
+    reason: &SchedulingPauseReason,
+    owned: &OwnedHold,
+    seen: &RuntimeSeen,
+) -> Result<OwnPass, Outcome> {
+    let mut pass = OwnPass::default();
+    for instance in &seen.instances {
+        let Some(pause) = instance
+            .pause
+            .as_ref()
+            .filter(|pause| &pause.reason == reason)
+        else {
+            continue;
+        };
+        if !owned.paused.contains(&instance.alias) {
+            if owned.intended.contains(&instance.alias) {
+                pass.released.left.push(instance.alias.clone());
+            }
+            continue;
+        }
+        if instance.lease_active || instance.queued_requests > 0 {
+            pass.busy.push(instance.alias.clone());
+            continue;
+        }
+        match runtime.resume(
+            state_root,
+            &instance.alias,
+            &seen.owner_epoch,
+            pause.revision,
+        ) {
+            Ok(Resumed::Lifted) => pass.released.resumed.push(instance.alias.clone()),
+            Ok(Resumed::HeldAgain { revision }) => pass.released.held_again.push(HeldAgain {
+                alias: instance.alias.clone(),
+                reason: super::instance_add::pause_reason()?,
+                revision,
+            }),
+            Err(refusal) => pass.refused.push((instance.alias.clone(), refusal)),
+        }
+    }
+    Ok(pass)
+}
+
 /// Workflow #434 LAB-3 fix 1: the refusal `hold_not_owned` of `operation`: the hold `reason` is
 /// not the rescue module's own (no journal of the module recorded it in its pause step), or the
 /// instances `aliases` show it already (`down`), or show it though the module's pause step did

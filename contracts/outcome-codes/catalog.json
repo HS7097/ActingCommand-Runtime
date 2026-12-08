@@ -9841,13 +9841,13 @@
           "description": "A server's maintenance role moves to another package while an instance binds the old one (package_id; INST-4)."
         },
         "instances_not_idle": {
-          "description": "A hot placement found the affected instances not idle in time (aliases); they stay paused (INST-4). The Lab's rescue module's place hands its own pauses back at once, since nothing changed on disk yet (Workflow #434 LAB-3 fix 1, since 0.12.48)."
+          "description": "A hot placement found the affected instances not idle in time (aliases); they stay paused (INST-4). The Lab's rescue module's place hands its own pauses back at once, since nothing changed on disk yet (Workflow #434 LAB-3 fix 1, since 0.12.48). C3 (the coordinator's ruling of 12-08 on the Lab's gaps): after its items are placed and checked, the release of its own hold that still owes instances when install.hot.idle_wait_ms has passed (their status showed a lease or a queued request, or the Runtime refused their resume): aliases and count the instances owed, hold_reason the hold, the last refusal (or the status read that failed) the caused_by link; it is then the cause of install_operation_interrupted, the operation unfinished for op resume, the instances still paused."
         },
         "instance_invalid": {
           "description": "An instance add or remove was refused (alias; INST-5)."
         },
         "runtime_not_running": {
-          "description": "No Runtime answers on the root's state root where the command needs one: update apply --stop (the hold and its S0 are taken from the running Runtime), release-hold, or the release of a composite's hold (INST-2). alias names the instance whose resume failed, the client's failure is the caused_by link."
+          "description": "No Runtime answers on the root's state root where the command needs one: update apply --stop (the hold and its S0 are taken from the running Runtime), release-hold, or the release of a composite's hold (INST-2). alias names the instance whose resume failed, the client's failure is the caused_by link. The release of the rescue module's place answers it only when no Runtime answers; a resume the answering Runtime refuses is instances_not_idle there (C3)."
         },
         "runtime_stop_failed": {
           "description": "The hold or the formal close did not complete (INST-2): a pause or the request-shutdown was refused or did not answer, its wait passed install.stop.shutdown_wait_ms (nothing is killed), or after the pauses the status did not show exactly the expected ones (count and aliases the instances that differ). The hold's pauses stay; release-hold lifts them."
