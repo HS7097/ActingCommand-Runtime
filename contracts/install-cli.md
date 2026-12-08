@@ -1525,19 +1525,32 @@ the rescue face:
   `place`'s failed checks), with `kept: true`, `next` naming the ways out below (and `undo` where it
   applies). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
   `runtime_not_running`, its hold kept: `kept: true`, `next` with `up` when none runs.
-- **A placement's release owed** (C3, the coordinator's ruling of 12-08 on the Lab's gaps). Once
-  `place` has placed its items and its checks passed, its step `release_hold` hands back each
-  instance its hold paused one at a time: an instance whose status shows a lease or a queued
-  request is not asked until it shows neither, and one whose resume the Runtime refuses (a run holds
-  it, `lease_queue_expired` after the Runtime's own wait) is asked again, reading the status every
-  500 ms within `install.hot.idle_wait_ms`. An instance still owed then leaves the operation
+- **A placement's release owed** (C3, the coordinator's ruling of 12-08 on the Lab's gaps; fix
+  round 1, the coordinator's ruling on its review). Once `place` has placed its items and its checks
+  passed, its step `release_hold` hands back each instance its hold paused one at a time: an
+  instance whose status shows a lease or a queued request is not asked until it shows neither, and
+  one whose resume the Runtime refuses (the instance, or the device it shares with another instance,
+  is held by a run: `lease_queue_expired` after the Runtime's own wait) is asked again. Each round
+  reads the status once and asks the instances due; 500 ms pass between one round and the next, and
+  a refused ask itself takes the Runtime's own wait first, all within `install.hot.idle_wait_ms`. Two
+  cases differ: a status read that finds no Runtime (no owner holds the state root's owner lock)
+  ends the release `runtime_not_running` at once; a status read that fails while one runs (it holds
+  the lock and does not answer) counts every instance not yet handed back as still owed, its failure
+  the last refusal, and the wait goes on. An instance still owed then leaves the operation
   unfinished, never refused and never `runtime_not_running`: `install_operation_interrupted`, caused
   by `instances_not_idle` (`hold_reason`, `aliases` and `count` the instances owed, the last refusal
   below it); the step stays `started` with `unreleased` in its evidence (`op status --operation`
   shows it), the answer's step `place` names what was placed, checked and handed back, `hold`
-  `kept: true` and `next` `resume` (`op resume <operation>`), which runs the release again. While it
-  is unfinished the watchdog stands aside, as for every unfinished placement. With no Runtime
-  answering the release refuses `runtime_not_running` as before, its hold kept.
+  `kept: true` and `next` `resume` (`op resume <operation>`), which runs the release again. While
+  only the release is owed the watchdog does not stand aside (row 7a″ passes such a placement as an
+  unfinished `release_hold`; a placement whose items are not all placed and checked still holds a
+  start back): a Runtime that stopped meanwhile is started by the watchdog as usual and restores
+  the hold's pauses by their reason, and the release still waits for `op resume`; `restart` (and
+  `up` on an A/B root) passes row 7a″ alike. `up` on a single-location root runs `install start`,
+  which opens an operation of its own and so still refuses `operation_unfinished` until the
+  placement ends, as every other write does.
+  With no Runtime answering the release refuses `runtime_not_running` as before, its hold kept, and
+  the answer's step `place` still names what was placed and checked.
 - **A hand-back the Runtime answers by holding the instance again** (Workflow #453 S3, since
   0.12.60; register §1.365; the coordinator's ruling 4 on board #453). From 0.12.60 the Runtime
   answers the resume of an instance whose entry declares `start_paused` and that its start left
@@ -2408,7 +2421,10 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
   unfinished `release stage` or `adopt` changes only `install\` and does not hold a start back
   (INST-1b-F fix round 1, review S1 F7); a `current.json` that cannot be read still does. The
   code lists the kinds that pass (`release_stage`, `adopt`, `stop`, `start`, `release_hold`);
-  every other kind stands aside. Workflow #453 S4's kind `new`
+  every other kind stands aside, but (C3 fix round 1) a `pack_place` whose journal says it owes
+  only the release of its hold: every `pack_item` and its `post_check` `done`, its
+  `release_hold` `started` with `unreleased` in its evidence ("A placement's release owed"); a
+  journal that cannot be read, or of any other shape, stands aside. Workflow #453 S4's kind `new`
   is off it too: a root `new` is building is not started (a watchdog before the kind reads the
   file as unreadable and stands aside as well).
 - `owner.lock` is only read, never locked. The ledger verification and check-config take their

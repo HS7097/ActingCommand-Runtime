@@ -3716,3 +3716,16 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_a_refusal_before_any_write_still_hands_the_hold_back",
 ]
 incident = ["LAB-GAPS C3"]
+
+# C3 fix round 1 (the coordinator's ruling on the review of C3: M1, S1 to S3), on the same fake host, Runtime and clock: the shape of 12-08, the instance's own status showing nothing while another instance's run holds the device it shares: every resume refused lease_queue_expired, asked again each round (the refusals agree with the Runtime's wait and the 500 ms between rounds), handed back once the device is free, done (s1a); the release owed, another hand lifts the instance's pause: op resume asks nothing and ends done, current.json retired (s1b); the Runtime holds an instance again at its resume: held_again in the done release, and with another instance owed carried by op resume into the evidence it ends with (s2a); the release owed, the Runtime gone: op resume refuses runtime_not_running, the operation ends, the hold kept on the instance, next names release_hold (s2b); the t2 above also pins that op resume leaves the game root, the items' evidence and the checks as they were and runs no check-config nor standard-pack check; the Runtime gone during the release's first wait: refused runtime_not_running as before, the step place names the three items placed and the checks (s3); row 7a″: a placement owing only its release passes the watchdog's tick and the Lab's start with the Runtime crashed, one stopped after its first item, one whose journal cannot be read and one whose release is started with nothing recorded of what it owes stand aside, watchdog_installer_unfinished naming it and start_runtime_refused caused by it (m1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_s1_a_device_held_elsewhere_refuses_every_resume_until_it_is_free",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_s1_an_instance_released_by_hand_while_owed_ends_at_op_resume",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_s2_an_instance_held_again_is_recorded_and_carried_through_op_resume",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_s2_op_resume_with_no_runtime_ends_the_placement_and_keeps_the_hold",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_s3_a_runtime_gone_during_the_wait_still_says_what_was_placed",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_m1_only_a_placement_owing_its_release_lets_the_runtime_start",
+]
+incident = ["LAB-GAPS C3"]

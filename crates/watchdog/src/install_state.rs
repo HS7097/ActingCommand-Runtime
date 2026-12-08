@@ -8,11 +8,19 @@
 //! actingwatch's own tick reads it as actingctl's does. `actingctl install` still writes the
 //! document through these types and reads them from here.
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::Path;
 
 /// The prefix of an operation id, `op-<unix ms>`.
 pub const OPERATION_PREFIX: &str = "op-";
+
+/// The schema of an operation's journal, `install\operations\op-<ms>.json`. C3 fix round 1 (the
+/// coordinator's ruling on the review of C3, M1): moved here from actingctl's `install::journal`
+/// unchanged, so that row 7a″ reads the journal of an unfinished placement
+/// ([`unfinished_operation`]) by the schema the installer writes it with.
+pub const OPERATION_SCHEMA: &str = "actingcommand.install-operation.v1";
 
 /// The kinds of operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,7 +37,9 @@ pub enum OperationKind {
     ReleaseHold,
     // Workflow #434 LAB-3: the Lab's rescue module's `config replace` (and `config restore`),
     // which swaps the configuration file, and `place`, which places a bundle's game root. Neither
-    // is on row 7a″'s pass list: while one is unfinished the watchdog stands aside.
+    // is on row 7a″'s pass list: while one is unfinished the watchdog stands aside. C3 fix round 1
+    // (the coordinator's ruling on the review of C3, M1): but a placement that placed and checked
+    // its items and owes only the release of its hold passes ([`unfinished_operation`]).
     ConfigReplace,
     PackPlace,
     // Workflow #453 S4: the rescue module's `new`, which builds a fresh root. Off row 7a″'s pass
@@ -65,13 +75,15 @@ pub fn operation_ms(operation_id: &str) -> Option<u64> {
 /// `release stage` or `adopt`, which change only `install\` (review S1 F7: the row is for the
 /// operations that swap program files, an update or a rollback and their undo); otherwise the
 /// unfinished operation's id when the file can be read and names one, `Some(None)` when it
-/// cannot.
+/// cannot. C3 fix round 1 (the coordinator's ruling on the review of C3, M1): `None` too when it
+/// names a placement whose journal says it owes only the release of its hold
+/// (`owes_only_its_release`).
 pub fn unfinished_operation(root: &Path) -> Option<Option<String>> {
     let path = root.join("install").join("current.json");
     if !path.exists() {
         return None;
     }
-    match read_current(&path) {
+    match read_json::<Current>(&path) {
         // Workflow #421 INST-2: a standalone stop, start or release of a hold swaps no program
         // file either.
         Some(current)
@@ -86,6 +98,17 @@ pub fn unfinished_operation(root: &Path) -> Option<Option<String>> {
         {
             None
         }
+        // C3 fix round 1 (M1): a placement whose items are placed and checked swaps no file a start
+        // reads any more; what it owes is the release of its hold, which the Runtime keeps and
+        // restores by its reason at a start and which `op resume` hands back in whatever owner
+        // epoch runs then. So it passes as an unfinished `release_hold` does: one busy instance
+        // never keeps the whole Runtime from being started.
+        Some(current)
+            if current.kind == OperationKind::PackPlace
+                && owes_only_its_release(root, &current.operation_id) =>
+        {
+            None
+        }
         Some(current) => Some(
             Some(current.operation_id).filter(|operation_id| operation_ms(operation_id).is_some()),
         ),
@@ -93,9 +116,65 @@ pub fn unfinished_operation(root: &Path) -> Option<Option<String>> {
     }
 }
 
-/// `current.json` read whole and parsed, a leading UTF-8 byte order mark skipped (as actingctl's
-/// `install::files::read_json` reads it); `None` when it cannot be read or is not this shape.
-fn read_current(path: &Path) -> Option<Current> {
+/// C3 fix round 1 (the coordinator's ruling on the review of C3, M1): whether the journal of the
+/// unfinished placement `operation_id` of `root` (`install\operations\<id>.json`,
+/// [`OPERATION_SCHEMA`]) says it owes only the release of its hold: its own id and the kind
+/// `pack_place`, not ended, neither undone nor rolled back; its steps the hold's `pause`, one or
+/// more `pack_item` and one `post_check`, each `done`, and one `release_hold`, `started` with
+/// `unreleased` in its evidence (what the release writes when its wait passed with an instance
+/// still owed). Anything else, a journal that cannot be read or is not this shape above all, is
+/// `false`: the watchdog stands aside rather than guess.
+fn owes_only_its_release(root: &Path, operation_id: &str) -> bool {
+    if operation_ms(operation_id).is_none() {
+        return false;
+    }
+    let path = root
+        .join("install")
+        .join("operations")
+        .join(format!("{operation_id}.json"));
+    let Some(journal) = read_json::<Value>(&path) else {
+        return false;
+    };
+    let text = |member: &str| journal.get(member).and_then(Value::as_str);
+    let unset = |member: &str| journal.get(member).is_none_or(Value::is_null);
+    if text("schema_version") != Some(OPERATION_SCHEMA)
+        || text("operation_id") != Some(operation_id)
+        || text("kind") != Some("pack_place")
+        || !unset("finished_at_unix_ms")
+        || !unset("undo")
+        || !unset("rollback")
+    {
+        return false;
+    }
+    let Some(steps) = journal.get("steps").and_then(Value::as_array) else {
+        return false;
+    };
+    let (mut items, mut checks, mut owed) = (0_usize, 0_usize, 0_usize);
+    for step in steps {
+        let kind = step.get("kind").and_then(Value::as_str);
+        let state = step.get("state").and_then(Value::as_str);
+        match (kind, state) {
+            (Some("pause"), Some("done")) => {}
+            (Some("pack_item"), Some("done")) => items += 1,
+            (Some("post_check"), Some("done")) => checks += 1,
+            (Some("release_hold"), Some("started"))
+                if step
+                    .get("evidence")
+                    .and_then(|evidence| evidence.get("unreleased"))
+                    .is_some_and(Value::is_array) =>
+            {
+                owed += 1;
+            }
+            _ => return false,
+        }
+    }
+    items > 0 && checks == 1 && owed == 1
+}
+
+/// A file of the installer read whole and parsed, a leading UTF-8 byte order mark skipped (as
+/// actingctl's `install::files::read_json` reads it); `None` when it cannot be read or is not
+/// this shape.
+fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     let bytes = std::fs::read(path).ok()?;
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     serde_json::from_slice(bytes).ok()

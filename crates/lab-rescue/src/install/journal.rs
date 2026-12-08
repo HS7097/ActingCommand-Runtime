@@ -13,15 +13,14 @@ use crate::codes::{ActingctlCode, InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::{Detail, Outcome, OutcomeEnvelope};
 use actingcommand_lab_ops::initiator::Initiator;
 // Workflow #434 LAB-4: the operation id's form (`op-<unix_ms>`) moved to `crates/watchdog` with
-// `current.json`, which watchdog row 7a″ reads; `operation_ms` is named here as before.
-use actingcommand_watchdog::install_state::OPERATION_PREFIX;
+// `current.json`, which watchdog row 7a″ reads; `operation_ms` is named here as before. C3 fix
+// round 1 (M1): so did the journal's schema, which row 7a″ reads for an unfinished placement.
 pub(crate) use actingcommand_watchdog::install_state::operation_ms;
+use actingcommand_watchdog::install_state::{OPERATION_PREFIX, OPERATION_SCHEMA};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-
-pub(crate) const OPERATION_SCHEMA: &str = "actingcommand.install-operation.v1";
 
 /// The kind of a journalled step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

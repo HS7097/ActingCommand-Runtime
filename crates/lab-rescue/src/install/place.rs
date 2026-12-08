@@ -2865,14 +2865,6 @@ pub(crate) fn owed(
         .filter(|evidence| evidence.get(UNRELEASED).is_some())?;
     let (reason, _) = held_of(&operation);
     let reason = reason?;
-    let done = |kind: StepKind| {
-        journal
-            .steps
-            .iter()
-            .filter(|step| step.kind == kind && step.state == StepState::Done)
-            .filter_map(|step| step.evidence.clone())
-            .collect::<Vec<_>>()
-    };
     let mut members = Map::new();
     members.insert(
         "hold".to_owned(),
@@ -2887,13 +2879,66 @@ pub(crate) fn owed(
         "next".to_owned(),
         json!({"resume": ["op", "resume", operation_id]}),
     );
-    let result = json!({
-        "game": journal.inputs.get("game"),
-        "placed": done(StepKind::PackItem),
-        "checks": done(StepKind::PostCheck).into_iter().next(),
-        "release": release,
-    });
-    Some((result, members))
+    let mut result = placed_and_checked(journal);
+    result.insert("release".to_owned(), release);
+    Some((Value::Object(result), members))
+}
+
+/// C3 fix round 1 (the coordinator's ruling on the review of C3, S3): of the operation
+/// `operation_id`, a placement that ended at its step `release_hold` (the step `started`, the
+/// operation ended: the release refused, `runtime_not_running` when no Runtime answered during its
+/// wait) after every item was placed and its checks passed, what the step `place` of the rescue
+/// module's answer says: `game`, `placed` and `checks` ([`placed_and_checked`]), so that the answer
+/// does not read as if nothing was placed. `None` for any other operation, for one that ended
+/// before its release (nothing placed, or its checks failed) and for a journal that cannot be read.
+pub(crate) fn placed_before_release(
+    host: &dyn Host,
+    paths: &Paths,
+    operation_id: &str,
+) -> Option<Value> {
+    let operation = Operation::load(host, paths, operation_id, PLACE).ok()?;
+    let journal = operation.journal();
+    if !journal.finished() || journal.kind != OperationKind::PackPlace {
+        return None;
+    }
+    let release_started = journal
+        .steps
+        .iter()
+        .any(|step| step.kind == StepKind::ReleaseHold && step.state == StepState::Started);
+    let placed_and_checked_all = journal
+        .steps
+        .iter()
+        .filter(|step| matches!(step.kind, StepKind::PackItem | StepKind::PostCheck))
+        .all(|step| step.state == StepState::Done);
+    (release_started && placed_and_checked_all).then(|| Value::Object(placed_and_checked(journal)))
+}
+
+/// C3: the members of the step `place` of the rescue module's answer that a placement's journal
+/// gives once its items are placed and checked: `game` (its input), `placed` (each `done` item's
+/// evidence) and `checks` (the evidence of its `done` checks after the placement, which passed).
+fn placed_and_checked(journal: &super::journal::Journal) -> Map<String, Value> {
+    let done = |kind: StepKind| {
+        journal
+            .steps
+            .iter()
+            .filter(|step| step.kind == kind && step.state == StepState::Done)
+            .filter_map(|step| step.evidence.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut members = Map::new();
+    members.insert(
+        "game".to_owned(),
+        journal.inputs.get("game").cloned().unwrap_or(Value::Null),
+    );
+    members.insert("placed".to_owned(), json!(done(StepKind::PackItem)));
+    members.insert(
+        "checks".to_owned(),
+        done(StepKind::PostCheck)
+            .into_iter()
+            .next()
+            .unwrap_or(Value::Null),
+    );
+    members
 }
 
 /// Writes `bytes` to `path` (its parent created), flushed to disk.

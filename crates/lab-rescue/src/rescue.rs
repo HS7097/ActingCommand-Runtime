@@ -2873,6 +2873,13 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
             }
         };
         if stops(&placed) {
+            // C3 fix round 1 (the coordinator's ruling on the review of C3, S3): a release that
+            // refused once the items were placed and checked (no Runtime answered during its wait:
+            // `runtime_not_running`, the hold kept) still says what was placed and checked.
+            if let Some(result) = place::placed_before_release(context.host, &paths, &operation_id)
+            {
+                steps.push(step("place", &placed.outcome, result));
+            }
             return Ok(stopped(context, steps, placed));
         }
         steps.push(answer_step(context, "place", &placed));
