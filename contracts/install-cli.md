@@ -1747,15 +1747,11 @@ the rescue face:
     that names another game or none, one that did not answer, a configuration without `policy`.
     The operation then ends as its other rows say: with them passing, done, its hold released.
   - *check-config beside an activation* (C1, since 0.12.145; the coordinator's ruling of 12-08 on
-    the Lab's gaps). check-config reads the ledger and then the State's active pointer without the
-    daemon's lock, so a generation the Runtime activates between the two reads makes it answer
-    `catalog_active_source_mismatch`. The row then reads the Runtime's catalog every 500 ms within
-    its own wait (counted from that first read, the comparison after it sharing the time) until it
-    is another than `catalog_before`, runs check-config once more and compares that answer as
-    above, its values with `check_config_runs` 2. A catalog that does not change within the wait
-    leaves the first answer judged as one without a digest, with `catalog_hash` (the last read),
-    `waited_ms` and `check_config_runs` 1; a second such answer is judged so too, with
-    `check_config_runs` 2: `not_evaluated` (unless the placed game is the cause), never `pass`.
+    the Lab's gaps, as its fix round 1 settled it). check-config reads the ledger and then the
+    State's active pointer without the daemon's lock; a generation the Runtime activates between
+    the two reads is read again in check-config's own preview, which answers the new generation
+    ([actingd-check-config.md](actingd-check-config.md)). The row knows no code of the Runtime's
+    for it: an answer without a digest is judged as above.
 
   With `bound` empty it passes at its first read, `expected` `unchanged` and `bound` `[]`: the
   workbench reads only the games of configured instances (a game root no instance binds is never

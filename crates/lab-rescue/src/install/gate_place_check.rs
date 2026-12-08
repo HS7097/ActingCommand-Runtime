@@ -2,15 +2,9 @@
 
 // The coordinator's ruling of 12-08 on the Lab's gaps, second slice (contracts/install-cli.md,
 // "The composition after a placement" and "`place --check`"; contracts/package-variables.md,
-// "Shared names and the root check"), the rescue module's half:
-// - C1, the row `composition` of a placement whose check-config meets an activation of the Runtime
-//   (`catalog_active_source_mismatch`): `pc_c1_a_race_then_a_digest_the_runtime_reaches_passes`
-//   (the catalog changes, check-config runs again and gives the digest the Runtime reaches: `pass`,
-//   `check_config_runs` 2); `pc_c1_a_race_then_a_digest_the_runtime_does_not_reach_fails` (the
-//   same, the Runtime on a third generation: `fail` with the three digests, the hold kept);
-//   `pc_c1_a_catalog_that_never_changes_is_not_evaluated` (`not_evaluated`, check-config run once,
-//   never a pass); `pc_c1_a_second_race_is_not_evaluated` (check-config run twice, both races:
-//   `not_evaluated`);
+// "Shared names and the root check"), the rescue module's half (C1, check-config beside an
+// activation, is read again in check-config's own preview since the ruling's fix round 1, and is
+// the Runtime host's gate, `gate_preview_reread`):
 // - C2, `place --check`:
 //   `pc_c2_a_check_of_a_bundle_whose_plan_changes_is_refused_and_writes_nothing`
 //   (`actingctl_usage_invalid` `unusable` `<bundle>` beside the plan, nothing paused, journalled,
@@ -19,10 +13,14 @@
 //   and `composition` pass, done, `installation_changed` false, no pause, no journal);
 //   `pc_c2_a_check_whose_row_fails_ends_post_check_failed` (the Tools' check fails:
 //   `post_check_failed`, the rows as `checks`, no pause, no journal);
+//   `pc_c2_a_check_while_the_runtime_is_stopped_leaves_the_composition_not_evaluated` (fix round
+//   1: `check_config` passes, `composition` `not_evaluated`, the top noting `check_not_evaluated`);
 // - D2, the plan holds the variables of the zip's packs:
 //   `pc_d2_two_packs_declaring_a_variable_differently_are_refused_in_the_plan` (`pack_invalid`
 //   caused by `variable_conflict` at the first pack's `control.json`, by `place` and `place
 //   --plan`, nothing paused or written);
+//   `pc_d2_a_changed_pack_beside_an_unchanged_one_is_refused_in_the_plan` (fix round 1, the shape
+//   of 12-08: an installed root, one pack changed and one `unchanged`: refused so too);
 //   `pc_d2_a_root_of_more_than_96_names_is_refused_in_the_plan` (`variable_out_of_limits` at the
 //   97th name); `pc_d2_a_zip_without_a_problem_is_planned_as_before` (two packs declaring one
 //   variable byte for byte: planned).
@@ -63,27 +61,13 @@ const ENTERING: &str = "neutral.entering";
 const CONTROL: &[u8] = br#"{"neutral": 1}"#;
 /// The reference of the authorization the placements name (made up).
 const REFERENCE: &str = "board-neutral-place-check";
-/// The code check-config answers beside an activation.
-const RACE: &str = "catalog_active_source_mismatch";
-/// Three generations of the Runtime, as it names them, and their rules digests (made up).
+/// A generation of the Runtime, as it names it, and its rules digest (made up).
 const GENERATION_BEFORE: &str = concat!(
     "sha256:",
     "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b",
     "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b"
 );
-const GENERATION_THIRD: &str = concat!(
-    "sha256:",
-    "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c",
-    "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c"
-);
-const GENERATION_EXPECTED: &str = concat!(
-    "sha256:",
-    "1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
-    "1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e"
-);
 const DIGEST_BEFORE: &str = "sha256:neutral-pc-rules-before";
-const DIGEST_THIRD: &str = "sha256:neutral-pc-rules-third";
-const DIGEST_EXPECTED: &str = "sha256:neutral-pc-rules-expected";
 
 /// One game root's content, as a bundle zip carries it and as an installed game root holds it.
 struct Layout {
@@ -299,30 +283,6 @@ impl Scene {
         ids
     }
 
-    /// The journal the latest operation wrote.
-    fn last_journal(&self) -> Value {
-        let id = self
-            .journal_ids()
-            .pop()
-            .unwrap_or_else(|| panic!("no journal in {}", self.root.display()));
-        let path = self.root.join("install").join("operations").join(id);
-        serde_json::from_slice(&fs::read(path).expect("a journal")).expect("journal JSON")
-    }
-
-    /// The bundle placed with [`REFERENCE`] and, when its plan lists packages that enter
-    /// scheduling, those as `enables`: the line and its exit code.
-    fn place(&self) -> (Value, u8) {
-        let bundle = word(&self.zip);
-        let (planned, exit) = self.line("place", json!({"bundle": bundle, "plan": true}));
-        assert_eq!(exit, 0, "{planned}");
-        let enters = planned["plan"]["schedule_changes"]["enters"].clone();
-        let mut params = json!({"bundle": bundle, "authorization": REFERENCE});
-        if enters.as_array().is_some_and(|enters| !enters.is_empty()) {
-            params["enables"] = enters;
-        }
-        self.line("place", params)
-    }
-
     /// `place --check` of the bundle: the line and its exit code.
     fn check(&self) -> (Value, u8) {
         self.line("place", json!({"bundle": word(&self.zip), "check": true}))
@@ -388,224 +348,6 @@ fn without_entering_rule() -> Layout {
 /// The bundle that adds a rule naming [`ENTERING`].
 fn with_entering_rule() -> Layout {
     without_entering_rule().rule("rule.entering", ENTERING)
-}
-
-/// What check-config answers when it read the ledger and the State on the two sides of an
-/// activation (its preview's refusal at the stage `policy_state`; no report).
-fn race_line() -> (i32, Value) {
-    (
-        1,
-        json!({
-            "schema_version": "actingcommand.actingd.check-config.v2",
-            "outcome": {"schema_version": "actingcommand.outcome.v1",
-                "code": RACE, "category": "error",
-                "values": {"operation": "preview_policy_catalog", "stage": "policy_state"}},
-        }),
-    )
-}
-
-/// C1: a placement of the rule that enters, the Runtime's latest evaluation running under
-/// [`GENERATION_BEFORE`] when the operation begins and then under each of `catalogs`, one per read
-/// (the first of them the read before the hold), every generation with its composition record;
-/// check-config answering `lines` first, then the preview of [`DIGEST_EXPECTED`].
-fn raced(catalogs: &[&str], lines: Vec<(i32, Value)>) -> Scene {
-    let scene = staged(Some(&without_entering_rule()), &with_entering_rule());
-    write_composed_generation(&scene.state_root, GENERATION_BEFORE, DIGEST_BEFORE);
-    write_composed_generation(&scene.state_root, GENERATION_THIRD, DIGEST_THIRD);
-    write_composed_generation(&scene.state_root, GENERATION_EXPECTED, DIGEST_EXPECTED);
-    *scene.host.runtime.catalog.borrow_mut() = Some(GENERATION_BEFORE.to_owned());
-    scene
-        .host
-        .runtime
-        .catalogs
-        .borrow_mut()
-        .extend(catalogs.iter().map(|catalog| (*catalog).to_owned()));
-    scene
-        .host
-        .programs
-        .check_config_lines
-        .borrow_mut()
-        .extend(lines);
-    preview_rules_digest(&scene.host, DIGEST_EXPECTED);
-    scene
-}
-
-/// The row `id` of the `post_check` step of `journal`.
-fn journal_row(journal: &Value, id: &str) -> Value {
-    journal["steps"]
-        .as_array()
-        .expect("the steps")
-        .iter()
-        .find(|step| step["kind"] == "post_check")
-        .and_then(|step| step["evidence"]["checks"].as_array())
-        .and_then(|rows| rows.iter().find(|row| row["id"] == id))
-        .cloned()
-        .unwrap_or_else(|| panic!("no row {id}: {journal}"))
-}
-
-/// The names of an object's members, sorted.
-fn keys(value: &Value) -> Vec<String> {
-    let mut keys = value
-        .as_object()
-        .map(|members| members.keys().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
-    keys.sort();
-    keys
-}
-
-// C1: the check's first read finds the Runtime still on the generation read before the hold, the
-// second on the generation of the expected digest: the activation committed. check-config runs
-// again, gives the expected digest, and the row compares as usual: it passes on the Runtime's
-// generation with `expected` `new` and `check_config_runs` 2. Two check-config runs, both with
-// `--install-root`; the operation is done and resumes the instance.
-#[test]
-fn pc_c1_a_race_then_a_digest_the_runtime_reaches_passes() {
-    let scene = raced(
-        &[GENERATION_BEFORE, GENERATION_BEFORE, GENERATION_EXPECTED],
-        vec![race_line()],
-    );
-    let logged = scene.host.log.borrow().len();
-    let (placed, exit) = scene.place();
-    assert_eq!(exit, 0, "{placed}");
-    assert_eq!(
-        placed["outcome"]["code"], "install_command_done",
-        "{placed}"
-    );
-    let journal = scene.last_journal();
-    assert_eq!(
-        journal_row(&journal, "composition"),
-        json!({"id": "composition", "result": "pass", "values": {
-            "catalog_hash": GENERATION_EXPECTED,
-            "catalog_before": GENERATION_BEFORE,
-            "expected": "new",
-            "rules_digest": DIGEST_EXPECTED,
-            "check_config_runs": 2,
-        }}),
-        "{journal}"
-    );
-    let runs = scene.check_config_runs(logged);
-    assert_eq!(runs.len(), 2, "{runs:?}");
-    assert!(
-        runs.iter().all(|line| line.contains(" --install-root ")),
-        "{runs:?}"
-    );
-    assert_eq!(scene.calls_of("resume "), [format!("resume {INSTANCE}")]);
-}
-
-// C1: the same race, and after it the Runtime runs under a third generation whose digest is not
-// the expected one: the row compares as usual and fails when its wait ends, with the three
-// digests and `check_config_runs` 2; the operation ends `post_check_failed` with the hold kept,
-// its `next` naming the `undo` and the `release_hold` (fix round 1).
-#[test]
-fn pc_c1_a_race_then_a_digest_the_runtime_does_not_reach_fails() {
-    let scene = raced(&[GENERATION_BEFORE, GENERATION_THIRD], vec![race_line()]);
-    let (placed, exit) = scene.place();
-    assert_eq!(exit, 1, "{placed}");
-    assert_eq!(
-        placed["outcome"]["values"]["install_refusal"], "post_check_failed",
-        "{placed}"
-    );
-    let journal = scene.last_journal();
-    let composition = journal_row(&journal, "composition");
-    assert_eq!(composition["result"], "fail", "{journal}");
-    let values = &composition["values"];
-    assert_eq!(
-        keys(values),
-        [
-            "catalog_hash",
-            "check_config_runs",
-            "expected",
-            "rules_digest",
-            "rules_digest_before",
-            "rules_digest_expected",
-            "waited_ms"
-        ],
-        "{journal}"
-    );
-    assert_eq!(values["catalog_hash"], GENERATION_THIRD, "{journal}");
-    assert_eq!(values["rules_digest"], DIGEST_THIRD, "{journal}");
-    assert_eq!(
-        values["rules_digest_expected"], DIGEST_EXPECTED,
-        "{journal}"
-    );
-    assert_eq!(values["rules_digest_before"], DIGEST_BEFORE, "{journal}");
-    assert_eq!(values["check_config_runs"], 2, "{journal}");
-    assert!(scene.calls_of("resume ").is_empty());
-    // Fix round 1: with the hold kept, `next` names the placement's `undo` beside its release.
-    assert!(placed["next"]["undo"].is_array(), "{placed}");
-    assert!(placed["next"]["release_hold"].is_array(), "{placed}");
-}
-
-// C1: check-config meets an activation, and the Runtime's catalog stays the one read before the
-// hold for the whole of the row's wait: check-config is not run again, and the row is
-// `not_evaluated`, not a pass, with what the race answered, the last catalog read, `waited_ms` and
-// `check_config_runs` 1. Nothing else fails: the operation is done and resumes the instance.
-#[test]
-fn pc_c1_a_catalog_that_never_changes_is_not_evaluated() {
-    let scene = raced(&[], vec![race_line()]);
-    let logged = scene.host.log.borrow().len();
-    let (placed, exit) = scene.place();
-    assert_eq!(exit, 0, "{placed}");
-    let journal = scene.last_journal();
-    let composition = journal_row(&journal, "composition");
-    assert_eq!(composition["result"], "not_evaluated", "{journal}");
-    let values = &composition["values"];
-    assert_eq!(
-        keys(values),
-        [
-            "catalog_before",
-            "catalog_hash",
-            "check_config",
-            "check_config_runs",
-            "expected",
-            "problems",
-            "rules_digest_expected",
-            "waited_ms"
-        ],
-        "{journal}"
-    );
-    assert_eq!(values["check_config"], RACE, "{journal}");
-    assert_eq!(values["catalog_hash"], GENERATION_BEFORE, "{journal}");
-    assert_eq!(values["catalog_before"], GENERATION_BEFORE, "{journal}");
-    assert_eq!(values["expected"], "unknown", "{journal}");
-    assert!(values["rules_digest_expected"].is_null(), "{journal}");
-    assert_eq!(values["check_config_runs"], 1, "{journal}");
-    assert!(
-        values["waited_ms"]
-            .as_u64()
-            .is_some_and(|waited| waited >= 500),
-        "{journal}"
-    );
-    assert_eq!(scene.check_config_runs(logged).len(), 1);
-    assert_eq!(scene.calls_of("resume "), [format!("resume {INSTANCE}")]);
-}
-
-// C1: the catalog changes after the race, and check-config, run again, meets another activation:
-// the row is `not_evaluated` with what the second answered and `check_config_runs` 2, never a
-// pass; two check-config runs.
-#[test]
-fn pc_c1_a_second_race_is_not_evaluated() {
-    let scene = raced(
-        &[GENERATION_BEFORE, GENERATION_EXPECTED],
-        vec![race_line(), race_line()],
-    );
-    let logged = scene.host.log.borrow().len();
-    let (placed, exit) = scene.place();
-    assert_eq!(exit, 0, "{placed}");
-    let journal = scene.last_journal();
-    assert_eq!(
-        journal_row(&journal, "composition"),
-        json!({"id": "composition", "result": "not_evaluated", "values": {
-            "catalog_before": GENERATION_BEFORE,
-            "expected": "unknown",
-            "rules_digest_expected": null,
-            "check_config": RACE,
-            "problems": null,
-            "check_config_runs": 2,
-        }}),
-        "{journal}"
-    );
-    assert_eq!(scene.check_config_runs(logged).len(), 2);
 }
 
 // C2: `place --check` of a bundle whose plan changes the installed game root (its `schedule.json`

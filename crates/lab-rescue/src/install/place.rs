@@ -118,14 +118,12 @@
 //!   without one, closes its `post_check` step `done` with what it read (`game`, `checks`,
 //!   `failed`) in the write that ends the operation.
 //! - **check-config beside an activation** (C1, the coordinator's ruling of 12-08 on the Lab's
-//!   gaps, second slice): the check-config the row `composition` runs for its expected digest
-//!   reads the ledger and then the State's active pointer without the daemon's lock, so a
-//!   generation the Runtime activates between the two reads is `catalog_active_source_mismatch`.
-//!   The row then waits, within its own wait, for the catalog the Runtime's latest evaluation ran
-//!   under to be another than `catalog_before`, runs check-config once more and compares as usual
-//!   (`check_config_runs` 2); a catalog that does not change within the wait, or a second such
-//!   answer, leaves the row as a check-config without a digest leaves it, `not_evaluated`, never a
-//!   pass ([`composed_row`]).
+//!   gaps, second slice, as its fix round 1 settled it): the check-config the row `composition`
+//!   runs for its expected digest reads the ledger and then the State's active pointer without
+//!   the daemon's lock; a generation the Runtime activates between the two reads is read again
+//!   in that check-config's own preview, which answers the new generation. The row knows no code
+//!   of the Runtime's for it: an answer without a digest is judged as any other
+//!   ([`composed_row`], [`undigested_row`]).
 //! - **Only the checks** (C2, the same ruling; `place --check`, `crate::rescue`): the plan of a
 //!   bundle that changes nothing, then the three checks of a placement over the game root as it is
 //!   ([`check_in_place`]): no journal, no hold, no write.
@@ -2836,7 +2834,7 @@ pub(crate) fn check_step(
         )
     } else if intent.schedule_changes && bound.is_some_and(|bound| !bound.is_empty()) {
         let checked = live_check_config(host, &paths, loaded);
-        composed_row(host, &paths, loaded, &intent, command, checked)
+        composed_row(host, &paths, loaded, &intent, command, &checked)
     } else {
         composition_row(host, &paths, loaded, &intent, unbound)
     };
@@ -2986,7 +2984,7 @@ pub(crate) fn check_in_place(
                     catalog_before,
                 };
                 let checked = live_check_config(host, paths, loaded);
-                composed_row(host, paths, loaded, &intent, PLACE, checked)
+                composed_row(host, paths, loaded, &intent, PLACE, &checked)
             }
             Err(failure) => row(
                 "composition",
@@ -3161,94 +3159,16 @@ fn composition_digest(state_root: &Path, catalog_hash: &str) -> Result<Option<St
 /// the hot idle wait, and fails when that wait ends first with the three digests (before the hold,
 /// expected, read). Fix round 1: check-config is run for that digest alone, its result no row of
 /// these checks; a check-config that gives no digest leaves the expected composition unknown
-/// ([`undigested_row`]).
-///
-/// C1 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice): a check-config that
-/// answers [`CATALOG_RACE`] read the ledger and the State's active pointer on the two sides of an
-/// activation the Runtime committed between its two reads (it reads beside the running daemon
-/// without its lock). The row then reads the catalog the Runtime's latest evaluation ran under
-/// every 500 ms, within the row's own wait (the check interval and the hot idle wait, counted from
-/// the first of those reads, which the comparison after it shares), until it is another than
-/// `catalog_before`: the activation committed, ledger and State agree again. Then check-config is
-/// run once more and its answer compared as above ([`compared_row`]), the row's values with
-/// [`CHECK_CONFIG_RUNS`] 2: a digest the Runtime reaches passes, one it does not reach fails, a
-/// second [`CATALOG_RACE`] or another answer without a digest is judged by [`undigested_row`]
-/// (`not_evaluated` unless the placed game is the cause). A catalog that does not change within the
-/// wait leaves the first answer judged so, with `catalog_hash` (the last read), `waited_ms` and
-/// [`CHECK_CONFIG_RUNS`] 1, check-config not run again; a catalog that cannot be read is
-/// `not_evaluated` with its failure. Never a pass without a digest the Runtime reached.
+/// ([`undigested_row`]). C2 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice):
+/// `schedule_changed_rules_unchanged` only when the game's `schedule.json` changed
+/// (`intent.schedule_changes`, always so for a placement's row), never for `place --check`.
 fn composed_row(
     host: &dyn Host,
     paths: &Paths,
     loaded: &Loaded,
     intent: &CheckIntent,
     command: InstallLocation,
-    checked: Result<programs::Checked, programs::Failure>,
-) -> Value {
-    let limit = check_interval_ms(paths, loaded).saturating_add(loaded.settings.hot_idle_wait_ms);
-    let raced = checked
-        .as_ref()
-        .is_ok_and(|answered| answered.received.code().as_str() == CATALOG_RACE);
-    if !raced {
-        return compared_row(host, loaded, intent, command, &checked, limit, None);
-    }
-    let runtime = host.runtime();
-    let since = host.now_unix_ms();
-    loop {
-        let now = match runtime.catalog_hash(&loaded.state_root) {
-            Ok(hash) => hash,
-            Err(failure) => {
-                let mut values = json!({
-                    "catalog_before": intent.catalog_before,
-                    "check_config": CATALOG_RACE,
-                    "failure": crate::cli_line::warning(&failure),
-                });
-                values[CHECK_CONFIG_RUNS] = json!(1);
-                return row("composition", "not_evaluated", values);
-            }
-        };
-        if now != intent.catalog_before {
-            break;
-        }
-        let waited = host.now_unix_ms().saturating_sub(since);
-        if waited >= limit {
-            let mut unchanged = undigested_row(intent, command, &checked);
-            unchanged["values"]["catalog_hash"] = json!(now);
-            unchanged["values"]["waited_ms"] = json!(waited);
-            unchanged["values"][CHECK_CONFIG_RUNS] = json!(1);
-            return unchanged;
-        }
-        host.pause_ms(POLL_MS);
-    }
-    let again = live_check_config(host, paths, loaded);
-    let mut compared = compared_row(host, loaded, intent, command, &again, limit, Some(since));
-    compared["values"][CHECK_CONFIG_RUNS] = json!(2);
-    compared
-}
-
-/// C1: the code check-config's preview answers when the active generation the Runtime's State holds
-/// is not the one the ledger's catalog records project; beside a running daemon, an activation
-/// committed between its read of the ledger and its read of the State
-/// (`contracts/outcome-codes/runtime-host.json`; the runtime host's code, which the rescue module
-/// does not link).
-const CATALOG_RACE: &str = "catalog_active_source_mismatch";
-/// C1: the member of the row `composition` that says how many times check-config was run for it
-/// after a [`CATALOG_RACE`]: 1 when the catalog did not change within the row's wait, 2 when it was
-/// run again. The row has no such member otherwise.
-const CHECK_CONFIG_RUNS: &str = "check_config_runs";
-
-/// [`composed_row`]'s comparison of the expected digest check-config `checked` gives with the
-/// Runtime's, within `limit` from `since` (C1: the first read of the wait for an activation; else
-/// now). C2: `schedule_changed_rules_unchanged` only when the game's `schedule.json` changed
-/// (`intent.schedule_changes`, always so for a placement's row), never for `place --check`.
-fn compared_row(
-    host: &dyn Host,
-    loaded: &Loaded,
-    intent: &CheckIntent,
-    command: InstallLocation,
     checked: &Result<programs::Checked, programs::Failure>,
-    limit: u64,
-    since: Option<u64>,
 ) -> Value {
     let state_root = &loaded.state_root;
     let expected = checked
@@ -3278,8 +3198,9 @@ fn compared_row(
     };
     let unchanged = before.as_deref() == Some(expected.as_str());
     let word = if unchanged { "unchanged" } else { "new" };
+    let limit = check_interval_ms(paths, loaded).saturating_add(loaded.settings.hot_idle_wait_ms);
     let runtime = host.runtime();
-    let since = since.unwrap_or_else(|| host.now_unix_ms());
+    let since = host.now_unix_ms();
     loop {
         let now = match runtime.catalog_hash(state_root) {
             Ok(hash) => hash,
