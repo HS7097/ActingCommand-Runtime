@@ -4,12 +4,15 @@
 // work order `rd-1114/brief-463-v1-package-variables.md`): `actinglab standard-pack check` reads
 // the variables every package of an installed game root declares, with the Runtime's metadata
 // reader, and runs the contract crate's root check on them:
-// - `v1_check_reports_each_problem_at_the_package_and_lists_what_applies`: a variable two packages
-//   declare byte-identically applies once; one whose declarations differ is `variable_conflict` at
-//   each declaration, and one whose name a `goals.json` heading uses is `variable_conflict` at its
-//   `name`, each one `standard_pack_root_invalid` warning naming the declaring package's
-//   `control.json`; the root is checked, the placement of the shared variable passes, and
-//   `variable_provenance` lists only the variable that applies, by its default's origin;
+// - `v1_check_refuses_each_problem_at_the_package` (until D1, the coordinator's ruling of 12-08
+//   on the Lab's gaps, `v1_check_reports_each_problem_at_the_package_and_lists_what_applies`,
+//   which held the problems as warnings of a checked root): a variable two packages declare
+//   byte-identically applies once and is no problem; one whose declarations differ is
+//   `variable_conflict` at each declaration, and one whose name a `goals.json` heading uses is
+//   `variable_conflict` at its `name`, each one `standard_pack_root_invalid` naming the declaring
+//   package's `control.json` and its `package_id`; the check refuses the root with them, the first
+//   as its outcome and
+//   every one, in that order, in `details.issues`;
 // - `v1_a_root_without_variables_answers_without_the_listing`: the same root whose packages
 //   declare none answers no `variable_provenance` (the answer as before), and one whose package
 //   declares a variable written by the model lists it under `model`.
@@ -129,7 +132,7 @@ fn root_invalid_values(warnings: &[Outcome]) -> Vec<Value> {
 }
 
 /// The values of the warning of `problem` at `pointer` in the control declaration of the package
-/// `package_id` of `game_root`.
+/// `package_id` of `game_root`, which it names (D1's fix round 1).
 fn variable_warning(game_root: &Path, package_id: &str, problem: &str, pointer: &str) -> Value {
     let path = std::path::absolute(game_root)
         .expect("absolute game root")
@@ -139,7 +142,8 @@ fn variable_warning(game_root: &Path, package_id: &str, problem: &str, pointer: 
         "game": GAME,
         "path": path.to_string_lossy(),
         "standard_pack_problem": problem,
-        "json_pointer": pointer
+        "json_pointer": pointer,
+        "package_id": package_id
     })
 }
 
@@ -163,7 +167,7 @@ fn pick() -> Value {
 }
 
 #[test]
-fn v1_check_reports_each_problem_at_the_package_and_lists_what_applies() {
+fn v1_check_refuses_each_problem_at_the_package() {
     let (_temp, game_root) = installed(&[
         ("neutral.a", Some(json!([floor(), pick()]))),
         ("neutral.b", Some(json!([floor(), switch("extra", false)]))),
@@ -180,11 +184,21 @@ fn v1_check_reports_each_problem_at_the_package_and_lists_what_applies() {
             ]
         }),
     );
-    let checked = check(&game_root);
-    assert_eq!(checked.status, "checked");
-    assert_eq!(checked.root_files, ["bundle.json", "goals.json"]);
+    let error = check_standard_pack_root(StandardPackCheckRequest {
+        root: game_root.clone(),
+    })
+    .expect_err("D1: the root check of variables refuses the root");
+    assert_eq!(error.code, ROOT_INVALID, "{}", error.message);
+    let details = error.details.clone().unwrap_or(Value::Null);
+    let issues = details["issues"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|issue| issue["values"].clone())
+        .collect::<Vec<_>>();
     assert_eq!(
-        root_invalid_values(&checked.warnings),
+        issues,
         [
             variable_warning(
                 &game_root,
@@ -194,12 +208,10 @@ fn v1_check_reports_each_problem_at_the_package_and_lists_what_applies() {
             ),
             variable_warning(&game_root, "neutral.b", "variable_conflict", "/variables/1"),
             variable_warning(&game_root, "neutral.c", "variable_conflict", "/variables/0"),
-        ]
+        ],
+        "{details}"
     );
-    assert_eq!(
-        serde_json::to_value(&checked.variable_provenance).expect("the listing"),
-        json!({"pack": ["floor"], "model": []})
-    );
+    assert_eq!(details["outcome"]["values"], issues[0], "{details}");
 }
 
 #[test]

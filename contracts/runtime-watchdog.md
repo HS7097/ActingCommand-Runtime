@@ -153,7 +153,10 @@ installer update or rollback (or its undo), a tick that would consider a start a
      id: the watchdog never starts a root whose installer state it cannot read.
      **The pass list**: the code lists the kinds that are *no* U, `release_stage`, `adopt`,
      `stop`, `start` and `release_hold`, and every other kind is a U. A kind this build does
-     not know is unreadable and stands aside.
+     not know is unreadable and stands aside. C3 fix round 1: a `pack_place` whose journal
+     (`install\operations\<id>.json`) says it placed and checked every item and owes only the
+     release of its hold is no U either; a journal that cannot be read or is of any other shape
+     keeps it a U ([install-cli.md](install-cli.md), "A placement's release owed").
    - **P**, processes named `actingcommand-actingd.exe` whose executable path is under
      `<root>\` (case-insensitive), or whose path cannot be read, through a CIM query
      in a hidden Windows PowerShell. The same query reads the last boot time

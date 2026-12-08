@@ -81,7 +81,7 @@ use super::{
 use crate::CliError;
 use crate::codes::{ActinglabCode, BundleProblem, LayoutProblem, ReadbackProblem, VerifyStep};
 use actingcommand_contract::codes::{ContractCode, SharedCode};
-use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};
+use actingcommand_contract::outcome::{IoOp, Outcome, OutcomeEnvelope, RawSource};
 use actingcommand_contract::{
     BundleIndex, BundleMaintenance, BundleSource, CatalogScheduleFacts,
     GOAL_TABLES_PACKAGE_REVISION, GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION,
@@ -954,17 +954,26 @@ fn write_zip(path: &Path, entries: &BTreeMap<String, Vec<u8>>) -> Result<(), Out
 }
 
 /// A failure of `package bundle` or `standard-pack check` as an outcome, caused by the
-/// admission's code where the refusal carries one.
+/// admission's code where the refusal carries one; else (the coordinator's ruling of 12-08 on the
+/// Lab's gaps, second slice, fix round 1) by the refusal's own outcome where it carries one
+/// (`details.outcome`: of `standard-pack check`'s refusal, its first problem with its values, the
+/// package, its `control.json` and the pointer of the declaration), so the report's JSON says
+/// what was refused and not its code alone.
 fn lab_failure(error: &CliError) -> Outcome {
     developer_line(VerifyStep::Bundle, error);
     let outcome = relayed(error);
-    match error
-        .details
-        .as_ref()
+    let details = error.details.as_ref();
+    if let Some(code) = details
         .and_then(|details| details.get("code"))
         .and_then(serde_json::Value::as_str)
     {
-        Some(code) => outcome.caused_by(Outcome::relayed(code)),
+        return outcome.caused_by(Outcome::relayed(code));
+    }
+    match details
+        .and_then(|details| details.get("outcome"))
+        .and_then(|envelope| serde_json::from_value::<OutcomeEnvelope>(envelope.clone()).ok())
+    {
+        Some(envelope) => outcome.caused_by(envelope.into_outcome()),
         None => outcome,
     }
 }

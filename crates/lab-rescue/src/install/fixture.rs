@@ -1203,6 +1203,16 @@ pub(super) struct FakeRuntime {
     /// (`CONNECTION_PREPARATION_CLAIM_WAIT_MS` on the fake clock), as the Runtime refuses it.
     pub(super) leased_at_resume: RefCell<BTreeMap<String, u64>>,
     pub(super) leased_until: RefCell<BTreeMap<String, u64>>,
+    /// C3 fix round 1 (the review's S1, the shape of 12-08): by alias, how long (fake ms) from the
+    /// first resume asked of it the device the instance shares is held by another instance's run
+    /// (none by default), and by alias the fake time until which it is. The instance's own status
+    /// shows neither a lease nor a queued request, and every resume of it is refused
+    /// `lease_queue_expired` once the Runtime's wait of its reconnect's turn passed, as for a lease.
+    pub(super) device_held_at_resume: RefCell<BTreeMap<String, u64>>,
+    pub(super) device_held_until: RefCell<BTreeMap<String, u64>>,
+    /// C3 fix round 1 (the review's S3): the Runtime goes away (its process died) right after it
+    /// refused this many resumes in all (none by default).
+    pub(super) gone_after_refused: Cell<Option<usize>>,
 }
 
 /// Workflow #513 B1-2: what an apply judged as the Runtime judges it leaves undone, for the checks
@@ -1314,6 +1324,9 @@ impl FakeRuntime {
             kept_pause_rows: RefCell::new(Vec::new()),
             leased_at_resume: RefCell::new(BTreeMap::new()),
             leased_until: RefCell::new(BTreeMap::new()),
+            device_held_at_resume: RefCell::new(BTreeMap::new()),
+            device_held_until: RefCell::new(BTreeMap::new()),
+            gone_after_refused: Cell::new(None),
         }
     }
 
@@ -1463,6 +1476,15 @@ impl FakeRuntime {
     /// C3: whether a run holds the lease of `alias` now, on the fake clock.
     fn leased(&self, alias: &str) -> bool {
         self.leased_until
+            .borrow()
+            .get(alias)
+            .is_some_and(|until| self.clock.get() < *until)
+    }
+
+    /// C3 fix round 1: whether another instance's run holds the device `alias` shares now, on the
+    /// fake clock (its own status shows nothing of it).
+    fn device_held(&self, alias: &str) -> bool {
+        self.device_held_until
             .borrow()
             .get(alias)
             .is_some_and(|until| self.clock.get() < *until)
@@ -1728,13 +1750,30 @@ impl RuntimeLink for FakeRuntime {
                 .borrow_mut()
                 .insert(alias.to_owned(), self.clock.get() + lease_ms);
         }
-        if self.leased(alias) {
+        // C3 fix round 1: likewise another instance's run on the device the instance shares, which
+        // its own status does not show.
+        if let Some(held_ms) = self.device_held_at_resume.borrow_mut().remove(alias) {
+            self.device_held_until
+                .borrow_mut()
+                .insert(alias.to_owned(), self.clock.get() + held_ms);
+        }
+        if self.leased(alias) || self.device_held(alias) {
             self.clock.set(
                 self.clock.get() + actingcommand_contract::CONNECTION_PREPARATION_CLAIM_WAIT_MS,
             );
             self.calls
                 .borrow_mut()
                 .push(format!("resume {alias} refused"));
+            // C3 fix round 1: the Runtime that goes away after so many refusals.
+            let refusals = self
+                .calls
+                .borrow()
+                .iter()
+                .filter(|call| call.starts_with("resume ") && call.ends_with(" refused"))
+                .count();
+            if self.gone_after_refused.get() == Some(refusals) {
+                self.running.set(false);
+            }
             return Err(lease_queue_expired());
         }
         self.calls.borrow_mut().push(format!("resume {alias}"));

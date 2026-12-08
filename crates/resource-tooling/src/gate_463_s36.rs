@@ -10,11 +10,15 @@
 //   only, longer than 256 bytes within the file's 1024, and one held with a reason in Chinese
 //   carry that reason byte for byte and no `reference` member at all; S2's outcome carries no
 //   `held_*` value; a pack not held answers no `held`;
-// - `s36_a_variable_that_does_not_apply_is_listed_on_the_declaring_pack_s_row`: two packs that
-//   declare one variable differently each list, on their own row and in the check's order, the
-//   check's `standard_pack_package_unclassified` naming them by `package_id` and its
-//   `standard_pack_root_invalid` `variable_conflict` naming their `control.json` by `path`; the
-//   answer's `warnings` is the check's, unchanged; a pack no warning names answers no `warnings`;
+// - `s36_a_variable_that_does_not_apply_refuses_every_pack_s_root_check` (until D1, the
+//   coordinator's ruling of 12-08 on the Lab's gaps,
+//   `s36_a_variable_that_does_not_apply_is_listed_on_the_declaring_pack_s_row`, which held the
+//   problem as a warning on the declaring packs' rows): two packs that declare one variable
+//   differently make `standard-pack check` refuse the root, `standard_pack_root_invalid`
+//   `variable_conflict` naming their `control.json` by `path` and (fix round 1) their package;
+//   the readiness fails S7 of each declaring pack `check_refused` caused by its own declaration
+//   and of every other pack `root_refused`, `blocking_package_id` the first declaring pack and
+//   caused by its declaration, and answers no `warnings`, on no row;
 // - `s36_a_root_without_warnings_answers_as_before`: a root the check warns nothing of answers no
 //   `warnings` member on any pack's row, each row with the members it had before;
 // - `s36_a_warning_that_names_no_pack_is_on_no_row` (fix round 2): the composer's hint of a rule
@@ -355,7 +359,7 @@ fn s36_a_held_pack_s2_names_its_reason_and_reference() {
 }
 
 #[test]
-fn s36_a_variable_that_does_not_apply_is_listed_on_the_declaring_pack_s_row() {
+fn s36_a_variable_that_does_not_apply_refuses_every_pack_s_root_check() {
     let temp = TempDir::new().expect("temporary directory");
     let root = write_root(
         &temp,
@@ -368,56 +372,79 @@ fn s36_a_variable_that_does_not_apply_is_listed_on_the_declaring_pack_s_row() {
 
     let readiness = judge(&root);
 
-    let checked = check_standard_pack_root(StandardPackCheckRequest { root: root.clone() })
-        .unwrap_or_else(|error| panic!("the root is checked: {}: {}", error.code, error.message));
-    assert_eq!(readiness.warnings, checked.warnings);
-    for package_id in [DECLARES_A, DECLARES_B] {
-        let row = pack(&readiness, package_id);
-        assert_eq!(row.warnings.len(), 2, "{row:?}");
-        assert!(
-            row.warnings[0].is(SharedCode::StandardPackPackageUnclassified),
-            "{row:?}"
-        );
-        assert_eq!(
-            row.warnings[0].value("package_id"),
-            Some(&json!(package_id)),
-            "{row:?}"
-        );
+    let error = check_standard_pack_root(StandardPackCheckRequest { root: root.clone() })
+        .expect_err("D1: the root check of variables refuses the root");
+    assert_eq!(
+        error.code,
+        SharedCode::StandardPackRootInvalid.as_str(),
+        "{}",
+        error.message
+    );
+    // Fix round 1: each problem names the pack that declares it.
+    let declared = |package_id: &str| {
         let control = std::path::absolute(root.as_path())
             .expect("absolute game root")
             .join(package_id)
             .join("control.json");
+        json!({
+            "game": GAME,
+            "path": control.to_string_lossy(),
+            "standard_pack_problem": StandardPackProblem::VariableConflict.as_str(),
+            "json_pointer": "/variables/0",
+            "package_id": package_id
+        })
+    };
+    assert!(readiness.warnings.is_empty(), "{:?}", readiness.warnings);
+    // The declaring packs fail S7 `check_refused`, each caused by its own declaration; every
+    // other pack fails it `root_refused`, naming the first declaring pack and caused by its one.
+    for (package_id, problem, blocking, own) in [
+        (DECLARES_A, ReadinessProblem::CheckRefused, None, DECLARES_A),
+        (DECLARES_B, ReadinessProblem::CheckRefused, None, DECLARES_B),
+        (
+            CLAIM,
+            ReadinessProblem::RootRefused,
+            Some(DECLARES_A),
+            DECLARES_A,
+        ),
+        (
+            HOME,
+            ReadinessProblem::RootRefused,
+            Some(DECLARES_A),
+            DECLARES_A,
+        ),
+    ] {
+        let row = pack(&readiness, package_id);
+        assert!(row.warnings.is_empty(), "{row:?}");
+        assert!(!members(&readiness, package_id).contains("warnings"));
+        let answer = row
+            .item(ReadinessItem::RootChecked)
+            .unwrap_or_else(|| panic!("S7 is answered: {row:?}"));
+        assert!(answer.state == ItemState::Fails, "{row:?}");
+        let outcome = answer
+            .outcome
+            .as_ref()
+            .unwrap_or_else(|| panic!("S7 carries an outcome: {row:?}"));
         assert!(
-            row.warnings[1].is(SharedCode::StandardPackRootInvalid),
-            "{row:?}"
+            outcome.is(ResourceToolingCode::PackageDispatchWaiting),
+            "{outcome:?}"
         );
         assert_eq!(
-            json!(row.warnings[1].values()),
-            json!({
-                "game": GAME,
-                "path": control.to_string_lossy(),
-                "standard_pack_problem": StandardPackProblem::VariableConflict.as_str(),
-                "json_pointer": "/variables/0"
-            }),
-            "{row:?}"
+            outcome.value("readiness_problem"),
+            Some(&json!(problem.as_str())),
+            "{outcome:?}"
         );
-        let places = row
-            .warnings
-            .iter()
-            .map(|warning| {
-                readiness
-                    .warnings
-                    .iter()
-                    .position(|listed| listed == warning)
-                    .unwrap_or_else(|| panic!("the answer lists {warning:?}"))
-            })
-            .collect::<Vec<_>>();
-        assert!(places[0] < places[1], "{places:?}");
-        assert!(members(&readiness, package_id).contains("warnings"));
-    }
-    for package_id in [CLAIM, HOME] {
-        assert!(pack(&readiness, package_id).warnings.is_empty());
-        assert!(!members(&readiness, package_id).contains("warnings"));
+        assert_eq!(
+            outcome.value("blocking_package_id"),
+            blocking.map(|named| json!(named)).as_ref(),
+            "{outcome:?}"
+        );
+        let cause = outcome
+            .causes()
+            .first()
+            .map(|link| link.outcome().clone())
+            .unwrap_or_else(|| panic!("S7's failure has a cause: {outcome:?}"));
+        assert!(cause.is(SharedCode::StandardPackRootInvalid), "{cause:?}");
+        assert_eq!(json!(cause.values()), declared(own), "{cause:?}");
     }
 }
 

@@ -838,7 +838,13 @@ fail with (`catalog_activation_not_newer`,
 unreadable state root with the reader's own code, or
 `policy_state_ledger_incomplete`, `catalog_active_source_mismatch`,
 `catalog_legacy_pointer_pending` (a pre-migration active-pointer file that only
-startup migrates). Such a failure's outcome carries the refusal's own values and
+startup migrates). Since 0.12.145 (the coordinator's ruling of 12-08 on the Lab's
+gaps, second slice, fix round 1) a ledger and an active pointer that disagree
+are read again whole, at once, up to three reads within the ledger's deadline (an
+activation the running daemon commits between the two reads, in one transaction,
+is read as the new generation), and `phase_ms` `ledger` and `projection` sum the
+reads; only a root that disagrees at every read is `catalog_active_source_mismatch`.
+Such a failure's outcome carries the refusal's own values and
 links: a `catalog_activation_not_newer` names both generations
 (`active_catalog_id`, `_version`, `_hash` and `configured_catalog_id`,
 `_version`, `_hash`), from which the `replace` transition, expecting the active

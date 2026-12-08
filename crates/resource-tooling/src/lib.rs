@@ -226,6 +226,11 @@ mod gate_482_k1c;
 #[cfg(test)]
 mod gate_479_app_sys;
 
+// D1 (the coordinator's ruling of 12-08 on the Lab's gaps): standard-pack check refuses a root
+// whose packages' variables break the root check.
+#[cfg(test)]
+mod gate_variable_block;
+
 mod maa_task_graph;
 // Workflow #444 NOTICES-3: a notices directory on disk, held to the contract crate's rules.
 mod notices_directory;
