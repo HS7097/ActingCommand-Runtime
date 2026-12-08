@@ -392,12 +392,12 @@ pub(crate) fn refuse_goals(
 /// Workflow #463 V1 (contracts/package-variables.md, "The root check"): what `standard-pack check`
 /// says of the variables the packages of the game root `root` of `game` declare: the problems,
 /// one `standard_pack_root_invalid` per problem of the contract crate's root check
-/// (`check_root_variables`), each naming the declaring package's `control.json`, in the check's
-/// order (D1, the coordinator's ruling of 12-08 on the Lab's gaps: the check refuses the root with
-/// them; until 0.12.144 they were its warnings); and the provenance listing of the variables that
-/// apply, `None` when no package declares one. `goals` is the root's `goals.json` when it holds
-/// one: the names an accepted file uses for anything but a placement are no variable's (a refused
-/// file applies no entry, so it takes none).
+/// (`check_root_variables`), each naming the declaring package's `control.json` and (since its
+/// fix round 1) `package_id`, in the check's order (D1, the coordinator's ruling of 12-08 on the
+/// Lab's gaps: the check refuses the root with them; until 0.12.144 they were its warnings); and
+/// the provenance listing of the variables that apply, `None` when no package declares one.
+/// `goals` is the root's `goals.json` when it holds one: the names an accepted file uses for
+/// anything but a placement are no variable's (a refused file applies no entry, so it takes none).
 /// Workflow #463 V2 fix round 2: through the contract crate's one judgement of a root's variables
 /// (`judge_root_variables`), which the Runtime's scheduler workbench calls too, with the goal
 /// document absent, accepted or refused as read here. Workflow #455 G-SLx (register §1.501):
@@ -433,7 +433,12 @@ pub(crate) fn variable_report(
                 ))
             })?;
         let path = pack_directory(&entry.directory).join(PACKAGE_CONTROL_FILE);
-        warnings.push(root_issue_outcome(game, &path, &found.issue));
+        // The coordinator's ruling of 12-08 on the Lab's gaps, fix round 1: each problem names
+        // the package that declares it, so `standard-pack ready` (S7) puts it on that package's
+        // row and every other package's row on `root_refused` naming it.
+        warnings.push(
+            root_issue_outcome(game, &path, &found.issue).package_id(found.package_id.as_str()),
+        );
     }
     let declares = variables
         .iter()

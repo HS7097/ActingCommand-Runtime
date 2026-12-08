@@ -15,9 +15,10 @@
 //   `s36_a_variable_that_does_not_apply_is_listed_on_the_declaring_pack_s_row`, which held the
 //   problem as a warning on the declaring packs' rows): two packs that declare one variable
 //   differently make `standard-pack check` refuse the root, `standard_pack_root_invalid`
-//   `variable_conflict` naming their `control.json` by `path` and no package; the readiness, which
-//   carries a refusal that names no package on every pack, fails S7 of each pack `check_refused`
-//   caused by the first of them, and answers no `warnings`, on no row;
+//   `variable_conflict` naming their `control.json` by `path` and (fix round 1) their package;
+//   the readiness fails S7 of each declaring pack `check_refused` caused by its own declaration
+//   and of every other pack `root_refused`, `blocking_package_id` the first declaring pack and
+//   caused by its declaration, and answers no `warnings`, on no row;
 // - `s36_a_root_without_warnings_answers_as_before`: a root the check warns nothing of answers no
 //   `warnings` member on any pack's row, each row with the members it had before;
 // - `s36_a_warning_that_names_no_pack_is_on_no_row` (fix round 2): the composer's hint of a rule
@@ -379,18 +380,39 @@ fn s36_a_variable_that_does_not_apply_refuses_every_pack_s_root_check() {
         "{}",
         error.message
     );
-    let control = std::path::absolute(root.as_path())
-        .expect("absolute game root")
-        .join(DECLARES_A)
-        .join("control.json");
-    let first = json!({
-        "game": GAME,
-        "path": control.to_string_lossy(),
-        "standard_pack_problem": StandardPackProblem::VariableConflict.as_str(),
-        "json_pointer": "/variables/0"
-    });
+    // Fix round 1: each problem names the pack that declares it.
+    let declared = |package_id: &str| {
+        let control = std::path::absolute(root.as_path())
+            .expect("absolute game root")
+            .join(package_id)
+            .join("control.json");
+        json!({
+            "game": GAME,
+            "path": control.to_string_lossy(),
+            "standard_pack_problem": StandardPackProblem::VariableConflict.as_str(),
+            "json_pointer": "/variables/0",
+            "package_id": package_id
+        })
+    };
     assert!(readiness.warnings.is_empty(), "{:?}", readiness.warnings);
-    for package_id in [DECLARES_A, DECLARES_B, CLAIM, HOME] {
+    // The declaring packs fail S7 `check_refused`, each caused by its own declaration; every
+    // other pack fails it `root_refused`, naming the first declaring pack and caused by its one.
+    for (package_id, problem, blocking, own) in [
+        (DECLARES_A, ReadinessProblem::CheckRefused, None, DECLARES_A),
+        (DECLARES_B, ReadinessProblem::CheckRefused, None, DECLARES_B),
+        (
+            CLAIM,
+            ReadinessProblem::RootRefused,
+            Some(DECLARES_A),
+            DECLARES_A,
+        ),
+        (
+            HOME,
+            ReadinessProblem::RootRefused,
+            Some(DECLARES_A),
+            DECLARES_A,
+        ),
+    ] {
         let row = pack(&readiness, package_id);
         assert!(row.warnings.is_empty(), "{row:?}");
         assert!(!members(&readiness, package_id).contains("warnings"));
@@ -408,7 +430,12 @@ fn s36_a_variable_that_does_not_apply_refuses_every_pack_s_root_check() {
         );
         assert_eq!(
             outcome.value("readiness_problem"),
-            Some(&json!(ReadinessProblem::CheckRefused.as_str())),
+            Some(&json!(problem.as_str())),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            outcome.value("blocking_package_id"),
+            blocking.map(|named| json!(named)).as_ref(),
             "{outcome:?}"
         );
         let cause = outcome
@@ -417,7 +444,7 @@ fn s36_a_variable_that_does_not_apply_refuses_every_pack_s_root_check() {
             .map(|link| link.outcome().clone())
             .unwrap_or_else(|| panic!("S7's failure has a cause: {outcome:?}"));
         assert!(cause.is(SharedCode::StandardPackRootInvalid), "{cause:?}");
-        assert_eq!(json!(cause.values()), first, "{cause:?}");
+        assert_eq!(json!(cause.values()), declared(own), "{cause:?}");
     }
 }
 

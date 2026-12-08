@@ -5,7 +5,7 @@
 // root whose packages' variables break the root check, where until 0.12.144 it warned. Each case
 // fails the check with `standard_pack_root_invalid` (`usage_validation`, which the CLI answers with
 // a non-zero exit), the first problem as `details.outcome` and every one in `details.issues`, each
-// naming the declaring package's `control.json`:
+// naming the declaring package's `control.json` and (fix round 1) its `package_id`:
 // - `vb_t1_a_variable_two_packages_declare_differently_fails_the_check`: `variable_conflict` at
 //   each declaration;
 // - `vb_t2_a_root_of_more_than_96_names_fails_the_check`: `variable_out_of_limits` at the 97th
@@ -178,7 +178,7 @@ fn installed_with(packs: &[&str], write: &dyn Fn(&Path, &str)) -> (TempDir, Path
 }
 
 /// The values of the problem `problem` at `pointer` in the control declaration of the package
-/// `package_id` of `game_root`.
+/// `package_id` of `game_root`, which it names (fix round 1).
 fn problem_at(game_root: &Path, package_id: &str, problem: &str, pointer: &str) -> Value {
     let path = std::path::absolute(game_root)
         .expect("absolute game root")
@@ -188,7 +188,8 @@ fn problem_at(game_root: &Path, package_id: &str, problem: &str, pointer: &str) 
         "game": GAME,
         "path": path.to_string_lossy(),
         "standard_pack_problem": problem,
-        "json_pointer": pointer
+        "json_pointer": pointer,
+        "package_id": package_id
     })
 }
 

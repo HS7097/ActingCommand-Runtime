@@ -851,9 +851,9 @@ struct CheckWarning {
 
 impl CheckWarning {
     /// The warning `outcome` of the game root `root` at `directory`: the pack its `package_id`
-    /// names, else the pack whose directory holds its `path` (the root check of the variables
-    /// names the declaring pack's `control.json` and no package id) or whose directory, as the
-    /// registry names it, its `path` is (fix round 2: the refusals' comparison,
+    /// names, else the pack whose directory holds its `path` (until 0.12.144 the root check of
+    /// the variables named the declaring pack's `control.json` and no package id) or whose
+    /// directory, as the registry names it, its `path` is (fix round 2: the refusals' comparison,
     /// [`CheckRefusal::read`]), else none.
     fn read(outcome: &Outcome, root: &StandardPackRoot, directory: &Path) -> Self {
         let text = |key: &str| outcome.value(key).and_then(serde_json::Value::as_str);

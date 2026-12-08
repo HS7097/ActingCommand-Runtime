@@ -13,8 +13,8 @@
 //   `not_evaluated`);
 // - C2, `place --check`:
 //   `pc_c2_a_check_of_a_bundle_whose_plan_changes_is_refused_and_writes_nothing`
-//   (`actingctl_usage_invalid` `unusable` `--check` beside the plan, nothing paused, journalled,
-//   run or written; with `--plan` `conflicting`);
+//   (`actingctl_usage_invalid` `unusable` `<bundle>` beside the plan, nothing paused, journalled,
+//   run or written; with `--plan` `conflicting` `--check`);
 //   `pc_c2_a_check_of_the_placed_bundle_passes_its_three_rows` (`rerun`, `standard_pack_check`
 //   and `composition` pass, done, `installation_changed` false, no pause, no journal);
 //   `pc_c2_a_check_whose_row_fails_ends_post_check_failed` (the Tools' check fails:
@@ -494,7 +494,8 @@ fn pc_c1_a_race_then_a_digest_the_runtime_reaches_passes() {
 
 // C1: the same race, and after it the Runtime runs under a third generation whose digest is not
 // the expected one: the row compares as usual and fails when its wait ends, with the three
-// digests and `check_config_runs` 2; the operation ends `post_check_failed` with the hold kept.
+// digests and `check_config_runs` 2; the operation ends `post_check_failed` with the hold kept,
+// its `next` naming the `undo` and the `release_hold` (fix round 1).
 #[test]
 fn pc_c1_a_race_then_a_digest_the_runtime_does_not_reach_fails() {
     let scene = raced(&[GENERATION_BEFORE, GENERATION_THIRD], vec![race_line()]);
@@ -530,6 +531,9 @@ fn pc_c1_a_race_then_a_digest_the_runtime_does_not_reach_fails() {
     assert_eq!(values["rules_digest_before"], DIGEST_BEFORE, "{journal}");
     assert_eq!(values["check_config_runs"], 2, "{journal}");
     assert!(scene.calls_of("resume ").is_empty());
+    // Fix round 1: with the hold kept, `next` names the placement's `undo` beside its release.
+    assert!(placed["next"]["undo"].is_array(), "{placed}");
+    assert!(placed["next"]["release_hold"].is_array(), "{placed}");
 }
 
 // C1: check-config meets an activation, and the Runtime's catalog stays the one read before the
@@ -605,7 +609,8 @@ fn pc_c1_a_second_race_is_not_evaluated() {
 }
 
 // C2: `place --check` of a bundle whose plan changes the installed game root (its `schedule.json`
-// gains a rule) is `actingctl_usage_invalid` `unusable` naming `--check`, the plan beside it: no
+// gains a rule) is `actingctl_usage_invalid` `unusable` naming `<bundle>` (fix round 1; `--check`
+// before), the plan beside it: no
 // pause, no journal, no check-config and no Tools' check run, the game root byte for byte as it
 // was. With `--plan` as well, `--check` is `conflicting`, before anything is read.
 #[test]
@@ -621,7 +626,11 @@ fn pc_c2_a_check_of_a_bundle_whose_plan_changes_is_refused_and_writes_nothing() 
         refused["outcome"]["code"], "actingctl_usage_invalid",
         "{refused}"
     );
-    assert_eq!(refused["outcome"]["values"]["argument"], "--check");
+    // Fix round 1: what cannot be used is the bundle, not the switch.
+    assert_eq!(
+        refused["outcome"]["values"]["argument"], "<bundle>",
+        "{refused}"
+    );
     assert_eq!(
         refused["outcome"]["values"]["argument_problem"], "unusable",
         "{refused}"
@@ -767,6 +776,71 @@ fn pc_c2_a_check_whose_row_fails_ends_post_check_failed() {
     assert_eq!(scene.game_root_files(), files);
 }
 
+// C2 fix round 1: `place --check` of the bundle in place while no Runtime runs checks as a
+// placement while stopped does: `rerun` and `standard_pack_check` pass, `check_config` passes with
+// `bound` the instances the configuration binds to the game (none), and `composition` is
+// `not_evaluated` with `{runtime: stopped}`. The command is done, `installation_changed` false,
+// its top noting `check_not_evaluated` (`game`, `count` 1, `names` the row `composition`), so a
+// reader of the top alone does not take the check for whole. Nothing paused, journalled or
+// written, no catalog read, one check-config run.
+#[test]
+fn pc_c2_a_check_while_the_runtime_is_stopped_leaves_the_composition_not_evaluated() {
+    let scene = in_place(0);
+    scene.host.runtime.running.set(false);
+    let journals = scene.journal_ids();
+    let files = scene.game_root_files();
+    let logged = scene.host.log.borrow().len();
+
+    let (checked, exit) = scene.check();
+    assert_eq!(exit, 0, "{checked}");
+    assert_eq!(
+        checked["outcome"]["code"], "install_command_done",
+        "{checked}"
+    );
+    assert_eq!(
+        checked["outcome"]["values"]["installation_changed"], false,
+        "{checked}"
+    );
+    let rows = check_rows(&checked);
+    let results = rows
+        .iter()
+        .map(|row| {
+            format!(
+                "{} {}",
+                row["id"].as_str().unwrap_or_default(),
+                row["result"].as_str().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        results,
+        [
+            "rerun pass",
+            "standard_pack_check pass",
+            "check_config pass",
+            "composition not_evaluated",
+        ],
+        "{checked}"
+    );
+    assert_eq!(rows[2]["values"]["bound"], json!([]), "{checked}");
+    assert_eq!(
+        rows[3]["values"],
+        json!({"runtime": "stopped"}),
+        "{checked}"
+    );
+    let noted = caveat_of(&checked["outcome"], "check_not_evaluated")
+        .unwrap_or_else(|| panic!("no caveat check_not_evaluated at the top: {checked}"));
+    assert_eq!(noted["install_caveat"], "check_not_evaluated", "{checked}");
+    assert_eq!(noted["game"], GAME, "{checked}");
+    assert_eq!(noted["count"], 1, "{checked}");
+    assert_eq!(noted["names"], json!(["composition"]), "{checked}");
+    assert!(scene.calls_of("pause ").is_empty());
+    assert!(scene.calls_of("catalog").is_empty());
+    assert_eq!(scene.journal_ids(), journals);
+    assert_eq!(scene.game_root_files(), files);
+    assert_eq!(scene.check_config_runs(logged).len(), 1);
+}
+
 /// A switch variable named `name` with its `default`.
 fn switch(name: &str, default: bool) -> Value {
     json!({"name": name, "type": "switch", "title": {"en": "Switch"}, "default": default})
@@ -787,12 +861,34 @@ fn values_of<'a>(line: &'a Value, code: &str) -> Option<&'a Value> {
     }
 }
 
-/// D2: `place` of the zip of `scene` (an empty game root) refused in its plan, with and without
-/// `--plan`: `pack_invalid` caused by `standard_pack_root_invalid` with `problem` at `pointer` of
-/// the `control.json` of `package_id` below the zip, its game and package; nothing paused,
-/// journalled or written.
+/// C2 fix round 1: the values of the first `install_caveat_noted` whose `install_caveat` is `word`
+/// anywhere in `line` (an outcome or one of its links).
+fn caveat_of<'a>(line: &'a Value, word: &str) -> Option<&'a Value> {
+    match line {
+        Value::Object(members) => {
+            let values = members.get("values");
+            let noted = members.get("code").and_then(Value::as_str) == Some("install_caveat_noted")
+                && values
+                    .and_then(|values| values.get("install_caveat"))
+                    .and_then(Value::as_str)
+                    == Some(word);
+            if noted {
+                return values;
+            }
+            members.values().find_map(|inner| caveat_of(inner, word))
+        }
+        Value::Array(items) => items.iter().find_map(|inner| caveat_of(inner, word)),
+        _ => None,
+    }
+}
+
+/// D2: `place` of the zip of `scene` refused in its plan, with and without `--plan`:
+/// `pack_invalid` caused by `standard_pack_root_invalid` with `problem` at `pointer` of the
+/// `control.json` of `package_id` below the zip, its game and package; nothing paused, journalled
+/// or written, the game root (empty, or fix round 1's installed one) byte for byte as it was.
 fn refused_in_the_plan(scene: &Scene, package_id: &str, problem: &str, pointer: &str) {
     let journals = scene.journal_ids();
+    let files = scene.game_root_files();
     let canonical = fs::canonicalize(&scene.zip).expect("the canonical bundle");
     for params in [
         json!({"bundle": word(&scene.zip), "plan": true}),
@@ -824,7 +920,7 @@ fn refused_in_the_plan(scene: &Scene, package_id: &str, problem: &str, pointer: 
     }
     assert!(scene.calls_of("pause ").is_empty());
     assert_eq!(scene.journal_ids(), journals);
-    assert!(scene.game_root_files().is_empty());
+    assert_eq!(scene.game_root_files(), files);
 }
 
 // D2: two packs of the zip declare the variable `extra` with different defaults: the plan refuses
@@ -835,6 +931,38 @@ fn pc_d2_two_packs_declaring_a_variable_differently_are_refused_in_the_plan() {
         .declaring("neutral.a", &json!([switch("extra", false)]))
         .declaring("neutral.b", &json!([switch("extra", true)]));
     let scene = staged(None, &after);
+    refused_in_the_plan(&scene, "neutral.a", "variable_conflict", "/variables/0");
+}
+
+// D2, the shape of 12-08 (fix round 1): the installed game root holds two packs declaring `extra`
+// byte for byte; the zip carries one of them with its declaration changed and the other as it is
+// installed, whose item the plan answers `unchanged` (the zip of the installed root is planned
+// with that pack `unchanged`). The plan refuses the placement `pack_invalid` caused by
+// `variable_conflict` at the first pack's declaration, by `place` and `place --plan`: nothing
+// paused, journalled or written, the installed game root byte for byte as it was.
+#[test]
+fn pc_d2_a_changed_pack_beside_an_unchanged_one_is_refused_in_the_plan() {
+    let declaring = |default: bool| {
+        Layout::new(VARIABLES_RELEASED)
+            .declaring("neutral.a", &json!([switch("extra", default)]))
+            .declaring("neutral.b", &json!([switch("extra", false)]))
+    };
+    let installed = declaring(false);
+    let scene = staged(Some(&installed), &declaring(true));
+
+    let as_installed = scene.zip.with_file_name("neutral-installed.zip");
+    installed.write_zip(&as_installed);
+    let (planned, exit) = scene.line(
+        "place",
+        json!({"bundle": word(&as_installed), "plan": true}),
+    );
+    assert_eq!(exit, 0, "{planned}");
+    let unchanged = planned["plan"]["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["item"] == "neutral.b"))
+        .map(|item| item["state"].clone());
+    assert_eq!(unchanged, Some(json!("unchanged")), "{planned}");
+
     refused_in_the_plan(&scene, "neutral.a", "variable_conflict", "/variables/0");
 }
 

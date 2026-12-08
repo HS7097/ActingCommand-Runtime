@@ -10,7 +10,8 @@
 //   byte-identically applies once and is no problem; one whose declarations differ is
 //   `variable_conflict` at each declaration, and one whose name a `goals.json` heading uses is
 //   `variable_conflict` at its `name`, each one `standard_pack_root_invalid` naming the declaring
-//   package's `control.json`; the check refuses the root with them, the first as its outcome and
+//   package's `control.json` and its `package_id`; the check refuses the root with them, the first
+//   as its outcome and
 //   every one, in that order, in `details.issues`;
 // - `v1_a_root_without_variables_answers_without_the_listing`: the same root whose packages
 //   declare none answers no `variable_provenance` (the answer as before), and one whose package
@@ -131,7 +132,7 @@ fn root_invalid_values(warnings: &[Outcome]) -> Vec<Value> {
 }
 
 /// The values of the warning of `problem` at `pointer` in the control declaration of the package
-/// `package_id` of `game_root`.
+/// `package_id` of `game_root`, which it names (D1's fix round 1).
 fn variable_warning(game_root: &Path, package_id: &str, problem: &str, pointer: &str) -> Value {
     let path = std::path::absolute(game_root)
         .expect("absolute game root")
@@ -141,7 +142,8 @@ fn variable_warning(game_root: &Path, package_id: &str, problem: &str, pointer: 
         "game": GAME,
         "path": path.to_string_lossy(),
         "standard_pack_problem": problem,
-        "json_pointer": pointer
+        "json_pointer": pointer,
+        "package_id": package_id
     })
 }
 

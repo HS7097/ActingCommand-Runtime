@@ -2898,13 +2898,15 @@ const CHECK_FLAG: &str = "--check";
 /// C2 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice): `place --check`, the
 /// checks after a placement of a bundle already in place, without placing it. A plan that changes
 /// something (an item `new`, `replace` or `retire`) is `actingctl_usage_invalid` (`unusable`,
-/// `--check`) beside the plan, before anything else is read: the bundle is not the one in place.
+/// `<bundle>`; `--check` until fix round 1) beside the plan, before anything else is read: the
+/// bundle is not the one in place.
 /// Otherwise the rows of `place::check_in_place` over the game root as it is, a Runtime `running`
 /// or not, with no writer lock, no journal, no hold and no write, as a step `check` (`{game,
 /// checks, failed}`); a failed row ends the command `post_check_failed` (`count` the rows failed,
 /// `game`) with those rows also as `checks`, nothing to undo and no hold to release; else
-/// `install_command_done` with `installation_changed` false. The authorization and `--enables` are
-/// not read: nothing is placed.
+/// `install_command_done` with `installation_changed` false; either top with the rows' caveats as
+/// notes (fix round 1: `check_not_evaluated` when a row is `not_evaluated`). The authorization and
+/// `--enables` are not read: nothing is placed.
 fn place_check(
     context: &Context<'_>,
     paths: &Paths,
@@ -2915,8 +2917,9 @@ fn place_check(
     mut members: Map<String, Value>,
 ) -> Exit {
     const PLACE: InstallLocation = InstallLocation::PackPlace;
+    // Fix round 1: what cannot be used is the bundle, which is not the one in place.
     if placement.changes().next().is_some() {
-        return composite_exit(context, steps, install::unusable(CHECK_FLAG), members);
+        return composite_exit(context, steps, install::unusable("<bundle>"), members);
     }
     let checked = place::check_in_place(context.host, paths, loaded, placement, running);
     let top = if checked.failed == 0 {

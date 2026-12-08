@@ -2858,11 +2858,24 @@ pub(crate) fn check_step(
     let mut members = hold_kept(&paths, reason.as_ref(), false);
     members.insert("checks".to_owned(), evidence);
     // Workflow #453 S6: no hold to keep; the items stay placed, and `next` names their `undo`.
-    if cold {
-        members.insert(
-            "next".to_owned(),
-            json!({"undo": ["install", "undo", "--root", paths.plain, "--operation", operation.id()]}),
-        );
+    // The coordinator's ruling of 12-08 on the Lab's gaps, second slice, fix round 1: with a hold
+    // kept, `next` names that `undo` too, beside its `release_hold`: released alone, the instances
+    // would go on over the game root that failed its checks.
+    let undo = json!([
+        "install",
+        "undo",
+        "--root",
+        paths.plain,
+        "--operation",
+        operation.id()
+    ]);
+    match members.get_mut("next") {
+        Some(Value::Object(next)) => {
+            next.insert("undo".to_owned(), undo);
+        }
+        _ => {
+            members.insert("next".to_owned(), json!({ "undo": undo }));
+        }
     }
     Ok(StepEnd::Ends(
         super::refusal(command, InstallRefusal::PostCheckFailed)
@@ -2930,7 +2943,8 @@ pub(crate) struct InPlace {
     pub(crate) evidence: Value,
     /// How many rows failed.
     pub(crate) failed: usize,
-    /// The caveats the rows noted (`pack_full_check_skipped`).
+    /// The caveats the rows noted (`pack_full_check_skipped`; fix round 1: `check_not_evaluated`
+    /// when a row is `not_evaluated`).
     pub(crate) notes: Vec<Outcome>,
 }
 
@@ -2942,7 +2956,8 @@ pub(crate) struct InPlace {
 /// read that fails leaves the row `not_evaluated` with the failure), the schedule taken as
 /// unchanged, so no `schedule_changed_rules_unchanged`; without one, as a placement while the
 /// Runtime is stopped checks: `check_config` ([`check_config_row`], the instances the configuration
-/// binds to the game as `bound`) and `composition` `not_evaluated`.
+/// binds to the game as `bound`) and `composition` `not_evaluated`. Fix round 1: rows
+/// `not_evaluated` are also the caveat `check_not_evaluated` (`game`, `count`, `names` the rows).
 pub(crate) fn check_in_place(
     host: &dyn Host,
     paths: &Paths,
@@ -2989,11 +3004,24 @@ pub(crate) fn check_in_place(
             json!({"runtime": "stopped"}),
         ));
     }
-    let failed = rows
-        .iter()
-        .filter(|row| row["result"] == "fail")
-        .filter_map(|row| row["id"].as_str().map(str::to_owned))
-        .collect::<Vec<_>>();
+    let ids_of = |result: &str| {
+        rows.iter()
+            .filter(|row| row["result"] == result)
+            .filter_map(|row| row["id"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let failed = ids_of("fail");
+    // C2 fix round 1: rows that prove nothing are said at the top, so a reader of the top alone
+    // does not take them for passed.
+    let unevaluated = ids_of("not_evaluated");
+    if !unevaluated.is_empty() {
+        notes.push(
+            super::caveat(PLACE, InstallCaveat::CheckNotEvaluated)
+                .game(placement.game.clone())
+                .count(unevaluated.len())
+                .names(unevaluated),
+        );
+    }
     let count = failed.len();
     InPlace {
         evidence: json!({"game": placement.game, "checks": rows, "failed": failed}),

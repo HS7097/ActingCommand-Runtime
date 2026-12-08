@@ -1615,7 +1615,10 @@ the rescue face:
   the instances bound to the bundle's game (the game comes from the bundle), waits until they are
   idle, places each item `.part` → `.old-<ms>` → in place (step `pack_item`), checks the bundle
   again, runs `<root>\tools\actinglab.exe standard-pack check` on the placed game root and checks
-  the composition ("The composition after a placement", below), releases and reads the schedule;
+  the composition ("The composition after a placement", below), releases and reads the schedule
+  (a failed check ends it `post_check_failed` with the hold kept, `next` naming its
+  `release_hold` and, since 0.12.145, the placement's `undo`, to take first: released alone, the
+  instances would go on over the root that failed);
   the notices directory is one item (kind `notices`, Workflow
   #444 NOTICES-2), placed first and, when the zip no longer carries it, set aside as a root file
   is; the loading templates directory is one item (kind `loading`, `<game root>\loading`, Workflow
@@ -1773,14 +1776,17 @@ the rescue face:
 - **`place --check`** (C2, since 0.12.145; the coordinator's ruling of 12-08 on the Lab's gaps;
   MCP `check`): only the checks of a bundle already in place. The plan is made as for a placement;
   one that changes something (an item `new`, `replace` or `retire`) is `actingctl_usage_invalid`
-  (`unusable`, `--check`) beside the plan, and with `--plan` the switch is `conflicting`. Otherwise
+  (`unusable`, `<bundle>`, the bundle not being the one in place; `--check` until its fix round 1)
+  beside the plan, and with `--plan` the switch is `conflicting`. Otherwise
   the checks after a placement run over the game root as it is, as the step `check` (`game`,
   `checks`, `failed`), with no writer lock, no journal, no hold and no write: `rerun`, answered by
   the plan itself, `standard_pack_check`, and with a Runtime `composition` (the catalog read now as
   `catalog_before`, the schedule taken as unchanged, so never `schedule_changed_rules_unchanged`),
   without one `check_config` and `composition` `not_evaluated`, as a placement while stopped. A
   failed row ends the command `post_check_failed` (`count`, `game`), the rows also as `checks`;
-  else `install_command_done` with `installation_changed` false. The authorization is not read.
+  else `install_command_done` with `installation_changed` false. Fix round 1: a row
+  `not_evaluated` proves nothing, so either top then also notes the caveat `check_not_evaluated`
+  (`game`, `count` and `names` those rows). The authorization is not read.
 - **`place` while the Runtime is stopped** (Workflow #453 S6, since 0.12.59; register §1.345; the
   coordinator's rulings of 11-13 on board #453, not the owner's words; fix 1 after the
   independent review). With no Runtime answering, `place` no longer refuses
@@ -3143,6 +3149,9 @@ the fragment registers, names the command.
   `commit_sha`) and `prune_unprobed` (`count`, the probe's failure as the cause), each a note of
   `install_command_done` of `install_update_apply` (and of `install_resume` through its `related`
   link); the journal step `prune`; no code, location or key is new.
+- **C2 fix round 1** (since 0.12.145; "`place --check`"): `install_caveat` `check_not_evaluated`
+  (`game`, `count`, `names` the rows), a note of the top of `place --check` with a row
+  `not_evaluated`; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

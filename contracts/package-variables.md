@@ -245,14 +245,25 @@ then declaration order), the first of these holds:
 | `variable_cap_range` | a package that declares it reads a designated effect's cap from `session.dispatch.parameter.<name>` (`max_repeats: {fact_key}`, which takes a whole number from 0 to 1000), or (Workflow #477 LR-1, since 0.12.79) a press step's count from it (`presses: {fact_key}`, read as such a cap is), and the variable is of another type than `integer` (fix round 1: a cap is read from an `integer` variable only), or an `integer` whose `min` is below 0 (fix round 1) or whose `max` is above 1000, the first of these | `/variables/<i>/type`, `/variables/<i>/min` or `/variables/<i>/max` of each such package's declaration |
 
 Each problem is one `standard_pack_root_invalid` with `game`, `path` (the package's
-`control.json`), `standard_pack_problem` and `json_pointer`, and no variable of that name applies
-(as a refused `goals.json` applies no entry). Since 0.12.145 (D1, the coordinator's ruling of 12-08
-on the Lab's gaps) **`standard-pack check` refuses the root** with them, after the composition's
-checks and before `goals.json`'s: the check fails (a non-zero exit), its outcome the first
-problem, `details.issues` every one and its message naming each; until 0.12.144 each was a
-warning and the root was checked. So `standard-pack adopt` (its `root_check`), `resource verify`'s
-`bundle` step, `standard-pack ready` (S7) and the post check of the installer's `place` fail on
-them too. The plan of `place` (D2) holds the variables its zip's packs declare (each
+`control.json`), `standard_pack_problem`, `json_pointer` and `package_id` (the declaring package;
+since D1's fix round 1), and no variable of that name applies (as a refused `goals.json` applies
+no entry). Since 0.12.145 (D1, the coordinator's ruling of 12-08 on the Lab's gaps)
+**`standard-pack check` refuses the root** with them, after the composition's checks and before
+`goals.json`'s: the check fails (a non-zero exit), its outcome the first problem,
+`details.issues` every one and its message naming each; until 0.12.144 each was a warning and the
+root was checked. So `standard-pack adopt` (its `root_check`), `resource verify`'s `bundle` step
+and `standard-pack build` (their failure caused by the first problem), `standard-pack ready` (S7:
+each declaring package `check_refused` with its own problem, every other package `root_refused`
+with `blocking_package_id` the first declaring package), the post check of the installer's
+`place`, and the rescue module's `vision check` fail on them too: `vision check` runs the check on
+every game root under `standard_packs.root`, and one root that fails refuses the whole command
+(`pack_invalid` naming that game and root), every game's check included. `standard-pack adopt`
+takes one package at a time and checks it beside the repository's root as it stands, so to change
+the declaration of a name two packages of the repository share, first write the new declaration
+by hand into the `control.json` of the package not being adopted, in the repository, then adopt
+the package being adopted with the same declaration: adopting either while the other keeps the
+old declaration is refused (`variable_conflict`). The plan of `place` (D2) holds the variables its
+zip's packs declare (each
 `control.json`'s `variables` read by `parse_package_variables` against its `provides`; a
 declaration that does not read counts none, its admission being the post check's) to each other
 and to the zip's `goals.json` by the same `judge_root_variables`: the first `variable_conflict` or
