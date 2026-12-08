@@ -5974,3 +5974,12 @@ tests = [
     "actingcommand-runtime-host::lib::host::emulator_autostart::tests::f6_3_a_seat_left_by_unwinding_gives_back_its_own_turn_alone",
 ]
 incident = ["EMU-HANG F6"]
+
+# Remedy stop told (0.12.145; the coordinator's ruling of 12-08, slice 3, F1 and F2; contracts/remedies.md, 5.5; no new code, no configuration key, no interface revision), on the remedy fixture of gate_411_b15h with a daemon's log: a round that stops for a person (policy_remedy_unchosen, no_choice) is told where its signal:remedy:stopped: record is new, one line in the daemon's log and one Warning runtime.failed record under the instance's links, both with the signal's code and values; the next evaluation, the signal in the projection, tells nothing; a person's lift (the instance's choice record republished empty) is not told, and the next round's stop is told once more (1). A remedy signal that is no stop (policy_remedy_expired at the window's end) is recorded as before, with no line of a remedy code in the daemon's log and no runtime.failed record of one (2). gate_411_b15h's fixture takes an optional daemon's log; its other tests unchanged.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_411_b15h::remedy_told_1_a_stop_is_told_once_in_the_log_and_under_the_instance_and_again_after_a_lift",
+    "actingcommand-runtime-host::lib::tests::gate_411_b15h::remedy_told_2_a_remedy_signal_that_is_no_stop_is_not_told",
+]
+incident = []
