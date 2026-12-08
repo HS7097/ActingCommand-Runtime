@@ -39,6 +39,11 @@
 //! next start queues it again behind the restored pause (`idle`), so it runs once after the
 //! resume.
 //!
+//! SWITCH-LONE (0.12.146; the coordinator's ruling of 12-08; `contracts/device-group.md`, "An
+//! instance alone that declares a startup package"): the switch before a run also runs it, on the
+//! run's own key, for an instance alone on its device that declares one and whose application is
+//! not in front (`HostShared::switches_before_run`), as it does for a member and an iOS handset.
+//!
 //! The stuck-recovery ladder (`recovery_ladder`) runs its rung packages through the same
 //! runner on its own key.
 //!
@@ -505,7 +510,8 @@ impl HostShared {
     /// recorded as any startup package's (`runtime.failed` under the member and the causation
     /// id) and returned; a Runtime-level one is the error. Afterwards the key must still
     /// validate: a key the startup run lost is the run's failure. Workflow #479 IOS-ENTRY
-    /// (0.12.119): an iOS handset alone on its device runs its startup package so too
+    /// (0.12.119): an iOS handset alone on its device runs its startup package so too, and
+    /// (SWITCH-LONE, 0.12.146) any instance alone that declares one
     /// (`HostShared::switches_before_run`); every other instance alone is refused.
     pub(super) fn run_startup_package_on_borrowed_key(
         &self,
@@ -585,7 +591,8 @@ impl HostShared {
     /// the key, `startup_package_missing` for a member with no startup package, or
     /// `contained_task_deadline_unavailable` for a key with too little time left. An instance
     /// alone on its device is refused first (`instance_mismatch`), but an iOS handset (Workflow
-    /// #479 IOS-ENTRY, `HostShared::switches_before_run`).
+    /// #479 IOS-ENTRY, `HostShared::switches_before_run`) and an instance alone that declares a
+    /// startup package (SWITCH-LONE).
     pub(super) fn borrowed_key_admits(
         &self,
         token: &LeaseToken,

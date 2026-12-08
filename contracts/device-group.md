@@ -208,7 +208,9 @@ data is migrated. It holds because:
   today's keys and values ("One queue, one worker, one lease per device").
 - The new reason (`device_group_waiting`), the switch and its cooldown exist only when another
   member has the device, which a group of one never has (since Workflow #479 IOS-ENTRY, 0.12.119,
-  but the switch and its cooldown of an iOS handset, "An iOS handset alone" below). The group
+  but the switch and its cooldown of an iOS handset, "An iOS handset alone" below; since
+  SWITCH-LONE, 0.12.146, those of an instance alone that declares a startup package, "An instance
+  alone that declares a startup package" below). The group
   rules of the form apply only to a group of several, but the name's (`name_invalid`), which a
   file without `device_group` never meets.
 - No record type, payload member, phase word, fact key, tag or closed vocabulary of the ledger is
@@ -228,7 +230,8 @@ There are three exceptions:
   it is a row of the manifest and of the program fact `config.parameters.scheduling` on every
   root, with its default ([runtime-config.md](runtime-config.md), "The `scheduling` section").
   Nothing a group of one does reads it, but an iOS handset's failed switch (since 0.12.119, "An
-  iOS handset alone" below);
+  iOS handset alone" below) and the failed switch of an instance alone that declares a startup
+  package (since 0.12.146, "An instance alone that declares a startup package" below);
 - the defaults file's ladder profile `without_emulator_restart` (MAPP-1, "The configuration
   form"), a member of the default of `recovery_ladder.profiles`. On a root whose file and
   instructions leave that key at its default (a profile set the file names replaces the default
@@ -298,7 +301,9 @@ whether its entry names a `device_group` alone or none (`HostShared::switches_be
   ("The member in front"), a person's `ApplicationLifecycle` start and the ladder's application
   restart rung stop nothing first ("Where the switch runs"), and the device map handed to the
   evaluator names no such device. Every other instance alone on its device (an emulator, an Android
-  handset) never meets the switch, its records and its bytes as before.
+  handset) meets the switch only when it declares a startup package (since 0.12.146, "An instance
+  alone that declares a startup package" below); one that declares none never meets it, its
+  records and its bytes as before.
 - **A known boundary** (the coordinator's question, read in the code; no mechanism is added in this
   slice). When such a handset's application never comes to the front (the phone locked, the
   application closing as it starts), each try is one failed switch per cooldown and per pair's
@@ -313,6 +318,69 @@ whether its entry names a `device_group` alone or none (`HostShared::switches_be
   keep failing"). No ladder climbs (so no `instance_entry_blocked_recovery_failed`), PACE never sets
   such a pair aside while nothing else succeeds on the instance, and only a rule's own `on_failure`
   pauses a task (one whose `escalation_threshold` is 1, at its first failure, as for any failure).
+
+**An instance alone that declares a startup package (SWITCH-LONE, since 0.12.146; the
+coordinator's ruling of 12-08).** Until 0.12.145 every instance alone on its device but an iOS
+handset never met the switch. Seen on an emulator with 0.12.144: the owner used the emulator by
+hand and left the application in the background. Every scheduled run after that was refused by
+the foreground gate at its first input (`application_not_foreground`), ended with no terminal, so
+no ladder and no entry block saw it, and nothing brought the application back: the host runs the
+startup package by itself after an emulator start, at the idle action's wake and in a switch only,
+and a resume reconnects the backend alone. From 0.12.146 the switch before a run, and only it, takes
+every instance alone on its device that declares a startup package (an emulator, an Android
+handset), on the iOS handset's path above, nothing written anew (`HostShared::switches_before_run`):
+
+- **Its read decides.** One foreground read on the run's key, the foreground gate's own query
+  (step 1). The instance's own application in front: nothing more, no record and no renewal; the
+  read's time is the switch's. Anything else (another package, no resumed activity): its startup
+  package runs on the run's key, nothing being stopped first, the run renews its lease, and only
+  then does the run take its own first frame. Since fix round 1 (the review's S2) the package read,
+  when one was, is recorded first as the instance's `application.foreground`, as the foreground
+  gate records what it reads (when it changed), so the ledger keeps what was in front. A failed
+  switch is a member's, as for the iOS
+  handset: `application_switch_failed` at its step, the run settled failed before its request
+  lifecycle, no ladder, the instance's candidates held for
+  `scheduling.device_group.switch_failure_cooldown_ms`; a startup run ending on the update dialog
+  or on a page for a person fails it at `startup_package` with that code, and the instance's fact
+  holds the instance.
+- **Scheduled runs only** (fix round 1, the review's M2; the coordinator's ruling of 12-08). Every
+  run the policy dispatches takes it, a fact refresh's run included. A person's direct run (`run
+  start` from the Lab or MCP, a standard pack trial, `lab run`) of such an instance takes none, as
+  until 0.12.145 (`HostShared::direct_run_switch_applies`): a person chose the state it starts
+  from (a cold start from the desktop among them), and its failed switch would hold the instance's
+  scheduled candidates. A member and an iOS handset switch before a direct run as before.
+- **The startup run's time** (fix round 1, the review's M1). A fact refresh's run holds
+  `60 000 + R` ms, too little for a startup package that starts the application cold. So for every
+  instance that switches, a key with less than the startup run's lease time left is renewed to it
+  before the startup run (step 3, "The key's time"), and the run renews to its own lease after it.
+- **An instance alone that declares none** never meets the switch: its records, its bytes, its
+  lease and the cooldown table are as before (the MAPP-2b gate test pins it).
+- **The idle action's wake** already runs the startup package on its own claim before any run of
+  the instance (`close_app`, `stop_emulator`); the run's switch then reads the application in
+  front and runs nothing more, so the package runs once.
+- **Known, not changed.** A person who uses another application on the device without pausing the
+  instance has it covered by the instance's application at the next run's switch: pause the
+  instance to use the device by hand. An application store updating the application while the
+  Runtime does not know it (`health.application.update_required` not set) has the startup package
+  launch the application over the store; not verified on a device. No code, no configuration key
+  and no interface revision is added.
+- **A known boundary: a switch that keeps failing** (fix round 1, the review's S1; no mechanism
+  is added). A failed switch starts no ladder, so on an emulator alone nothing ever climbs to the
+  ladder's emulator restart: when another package's activity covers the application (a permission
+  dialog, a sign-in prompt, a store page) or the application closes as it starts, each switch
+  cooldown ends with one more try, each try one more launch or restart of the application by the
+  startup package, with no escalation and no alert, as for an iOS handset above. What the owner
+  finds: each try's `application_switch_failed` and the pair's failed execution record in the
+  ledger and its Errors view, the startup run's own failure records, the instance's
+  `application.foreground` naming the package that was read in front, and the schedule
+  explanation's `dispatch_instance_cooldown` with `failure_code` `application_switch_failed` while
+  the cooldown runs.
+- **A known boundary: a pause waits for the startup run** (fix round 1, the review's S3). The
+  startup run inside a switch is a run of its own that no stop may end ("A stop or a shutdown in
+  mid-switch"), so a pause or a stop of the instance's run that comes during it takes effect only
+  once it has ended: usually a minute or two, and at most the startup run's deadline when it is
+  stuck on a page it does not know. Until 0.12.145 a scheduled run of such an instance ran no
+  startup package, and a pause stopped it at its next check.
 
 ## Derived, never stored (MAPP-1: the map, the scheduler and the evaluator; MAPP-1b: the workers and the guards)
 
@@ -550,8 +618,10 @@ and every caller begins from a member of a group of several (`HostShared::switch
 them; since Workflow #479 G7 (0.12.116) a root reaches them with a group of handsets bound to one
 iOS device ("The configuration form"). Since Workflow #479 IOS-ENTRY (0.12.119) a run's switch,
 and nothing else of it, also begins from an iOS handset alone on its device
-(`HostShared::switches_before_run`; "A group of one is today", "An iOS handset alone"). Any other
-instance alone on its device keeps its path unchanged because the run path's existing
+(`HostShared::switches_before_run`; "A group of one is today", "An iOS handset alone"), and since
+SWITCH-LONE (0.12.146) from any instance alone that declares a startup package ("An instance alone
+that declares a startup package"). An instance alone on its device that declares none keeps its
+path unchanged because the run path's existing
 gates (the ED-2 gate among them) pass unchanged and because the slice's only entry is that
 group-of-several check; the MAPP-2b gate test pins that the entry is never taken (no device step
 of the switch, the lease `D_run + R`, a switch time of 0 for the settlement, no cooldown entry)
@@ -567,7 +637,9 @@ on which the entry is switched off.
   thread with `scheduling.parallel.enabled` off.
 - For a run a person starts (a direct task run from the Lab, the console or MCP `ac_run_pack`,
   `run_contained_task`): on its claim's key once granted and its deadline set, before the run
-  executes. Its request lifecycle was appended at its receipt, before its claim.
+  executes. Its request lifecycle was appended at its receipt, before its claim. Not for an
+  instance alone that declares a startup package (SWITCH-LONE fix round 1: "An instance alone that
+  declares a startup package", "Scheduled runs only").
 - Before a start of a member's application outside a switched run, the switch's steps 1 and 2
   only (`stop_others_before_start`: the member in front stopped, or every other member with the
   front unknown, nothing with the member's own package in front), since the caller's own action
@@ -598,7 +670,10 @@ on which the entry is switched off.
    execution provider): no other device query is made. Workflow #479 G3 (0.12.116): on an iOS
    handset the query is `acib front` of the member's own bundle
    ([device-binding.md](device-binding.md), "The application in front"): `in_front` is the
-   member's own package in front, and every other answer is no package in front.
+   member's own package in front, and every other answer is no package in front. SWITCH-LONE fix
+   round 1 (the review's S2): a run's switch that goes on to its startup run records the package
+   read, when one was, as the member's `application.foreground` (the foreground gate's own write,
+   when it changed), once the key's time check of step 2 has passed and before any stop.
 2. **Stop.** Before any stop of a run's switch, the key must have time enough left for the startup
    run of step 3 to start (step 3, "The key's time"); otherwise the step `startup_package` fails
    with `contained_task_deadline_unavailable` and nothing is stopped. (A start outside a run runs
@@ -658,7 +733,16 @@ on which the entry is switched off.
      the policy admission and for a direct run's claim (`contained_task_lease_ttl`). The switch
      runs inside that lease, and its startup run takes what is left of it: the startup run's
      deadline is the earlier of its own response deadline `D_s` and the key's expiry less `R`
-     (`RunNeed::Renews`, `borrowed_key_deadline`), so it may have less than `D_s`. What is left is
+     (`RunNeed::Renews`, `borrowed_key_deadline`). **Renewed for the startup run** (SWITCH-LONE
+     fix round 1, the review's M1; the coordinator's ruling of 12-08): when the key, just before
+     the startup run (after the stops), has less than the startup run's lease time `D_s + R`
+     left, the run renews its lease to `D_s + R` first (`HostShared::renew_for_startup_run`, the
+     renewal of step 4 under the run's request, within the same cap), and the startup run takes
+     the renewed token, so it always has its whole `D_s`; a refused renewal fails the step
+     `lease_renewal`. Every instance that switches takes it, a member, an iOS handset and an
+     instance alone alike; MAPP-2a's `RunNeed::For` renews nothing. Until then the startup run
+     could have less than `D_s`: a fact refresh's run (`60 000 + R`) left a cold start too little
+     to reach its home. What is left is
      too little for the startup run to start at all when the key has no more than `R` left: its
      deadline would then not lie after now, which is where the deadline check of every run
      (`contained_task_deadline_until`, the check MAPP-2a's startup run on the borrowed key goes
@@ -667,22 +751,23 @@ on which the entry is switched off.
      with `contained_task_deadline_unavailable`, as any failure of the switch does (the run
      settled failed, the member's switch cooldown, no ladder), never as a refusal of the member's
      declaration. "Too little" means only that the startup run cannot begin. A key with a little
-     more than `R` left is used: the other members are stopped first, the startup run begins with
-     the deadline that is left, and a startup run that then runs out of time (its deadline, the
-     key's expiry less `R`, comes before its home) fails the switch at `startup_package` like
-     any other failure of that step (the member's switch cooldown, no ladder). The run itself is
-     never squeezed: it starts only after a startup run that reached its home, and then on a full
-     renewed lease, `D_run + R` from the renewal (step 4), however little the startup run had
-     left. A caller that states the time it still needs on the key after the startup run
+     more than `R` left is used: the other members are stopped first, the key is renewed for the
+     startup run (above, since SWITCH-LONE fix round 1), and a startup run that then runs out of
+     time (its own deadline `D_s` comes before its home) fails the switch at `startup_package`
+     like any other failure of that step (the member's switch cooldown, no ladder). The run itself
+     is never squeezed: it starts only after a startup run that reached its home, and then on a
+     full renewed lease, `D_run + R` from the renewal (step 4). A caller that states the time it
+     still needs on the key after the startup run
      (MAPP-2a's form, `RunNeed::For`, the public `RuntimeHost::switch_application`) is asked, as
      MAPP-2a built it, for the startup run's lease time `D_s + R` and that time.
    - **Where the read, the stops and the startup run go.** Their time comes out of the granted
      lease, not out of the run's: the run renews its own lease after them (step 4). The one
      exception is a member already in front, whose switch is its read alone and renews nothing
      (step 4, "When nothing is renewed"). A switch whose
-     read, stops and startup run need more than the lease leaves fails at `startup_package`: too
-     little left before the startup run, or the startup run ending at its deadline, the key's
-     expiry less `R`, before its home. Nothing of the run's clock bounds the read and the stops:
+     read and stops leave no more than `R` fails at `startup_package` before the startup run, and
+     one whose startup run ends at its own deadline (since SWITCH-LONE fix round 1 on a key
+     renewed for it) before its home fails there too. Nothing of the run's clock bounds the read
+     and the stops:
      each ADB command they run ends within the ADB command timeout of the registration that runs
      it (an entry's `command_timeout_ms`, 12 000 ms by default), and a switch makes one read and
      at most one stop per other member.
@@ -692,8 +777,9 @@ on which the entry is switched off.
      (`crates/runtime-host/src/host/standard_pack_schedule.rs`) carries the longest response
      deadline, 1 800 000 ms, and a fact refresh's request 60 000 ms. A member's dispatch is
      granted its run's `D_run + R` as an instance alone's, the startup run takes what is left of
-     it, and the run then holds its own `D_run + R` from the renewal: no member is refused for its
-     deadlines.
+     it (renewed first to its own `D_s + R` when less is left, so always for a fact refresh's
+     run), and the run then holds its own `D_run + R` from the renewal: no member is refused for
+     its deadlines.
    - **History** (MAPP-2b, §1.353). MAPP-2b granted a member `D_s + D_run + R`, asked the key at
      each check for the run's own share of that lease (`RunNeed::OwnTime`), and refused a member
      whose `D_s + D_run` exceeded 1 800 000 ms at its admission and before a direct run's claim
@@ -724,7 +810,8 @@ on which the entry is switched off.
    - **When nothing is renewed.** With the member's own package in front (no startup run) and for
      an instance alone on its device, nothing is renewed and the granted token is the run's
      throughout (`run_token` returns it; for an instance alone it reads nothing; since 0.12.119 an
-     iOS handset alone is read as a member, its switch renewing after a startup run). So a member
+     iOS handset alone, and since 0.12.146 an instance alone that declares a startup package, is
+     read as a member, its switch renewing after a startup run). So a member
      already in front pays for its switch's one foreground read out of its run's own deadline:
      the deadline, moved on by the switch's time, is computed again from the granted lease and the
      earlier is kept, which is the granted lease's (the grant plus `D_run`, as an instance
@@ -758,8 +845,9 @@ and, MAPP-2d, the renewal included, on the Runtime clock) is taken out of the ru
   `task.<task id>.last_duration_ms` fact and the budget comparison (with a factor segment above
   1000, the budget time less that segment's reduction), are the run's own. The record's
   `observed_at_unix_ms` stays the instant the run ended. A settlement after a restart measures the
-  run from its own request, after the switch, as before. A run with no switch (every instance alone
-  on its device) subtracts 0, so its runtime, its sample and its verdict are what they were.
+  run from its own request, after the switch, as before. A run with no switch (an instance alone
+  on its device that takes none) subtracts 0, so its runtime, its sample and its verdict are what
+  they were.
 - **Nothing else.** No sample of the switch's time is kept, no default switch time and no key for
   it exist, and the quiet-hours horizon is not changed.
 
@@ -815,7 +903,7 @@ run's are the startup run's, which never starts a ladder), and its key is releas
 | `foreground_read` | A key that no longer validates as the device's (the scheduler's refusal), before any device step. The query's ADB failure is handled as the gate's: the member's `device.connected`, `application.foreground` and `task.page` are invalidated with `adb_unreachable`, and an unconfirmed ADB cleanup fences the member. `failure_code` is `application_foreground_unknown` or `instance_resources_fenced` |
 | `stop` | A key of another device or a member outside the holder's group, before any device step (`instance_mismatch`), or a key that no longer validates. The stop's own failure records, as the rung's (`application.failed` and the lifecycle failure). A fatal device error with confirmed resources fences the member whose application was being stopped (#411 A46). The stopped member's page is not forgotten. A failed close of the session the stop used fails the step too: after a force-stop that succeeded, with the close's own code, the page forgotten all the same; after a failed one, as that failure's related cleanup failure |
 | `startup_package` | A key with too little time left for the startup run to start (for a run's switch, no more than the heartbeat reserve; MAPP-2d), before any stop and again before the startup run (`contained_task_deadline_unavailable`); no startup package (`startup_package_missing`); the startup run's admission refusal (`startup_package_admission_failed`, `startup_package_adb_not_ready`) or its failed terminal; a key the startup run lost. A home that is not reached is the step's timeout, at the latest the key's expiry less the reserve. The stopped member's application stays stopped and the member's own is not known to run, and the key stays with the run until the run's end releases it |
-| `lease_renewal` | MAPP-2d: the run's renewal of its lease after the startup run handed the key back, refused by the scheduler (the lease lost, lapsed, fenced or taken over; `failure_code` the scheduler's code, `lease_mismatch`, `lease_expired`, `lease_missing` and the like) or failed; its failure records are the renewal's (`lease.transition_intent` and the lease failure). The key, when it still lives, stays with the run until the run's end releases it, with the token the scheduler holds |
+| `lease_renewal` | MAPP-2d: the run's renewal of its lease after the startup run handed the key back (since SWITCH-LONE fix round 1, or its renewal for the startup run before it, "The key's time"), refused by the scheduler (the lease lost, lapsed, fenced or taken over; `failure_code` the scheduler's code, `lease_mismatch`, `lease_expired`, `lease_missing` and the like) or failed; its failure records are the renewal's (`lease.transition_intent` and the lease failure). The key, when it still lives, stays with the run until the run's end releases it, with the token the scheduler holds |
 
 What each failing step leaves on the device: at `foreground_read`, nothing stopped and nothing
 started; at `stop`, the members stopped before the failed one stay stopped, the one whose stop
@@ -823,7 +911,9 @@ failed is as its device left it, and the member's own application is not started
 `startup_package`, every member the switch meant to stop is stopped, and the member's own
 application was not brought to its home (its startup run may have restarted it); at
 `lease_renewal` (MAPP-2d), every member the switch meant to stop is stopped, the member's own
-application is at its home (its startup run reached it), and no task of the run ran.
+application is at its home (its startup run reached it), and no task of the run ran; at the
+renewal for the startup run (SWITCH-LONE fix round 1), the same but the member's own application,
+not started.
 
 **What a person sees of a failed switch on the policy path** (MAPP-2b; no view changes). The run's
 failure, `application_switch_failed` with its step and its cause, as the run's failure record
@@ -910,7 +1000,8 @@ position 2 of [scheduling-blackout.md](scheduling-blackout.md), "Order of the de
 - **What it does not hold.** The device's other members compete for the device as before, so the
   device serves them meanwhile. A person's request for the member (a direct run, an
   `ApplicationLifecycle` request) is not held. A direct run goes through the switch, and its failed
-  switch starts the cooldown again.
+  switch starts the cooldown again; a direct run of an instance alone that declares a startup
+  package takes no switch (SWITCH-LONE fix round 1), so it never starts one.
 - **No ladder.** The failure still starts no recovery ladder (above), and the cooldown is no rung.
 - **The key.** A member of the `scheduling` section (`device_group.switch_failure_cooldown_ms`,
   `actingd-config` revision 30, Runtime 0.12.60), settable, default from the defaults file, read
@@ -918,8 +1009,10 @@ position 2 of [scheduling-blackout.md](scheduling-blackout.md), "Order of the de
   has no configuration of its own beyond its members' `device_group` ("The configuration form"),
   and the section's nearest failure wait, `scheduling.fact_refresh.failure_backoff_ms`, has none
   either. Until 0.12.118 a group of one never made a switch, so it never met the key; since
-  Workflow #479 IOS-ENTRY (0.12.119) an iOS handset alone on its device does, and its failed
-  switch starts this cooldown as a member's ("A group of one is today", "An iOS handset alone").
+  Workflow #479 IOS-ENTRY (0.12.119) an iOS handset alone on its device does, and since
+  SWITCH-LONE (0.12.146) an instance alone that declares a startup package, and its failed
+  switch starts this cooldown as a member's ("A group of one is today", "An iOS handset alone",
+  "An instance alone that declares a startup package").
 
 ## The member in front (ORD-1c, built in Runtime 0.12.60)
 
@@ -1002,8 +1095,9 @@ Past a limit nothing is written: no record, no held-set rule, no code.
 **A device of one.** The host names only devices of several, so on a host without one the map is
 handed to the evaluator alone, exactly as before ORD-1c, the policy host stages no wait and the
 switch writes nothing here: a group of one never reaches it, but an iOS handset's run since
-0.12.119, whose switch notes no member in front ("A group of one is today", "An iOS handset
-alone").
+0.12.119 and the run of an instance alone that declares a startup package since 0.12.146, whose
+switch notes no member in front ("A group of one is today", "An iOS handset alone", "An instance
+alone that declares a startup package").
 
 ## Identity on the device (MAPP, not built yet)
 

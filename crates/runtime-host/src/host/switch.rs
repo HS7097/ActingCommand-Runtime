@@ -54,6 +54,20 @@
 //! package brings it there before the run, as a member's does, and nothing is stopped. Everything
 //! else here (the stops of other members, a start outside a run, the member in front) stays a
 //! group of several's.
+//!
+//! SWITCH-LONE (0.12.146; the coordinator's ruling of 12-08; `contracts/device-group.md`, "An
+//! instance alone that declares a startup package"): the switch before a run takes every other
+//! instance alone on its device that declares a startup package too (an emulator, an Android
+//! handset), on the iOS handset's path: one foreground read, nothing more with its own application
+//! in front, else its startup package on the run's key and the renewal after it. An instance alone
+//! that declares none never meets the switch.
+//!
+//! SWITCH-LONE fix round 1 (the review's M1, M2 and S2; the coordinator's rulings of 12-08):
+//! before a run's startup run, a key with less than the startup run's lease time left is renewed
+//! to it first ([`HostShared::switch_application`], step 4), for every instance that switches; a
+//! person's direct run of an instance alone takes no switch, as until 0.12.145
+//! ([`HostShared::direct_run_switch_applies`]); and the package read in front before a startup run
+//! is recorded as the foreground gate records it (`application.foreground`).
 
 use super::resource_fence::UnconfirmedResources;
 use super::*;
@@ -75,7 +89,10 @@ pub(super) enum RunNeed {
     /// handed the key back (`HostShared::renew_after_switch`). The startup run takes what is left
     /// of the key: its deadline is the earlier of its response deadline and the key's expiry less
     /// the heartbeat reserve, and the key is too little for it to start at all when no more than
-    /// the reserve is left (that deadline would not lie after now).
+    /// the reserve is left (that deadline would not lie after now). SWITCH-LONE fix round 1 (the
+    /// review's M1): a key with more than the reserve but less than the startup run's lease time
+    /// left is renewed to that time before the startup run (`HostShared::renew_for_startup_run`),
+    /// so what is left is then its whole response deadline.
     Renews,
 }
 
@@ -116,7 +133,7 @@ pub(super) fn switch_runtime_failure(error: RuntimeHostError) -> RequestFailure 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ApplicationSwitch {
     /// The package the device reported in front through the member's registration; `None` when
-    /// it reported no resumed activity, and for an instance alone on its device, which the switch
+    /// it reported no resumed activity, and for an instance alone on its device that the switch
     /// leaves alone.
     pub front: Option<String>,
     /// The members whose applications the switch stopped, by alias, in the order it stopped them.
@@ -126,8 +143,8 @@ pub struct ApplicationSwitch {
 }
 
 /// `instance_mismatch` at the switch: a key that is not the device's of the member it names, a
-/// member outside the key holder's device group, or an instance alone on its device, which never
-/// takes part in a switch.
+/// member outside the key holder's device group, or an instance alone on its device that takes no
+/// part in a switch.
 pub(super) fn member_mismatch() -> RuntimeHostError {
     RuntimeHostError::request(
         RuntimeErrorCode::InstanceMismatch,
@@ -192,7 +209,8 @@ impl HostShared {
     /// leaves it out, the cooldown) applies to `instance_id`: a member of a device group of
     /// several. An instance alone on its device never meets any of it. Workflow #479 IOS-ENTRY:
     /// the run paths ask [`Self::run_switch_applies`] instead, which takes an iOS handset alone
-    /// too; a start outside a run and a step's own application effect keep this question.
+    /// too (SWITCH-LONE: and an instance alone that declares a startup package); a start outside
+    /// a run and a step's own application effect keep this question.
     pub(super) fn switch_applies(&self, instance_id: InstanceId) -> bool {
         #[cfg(test)]
         if self.switch_off_for_test.load(Ordering::Acquire) {
@@ -217,19 +235,34 @@ impl HostShared {
     /// "The switch before a run"): whether the switch before a run takes part in a run of
     /// `instance_id`: a member of a device group of several, or an iOS handset, alone on its
     /// device too (a group of one), whose application its own startup package brings to the front
-    /// when `acib front` does not answer it in front. Every other instance alone on its device
-    /// never meets the switch. A start outside a run ([`Self::stop_others_before_start`]), the
-    /// stops of other members and the member in front stay a group of several's.
+    /// when `acib front` does not answer it in front. SWITCH-LONE (0.12.146; "An instance alone
+    /// that declares a startup package"): or any other instance alone on its device that declares
+    /// a startup package, on the iOS handset's path. An instance alone that declares none never
+    /// meets the switch. A start outside a run ([`Self::stop_others_before_start`]), the stops of
+    /// other members and the member in front stay a group of several's. The instance table is read
+    /// for an instance alone that is no iOS handset; the start admitted it before any run.
     pub(super) fn switches_before_run(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
-        if self.in_group_of_several(instance_id) {
+        if self.switches_before_direct_run(instance_id)? {
             return Ok(true);
         }
-        self.ios_handset(instance_id)
+        self.has_startup_package(instance_id)
+    }
+
+    /// SWITCH-LONE fix round 1 (the review's M2; the coordinator's ruling of 12-08: a direct run
+    /// takes no switch on an instance alone): whether the switch takes part in a person's direct
+    /// run of `instance_id` (`RunContainedTask`: the Lab's and MCP's `run start`, a trial, `lab
+    /// run`): a member of a device group of several or an iOS handset, the question of 0.12.145. A
+    /// person chose the state a direct run starts from (a cold start from the desktop among them),
+    /// and its failed switch would hold the instance's scheduled candidates for the cooldown, so an
+    /// instance alone that declares a startup package switches before a scheduled run only.
+    fn switches_before_direct_run(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        Ok(self.in_group_of_several(instance_id) || self.ios_handset(instance_id)?)
     }
 
     /// Workflow #479 IOS-ENTRY (0.12.119): the run paths' question ([`Self::switches_before_run`]),
     /// which, in this crate's test build only, the test-only switch turns off as it turns off
-    /// [`Self::switch_applies`].
+    /// [`Self::switch_applies`]. SWITCH-LONE fix round 1: the scheduled path's (a fact refresh's
+    /// run included); a direct run asks [`Self::direct_run_switch_applies`].
     pub(super) fn run_switch_applies(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
         #[cfg(test)]
         if self.switch_off_for_test.load(Ordering::Acquire) {
@@ -238,15 +271,30 @@ impl HostShared {
         self.switches_before_run(instance_id)
     }
 
+    /// SWITCH-LONE fix round 1 (the review's M2): the direct path's question
+    /// ([`Self::switches_before_direct_run`]), which the test-only switch turns off as it turns
+    /// off [`Self::run_switch_applies`].
+    pub(super) fn direct_run_switch_applies(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        #[cfg(test)]
+        if self.switch_off_for_test.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.switches_before_direct_run(instance_id)
+    }
+
     /// Workflow #437 MAPP-2a (`contracts/device-group.md`, "The switch before a run"): the one
     /// entry of the switch before a run of the member `token` names, on that run's key (`token`
     /// on `connection_id`); `links` are the member's run's request links with the member and the
-    /// key's lease (the startup package's scheduling record carries them), `request_id` that
-    /// run's request, and `need` the time that run still needs on the key after the switch's
-    /// startup run.
+    /// key's lease (the startup package's scheduling record carries them), `request` that run's
+    /// request, and `need` the time that run still needs on the key after the switch's startup
+    /// run.
     ///
     /// 1. An instance alone on its device is left alone: nothing is read, stopped or run. Workflow
-    ///    #479 IOS-ENTRY: but an iOS handset, which has no other member to stop.
+    ///    #479 IOS-ENTRY: but an iOS handset, which has no other member to stop, and (SWITCH-LONE)
+    ///    an instance alone that declares a startup package ([`Self::switches_before_run`]).
     /// 2. The key must still validate as the device's, and the member's application must be
     ///    known; then one foreground read through the member's registration. Its ADB failure is
     ///    handled as the foreground gate's (the member's ADB facts dropped, an unconfirmed
@@ -256,12 +304,17 @@ impl HostShared {
     ///    `observe_foreground_application`): `in_front` is its own package in front, any other
     ///    answer no package in front, so every other member is stopped.
     /// 3. Otherwise, before any stop, the key's remaining time must cover the startup
-    ///    run and `need` (`HostShared::borrowed_key_admits`). The member in front, when the
-    ///    package in front is another member's, is stopped; with no member's package in front,
-    ///    or none, every other member is stopped, in id order, one stop each. All share one
-    ///    fresh causation id, and each stopped member's page is forgotten.
+    ///    run and `need` (`HostShared::borrowed_key_admits`). SWITCH-LONE fix round 1 (the
+    ///    review's S2): the package read in front, when one was, is then recorded as the
+    ///    foreground gate records it (`application.foreground`, written when it changed). The
+    ///    member in front, when the package in front is another member's, is stopped; with no
+    ///    member's package in front, or none, every other member is stopped, in id order, one stop
+    ///    each. All share one fresh causation id, and each stopped member's page is forgotten.
     /// 4. The member's startup package runs on the key under the same causation id, and the key
-    ///    goes back to the member's run.
+    ///    goes back to the member's run. SWITCH-LONE fix round 1 (the review's M1): with
+    ///    `RunNeed::Renews`, a key with less than the startup run's lease time left is first
+    ///    renewed to it under `request` ([`Self::renew_for_startup_run`]), and the startup run
+    ///    takes the renewed token; a renewal the scheduler refuses fails the step `lease_renewal`.
     ///
     /// A failed step is `application_switch_failed` with its step, the step's code and the
     /// package it concerned (`Ok(Err)`); the steps before it stay done. A member or a member to
@@ -272,12 +325,12 @@ impl HostShared {
     pub(super) fn switch_application(
         &self,
         links: EventLinksDraft,
-        request_id: RequestId,
+        request: &ValidatedRuntimeRequest<'_>,
         token: &LeaseToken,
         connection_id: ConnectionId,
         need: RunNeed,
     ) -> RuntimeHostResult<Result<ApplicationSwitch, RuntimeHostError>> {
-        self.switch_front(links, token, connection_id, Some((request_id, need)))
+        self.switch_front(links, token, connection_id, Some((request, need)))
     }
 
     /// Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run", "Where the
@@ -310,6 +363,9 @@ impl HostShared {
     /// reserve) from then (`HostShared::renew_after_switch`, its records under `request`, the
     /// run's request), inside the time measured here, so the renewal adds no time to the run's
     /// own. A switch that ran no startup run (the member's own package in front) renews nothing.
+    /// SWITCH-LONE fix round 1 (the review's M1): the startup run may have run on a key renewed
+    /// for it ([`Self::renew_for_startup_run`]), so the renewal after it takes the token the
+    /// scheduler holds for the lease ([`Self::run_token`]).
     pub(super) fn switch_before_run(
         &self,
         links: EventLinksDraft,
@@ -319,18 +375,15 @@ impl HostShared {
         lease_ttl_ms: u64,
     ) -> RuntimeHostResult<(u64, Result<ApplicationSwitch, RuntimeHostError>)> {
         let started_ms = self.monotonic_ms()?;
-        let mut switched = self.switch_application(
-            links,
-            request.request_id(),
-            token,
-            connection_id,
-            RunNeed::Renews,
-        )?;
-        if matches!(&switched, Ok(switch) if switch.started)
-            && let Err(failure) =
-                self.renew_after_switch(request, token, connection_id, lease_ttl_ms)?
-        {
-            switched = Err(failure);
+        let mut switched =
+            self.switch_application(links, request, token, connection_id, RunNeed::Renews)?;
+        if matches!(&switched, Ok(switch) if switch.started) {
+            let current = self.run_token(token, connection_id)?;
+            if let Err(failure) =
+                self.renew_after_switch(request, &current, connection_id, lease_ttl_ms)?
+            {
+                switched = Err(failure);
+            }
         }
         let took_ms = self.monotonic_ms()?.saturating_sub(started_ms);
         if let Err(failure) = &switched
@@ -436,6 +489,49 @@ impl HostShared {
         }
     }
 
+    /// SWITCH-LONE fix round 1 (the review's M1; `contracts/device-group.md`, "The key's time"):
+    /// the key a run's switch hands its startup run (`need` `RunNeed::Renews`). A fact refresh's
+    /// run holds `60 000 + R` ms, too little for a startup package that starts the application
+    /// cold, so a key `token` with less than the startup run's lease time left (its response
+    /// deadline and the heartbeat reserve, `D_s + R`) is first renewed to that time, with the
+    /// host's renewal of a Runtime-held lease (`HostShared::renew_held_lease`, its records under
+    /// `request`, the run's request), within the scheduler's cap of a grant; the startup run then
+    /// takes the renewed token, and the run renews again after it, as before
+    /// ([`Self::renew_after_switch`]). Every instance that switches takes this path, a member, an
+    /// iOS handset and an instance alone alike. A key with that time left, a member without a
+    /// startup package (refused at the startup run) and `RunNeed::For` (whose caller keeps the
+    /// token it holds) renew nothing and keep `token`. `Ok(Err)` is the renewal's refusal by the
+    /// scheduler; `Err` a Runtime-level failure of its records.
+    fn renew_for_startup_run(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        connection_id: ConnectionId,
+        need: RunNeed,
+    ) -> RuntimeHostResult<Result<LeaseToken, RuntimeHostError>> {
+        if !matches!(need, RunNeed::Renews) {
+            return Ok(Ok(token.clone()));
+        }
+        let Some(startup) = self.startup_package(token.instance_id())? else {
+            return Ok(Ok(token.clone()));
+        };
+        let startup_lease_ms = self
+            .contained_task_lease_ttl(&startup)
+            .map_err(|failure| *failure.error)?;
+        let left_ms = token
+            .expires_at_monotonic_ms()
+            .saturating_sub(self.monotonic_ms()?);
+        if left_ms >= startup_lease_ms {
+            return Ok(Ok(token.clone()));
+        }
+        match self.renew_held_lease(request, token, connection_id, startup_lease_ms) {
+            Ok(renewed) => Ok(Ok(renewed)),
+            Err(failure) if failure.poison_runtime => Err((*failure.error).into_fatal()),
+            Err(failure) if failure.error.is_fatal() => Err(*failure.error),
+            Err(failure) => Ok(Err(*failure.error)),
+        }
+    }
+
     /// Workflow #437 MAPP-2d (`contracts/device-group.md`, "The key's time"): the token of the
     /// lease `granted` names, as the scheduler holds it now. A member's run renews its lease once
     /// the switch's startup run has handed the key back, and the renewal replaces the token (the
@@ -445,7 +541,8 @@ impl HostShared {
     /// such lease any more (it ended, lapsed or was handed on), the granted token itself, so what
     /// then validates or releases it meets that end as before. An instance alone on its device
     /// never renews: its granted token is returned and nothing is read. Workflow #479 IOS-ENTRY:
-    /// but an iOS handset, whose switch may renew ([`Self::switches_before_run`]).
+    /// but an iOS handset, whose switch may renew ([`Self::switches_before_run`]), and
+    /// (SWITCH-LONE) an instance alone that declares a startup package.
     pub(super) fn run_token(
         &self,
         granted: &LeaseToken,
@@ -480,13 +577,14 @@ impl HostShared {
     ///
     /// Workflow #479 IOS-ENTRY (0.12.119): a run's switch (`startup`) takes an iOS handset alone
     /// on its device too ([`Self::switches_before_run`]), which has no other member to stop and
-    /// no member in front to note; a start outside a run stays a group of several's.
+    /// no member in front to note; so does (SWITCH-LONE) an instance alone that declares a startup
+    /// package. A start outside a run stays a group of several's.
     fn switch_front(
         &self,
         links: EventLinksDraft,
         token: &LeaseToken,
         connection_id: ConnectionId,
-        startup: Option<(RequestId, RunNeed)>,
+        startup: Option<(&ValidatedRuntimeRequest<'_>, RunNeed)>,
     ) -> RuntimeHostResult<Result<ApplicationSwitch, RuntimeHostError>> {
         #[cfg(test)]
         self.switch_entries_for_test.fetch_add(1, Ordering::AcqRel);
@@ -613,7 +711,7 @@ impl HostShared {
         links: EventLinksDraft,
         token: &LeaseToken,
         connection_id: ConnectionId,
-        startup: Option<(RequestId, RunNeed)>,
+        startup: Option<(&ValidatedRuntimeRequest<'_>, RunNeed)>,
     ) -> RuntimeHostResult<Result<ApplicationSwitch, RuntimeHostError>> {
         let member = token.instance_id();
         let Some(resolved) = self.switch_registration(member)? else {
@@ -679,7 +777,7 @@ impl HostShared {
             }
         }
         let to_stop = in_front.map_or(others, |other| vec![other]);
-        if let Some(need) = startup.as_ref().map(|(_, need)| *need)
+        if let Some((_, need)) = startup
             && let Err(refusal) = self.borrowed_key_admits(token, connection_id, need)?
         {
             return Ok(Err(switch_failed(
@@ -688,6 +786,16 @@ impl HostShared {
                 &own,
                 &refusal,
             )));
+        }
+        // SWITCH-LONE fix round 1 (the review's S2): a run's switch about to run the startup
+        // package records the package it read in front, as the foreground gate records what it
+        // reads, so the ledger keeps why the startup run ran. Nothing is written with the
+        // member's own package in front (above), with no resumed activity reported, or before a
+        // start outside a run.
+        if startup.is_some()
+            && let Some(read) = front.as_deref()
+        {
+            self.record_foreground_application(member, read)?;
         }
         let causation_id = self
             .events
@@ -703,18 +811,31 @@ impl HostShared {
         }
         // Workflow #437 MAPP-2b: before a start outside a run the caller's own action starts the
         // member's application; only a run's switch runs its startup package.
-        let Some((request_id, need)) = startup else {
+        let Some((request, need)) = startup else {
             return Ok(Ok(ApplicationSwitch {
                 front,
                 stopped,
                 started: false,
             }));
         };
+        // SWITCH-LONE fix round 1 (the review's M1): the startup run gets its own lease time on
+        // the key, renewed for it when less is left.
+        let token = match self.renew_for_startup_run(request, token, connection_id, need)? {
+            Ok(token) => token,
+            Err(cause) => {
+                return Ok(Err(switch_failed(
+                    alias,
+                    ApplicationSwitchStep::LeaseRenewal,
+                    &own,
+                    &cause,
+                )));
+            }
+        };
         match self.run_startup_package_on_borrowed_key(
-            token,
+            &token,
             connection_id,
             links,
-            request_id,
+            request.request_id(),
             causation_id,
             need,
         )? {
@@ -975,8 +1096,9 @@ impl RuntimeHost {
     /// on the key after the switch. Workflow #437 MAPP-2b: the run paths call the switch inside
     /// the host (`HostShared::switch_before_run`); this entry stays for a caller that holds a
     /// member's key itself. An instance alone on its device is left alone (an empty
-    /// [`ApplicationSwitch`]), but an iOS handset (Workflow #479 IOS-ENTRY). `Ok(Err)` is the
-    /// switch's failure, `application_switch_failed` with its step; `Err` a Runtime-level failure.
+    /// [`ApplicationSwitch`]), but an iOS handset (Workflow #479 IOS-ENTRY) and an instance alone
+    /// that declares a startup package (SWITCH-LONE). `Ok(Err)` is the switch's failure,
+    /// `application_switch_failed` with its step; `Err` a Runtime-level failure.
     pub fn switch_application(
         &self,
         request: &RuntimeRequest,
@@ -1000,7 +1122,7 @@ impl RuntimeHost {
         );
         shared.switch_application(
             links,
-            validated.request_id(),
+            &validated,
             token,
             connection_id,
             RunNeed::For(after_ms),
@@ -1320,8 +1442,8 @@ impl RuntimeHost {
     }
 
     /// Workflow #479 IOS-ENTRY: whether the switch before a run takes part in a run of `alias`
-    /// (`HostShared::switches_before_run`): a member of a device group of several, or an iOS
-    /// handset.
+    /// (`HostShared::switches_before_run`): a member of a device group of several, an iOS
+    /// handset, or (SWITCH-LONE) an instance alone that declares a startup package.
     pub(crate) fn switches_before_run_for_test(&self, alias: &str) -> RuntimeHostResult<bool> {
         let location = crate::codes::test_spellings::TestLocation::SwitchEntriesForTest;
         let shared = self.shared_ref(location)?;

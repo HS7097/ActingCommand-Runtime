@@ -413,7 +413,10 @@ the backend self-check facts (source `device-proxy` or `capture`).
   input (`contracts/application-lifecycle.md`). The gate records the fact only
   when the observed value differs from the stored one, so a run that stays in
   one application appends one record; two observations inside one millisecond
-  keep the first. Invalidated with `device_closed` after emulator `stop`, with
+  keep the first. Since 0.12.146 the switch before a run records it too, by the
+  same rule, when it reads another package in front and is about to run the
+  startup package (`contracts/device-group.md`, "An instance alone that declares
+  a startup package"). Invalidated with `device_closed` after emulator `stop`, with
   `adb_unreachable` on an ADB failure, and with `runtime_takeover` like every
   device-bound family. Never written for a fixture instance.
 - `task.game` and `task.server` (Workflow #191, slice g) — instance scope,

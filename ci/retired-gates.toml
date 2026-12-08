@@ -2198,3 +2198,19 @@ test = "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_root_check_th
 ruling = "D1 of the coordinator's ruling of 12-08 on the Lab's gaps, second slice (Runtime 0.12.145; contracts/package-variables.md, \"Shared names and the root check\")"
 reason = "Its requirement changed on purpose: its warning of the root check was the variable two packages declare differently, which the check now refuses, so the adoption stops in root_check. No other warning of the check names a package by its control.json, so the adopted pack's own warnings against the other packages' counted have no case left in this fixture."
 covered_by = "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_variable_declared_differently_refuses_the_adoption_in_the_root_check (the same adoption, refused in root_check, nothing written), in the same exec.toml row of #463 S2b-1; the readiness taken from the adoption's own check stays covered by s2b1_a_readiness_not_judged_answers_as_the_readiness_function_refuses."
+
+# host.toml, the row of Workflow #437 MAPP-2b (the lone instance's test; SWITCH-LONE).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2b_the_group_check_is_the_only_entry_and_a_lone_instance_never_takes_it"
+ruling = "SWITCH-LONE (Runtime 0.12.146; the coordinator's ruling of 12-08, A1 and A5; contracts/device-group.md, \"An instance alone that declares a startup package\")"
+reason = "Renamed: the name said that a lone instance never takes the switch and that the group check is its only entry, while since SWITCH-LONE a lone instance that declares a startup package takes it; the test now pins that a lone instance that declares none never takes it, its records, lease, switch time and cooldown table those of a host with the switch off."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2b_a_lone_instance_without_a_startup_package_never_takes_the_switch, in the same host.toml row (#437 MAPP-2b), with the same assertions on C, which declares no startup package, and on B; the lone instance that declares one is the SWITCH-LONE row's."
+
+# host.toml, the row of Workflow #437 MAPP-2d (its test 3; SWITCH-LONE fix round 1).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2d_the_startup_run_takes_what_is_left_and_too_little_fails_the_switch_at_its_step"
+ruling = "SWITCH-LONE fix round 1 (Runtime 0.12.146; the review's M1 and the coordinator's ruling on it, 12-08; contracts/device-group.md, step 3, \"The key's time\")"
+reason = "Renamed: the name said that a startup run with less than its own deadline left on the key takes what is left, while since SWITCH-LONE fix round 1 the key is renewed to the startup run's lease time before the startup run, which then has its whole own deadline; the test now pins that renewal and the second one after the startup run, and keeps its second half (a key with no more than the reserve left fails the switch at startup_package before any stop)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2d_a_key_short_of_the_startup_run_is_renewed_for_it_and_too_little_fails_the_switch, in the same host.toml row (#437 MAPP-2d), with the same fixture, the same 570 000 ms and 600 000 ms reads and the same assertions on the run, the failed switch, the cooldown and the ladder."

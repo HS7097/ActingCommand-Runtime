@@ -44,7 +44,9 @@ member's input with that member's application. In a group of several, before a m
 before every start of a member's application, the Runtime makes the switch: it stops the
 application of the member in front (or of every other member when the front is no member's) and
 runs the member's startup package to its home ("The switch before a run" there). So at most one
-member's application is alive on a device. A group of one is today's instance, byte for byte.
+member's application is alive on a device. A group of one is today's instance, byte for byte, but
+the switch before a run of an iOS handset alone and (since 0.12.146) of an instance alone that
+declares a startup package ("The startup package hook" below).
 
 Before the application write, Host holds the instance's existing admission mutex
 and prepares its retained Session through the original resource-close owner. A
@@ -354,6 +356,21 @@ id, with self-minted request and correlation ids, the claim's holder and synthes
 connection, origin `(Agent, Adapter)`, hash admission, no lease of its own and the full
 `task.*` chain. A configured package is always invoked; no configuration, `stop`, a failed action, or an
 instance found already running at daemon startup pull nothing.
+
+The host also runs it by itself in three more places, each named where it is built: the idle
+action's wake ([runtime-config.md](runtime-config.md), "The `idle` section"), the switch
+before a run of a member of a device group of several or of an iOS handset
+([device-group.md](device-group.md), "The switch before a run", "An iOS handset alone"), and
+(SWITCH-LONE, since 0.12.146; the coordinator's ruling of 12-08) the switch before a run of any
+instance alone on its device that declares a startup package: before each run the policy
+dispatches (a fact refresh's included; a person's direct run takes none) the host reads the
+application in front once, and when it is not the instance's own it records the package read as
+`application.foreground`, runs the startup package on the run's key (renewed first to the startup
+run's own lease time when less is left) and the run goes on after it
+([device-group.md](device-group.md), "An instance alone that declares a startup package"). Seen
+with 0.12.144: the owner used the emulator by hand and left the application in the background,
+and every scheduled run after that was refused by the foreground gate with nothing to bring the
+application back.
 
 The package runs only after ADB is ready: the worker probes the ADB baseline once more
 before admission, and a failed probe is `startup_package_adb_not_ready`

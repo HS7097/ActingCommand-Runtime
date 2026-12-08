@@ -1150,9 +1150,57 @@ fn hs5_leased_run_application_entry_without_application() {
 }
 
 // §2 row 5, a scheduled run: the policy's run of the application entry package, the application
-// not running, completes as a person's does; no ladder starts.
+// not running, completes as a person's does; no ladder starts. SWITCH-LONE (0.12.146): the
+// instance declares no startup package (the ladder fixture's is taken off), so its run takes no
+// switch and its own application effect starts the application, as before; an instance alone that
+// declares one has its startup package start it first (the next test, with the fixture's startup
+// package kept).
 #[test]
 fn hs5_scheduled_run_application_entry_without_application() {
+    let root = TempDir::new().expect("tempdir");
+    let entry = fs::read(app_entry_package(&root)).expect("the package's bytes");
+    let (host_config, request) = ladder_setup_with_packages(
+        root.path(),
+        &entry,
+        &neutral_non_home_start_contained_task_package(true),
+    );
+    let a = Node::new(POLICY_INSTANCE_ALIAS, TouchBackendChoice::NemuIpc, false);
+    let host = RuntimeHost::start(
+        host_config.with_startup_packages(BTreeMap::new()),
+        Arc::new(provider(&[&a]).with_device_endpoints()),
+    )
+    .expect("runtime host");
+    wait_until("the start's preparation", || {
+        !preparations(&host, a.id).is_empty()
+    });
+    let context = admit_ladder_run(&host, &request);
+
+    let receipt = host
+        .run_scheduled_contained_task(&context, &request)
+        .expect("the scheduled run");
+
+    assert_completed_on_home(&receipt);
+    let (before, after) = around_command(&a.device, 0);
+    assert_eq!(before, Some(MAIN_DISPLAY), "{:?}", a.device.captures());
+    assert!(
+        after.iter().any(|capture| capture.0 == PACKAGE_DISPLAY),
+        "{after:?}"
+    );
+    assert!(!ladder_started(&host), "no ladder");
+    assert_unfenced(&host, POLICY_INSTANCE_ALIAS);
+    host.close().expect("close host");
+}
+
+// SWITCH-LONE fix round 1 (the review's S4): §2 row 5's scheduled run with the ladder fixture's
+// startup package kept, the configuration of an emulator that declares one (the application entry
+// package is the instance's startup package too). The application not running, Android has the
+// launcher in front, so the run's switch runs the startup package first on the run's key: its
+// restart starts the application before any frame of its, and every frame after it is the
+// package's display. The run then finds its home on its first frame and sends no application
+// command of its own: the application is started once, by one startup package the switch
+// scheduled, the run completes on home, no ladder starts and nothing is fenced.
+#[test]
+fn hs5_scheduled_run_application_entry_with_its_startup_package_starts_the_application_once() {
     let root = TempDir::new().expect("tempdir");
     let entry = fs::read(app_entry_package(&root)).expect("the package's bytes");
     let (host_config, request) = ladder_setup_with_packages(
@@ -1176,12 +1224,30 @@ fn hs5_scheduled_run_application_entry_without_application() {
         .expect("the scheduled run");
 
     assert_completed_on_home(&receipt);
-    let (before, after) = around_command(&a.device, 0);
-    assert_eq!(before, Some(MAIN_DISPLAY), "{:?}", a.device.captures());
-    assert!(
-        after.iter().any(|capture| capture.0 == PACKAGE_DISPLAY),
-        "{after:?}"
+    assert_eq!(
+        a.device
+            .commands()
+            .iter()
+            .map(|(action, _)| *action)
+            .collect::<Vec<_>>(),
+        [ApplicationLifecycleAction::Restart],
+        "one start, the switch's startup run's restart; the run on home sends no command"
     );
+    assert_eq!(
+        a.state.application_count.load(Ordering::Acquire),
+        1,
+        "one application effect"
+    );
+    let (_, after) = around_command(&a.device, 0);
+    assert!(
+        !after.is_empty() && after.iter().all(|(display, _)| *display == PACKAGE_DISPLAY),
+        "after the start the frames are the package's display: {after:?}"
+    );
+    let scheduled = phases(&all_events(&host))
+        .iter()
+        .filter(|(_, phase)| matches!(phase, RuntimeLifecyclePhase::StartupPackageScheduled { .. }))
+        .count();
+    assert_eq!(scheduled, 1, "one startup package, the run's switch's");
     assert!(!ladder_started(&host), "no ladder");
     assert_unfenced(&host, POLICY_INSTANCE_ALIAS);
     host.close().expect("close host");

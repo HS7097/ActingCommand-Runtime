@@ -94,6 +94,8 @@ const MINUTE_MS: u64 = 60_000;
 const E_MS: u64 = MINUTE_MS;
 /// `scheduling.device_group.max_queue_wait_ms`'s default.
 const DEFAULT_LIMIT_MS: u64 = 1_800_000;
+/// SWITCH-LONE: what Android has in front while an application is closed.
+const LAUNCHER: &str = "neutral.launcher";
 /// `scheduling.device_group.switch_failure_cooldown_ms` as the fixture's file sets it.
 const COOLDOWN_MS: u64 = MINUTE_MS;
 /// The first evaluation of every test: one minute after the clock's start, so it comes after the
@@ -704,6 +706,25 @@ impl Bench {
             .expect("foreground script") = Some(Arc::new(move |_: usize, commands: usize| {
             Some(if commands == 0 { before } else { own }.to_owned())
         }));
+    }
+
+    /// SWITCH-LONE: `alias`'s foreground answers a launcher while the last application command
+    /// that reached its device is a stop, and `own` before any and after a later start: its
+    /// application closed by the stop until a launch or a restart starts it again.
+    fn closed_until_started(&self, alias: &str, own: &'static str) {
+        let state = &self.parts.states[alias];
+        let device = Arc::downgrade(state);
+        *state.foreground_script.lock().expect("foreground script") =
+            Some(Arc::new(move |_: usize, _: usize| {
+                let closed = device.upgrade().is_some_and(|live| {
+                    live.application_actions
+                        .lock()
+                        .expect("fake application actions")
+                        .last()
+                        == Some(&ApplicationLifecycleAction::Stop)
+                });
+                Some(if closed { LAUNCHER } else { own }.to_owned())
+            }));
     }
 
     /// `alias`'s frames show no page of the startup package until the next application command
@@ -2239,6 +2260,116 @@ fn ord1c_t15_a_task_steps_failed_restart_forgets_the_member_in_front() {
         bench.front(B),
         None,
         "a task step whose restart command failed"
+    );
+    bench.close();
+}
+
+/// SWITCH-LONE (0.12.146; the coordinator's ruling of 12-08, A5: an instance the idle action closed
+/// and its wake brought back): A, alone on its device (no device of several), declares the
+/// startup package and its own `idle.action` `close_app`; A's foreground answers a launcher while a
+/// stop of A's application is the last application command on A's device. With A's next work
+/// four hours away the idle check closes A's application; a plan with A's task due then wakes it,
+/// and the wake runs A's startup package (its restart) on its own claim, which ends before
+/// anything else holds A. A's task is then dispatched: its run's switch reads A's own application
+/// in front and starts nothing. The startup package was scheduled once, by the wake, and A's
+/// device saw the close's stop and the wake's restart only.
+#[test]
+fn switch_lone_4_an_idle_wake_starts_the_application_and_the_runs_switch_starts_nothing() {
+    let bench = Bench::start(Spec {
+        tasks: lone_tasks,
+        grouped: false,
+        idle_close_a: true,
+        ..GROUPED
+    });
+    bench.closed_until_started(A, APP_A);
+    let identities =
+        BTreeMap::from([(A.to_owned(), (IDLE_GAME.to_owned(), IDLE_SERVER.to_owned()))]);
+    let plan = |at: u64, due_now: bool| {
+        BTreeMap::from([(
+            A.to_owned(),
+            IdlePlan {
+                evaluated_at_unix_ms: at,
+                due_now,
+                next_wake_unix_ms: (!due_now).then_some(at + IDLE_GAP_MS),
+                reading_due_unix_ms: None,
+            },
+        )])
+    };
+    bench.clock().set_unix_ms(T0);
+    bench
+        .host
+        .check_idle_instances_with_identities_for_test(&plan(T0, false), &identities)
+        .expect("the idle check");
+    assert_eq!(
+        bench.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "A's idle action ended"
+    );
+    assert_eq!(
+        bench.actions(A),
+        [ApplicationLifecycleAction::Stop],
+        "the idle action closed A's application"
+    );
+    let mark = bench.events().last().map_or(0, PersistedEvent::sequence);
+    let a = bench.parts.ids[A];
+
+    let woken_at = T0 + MINUTE_MS;
+    bench.clock().set_unix_ms(woken_at);
+    bench
+        .host
+        .check_idle_instances_with_identities_for_test(&plan(woken_at, true), &identities)
+        .expect("the idle check that wakes A");
+    wait_until("the wake's startup run and its release", || {
+        bench.events().iter().any(|event| {
+            event.sequence() > mark
+                && event.event_type() == EventType::TaskCompleted
+                && event.links().instance_id() == Some(&a)
+        }) && bench.host.instance_claims_for_test(A).expect("A's claims") == (None, Vec::new())
+    });
+    assert_eq!(
+        bench.actions(A),
+        [
+            ApplicationLifecycleAction::Stop,
+            ApplicationLifecycleAction::Restart
+        ],
+        "the wake's startup run restarted A's application"
+    );
+
+    let evaluation = bench.evaluate(woken_at + MINUTE_MS);
+    bench.dispatch(&evaluation, TASK_A);
+
+    assert_eq!(
+        bench.actions(A),
+        [
+            ApplicationLifecycleAction::Stop,
+            ApplicationLifecycleAction::Restart
+        ],
+        "A's run: its switch found A's application in front and started nothing, and its task, on \
+         its home, sent no command"
+    );
+    let scheduled = bench
+        .events()
+        .iter()
+        .filter(|event| {
+            event.sequence() > mark
+                && matches!(
+                    event.payload(),
+                    EventPayload::Runtime(RuntimePayload::LifecycleObserved(value))
+                        if matches!(
+                            value.phase(),
+                            RuntimeLifecyclePhase::StartupPackageScheduled { .. }
+                        )
+                )
+        })
+        .count();
+    assert_eq!(
+        scheduled, 1,
+        "the startup package was scheduled once, by the wake"
+    );
+    assert_eq!(
+        bench.host.switch_entries_for_test().expect("count"),
+        1,
+        "A's run reached the switch"
     );
     bench.close();
 }
