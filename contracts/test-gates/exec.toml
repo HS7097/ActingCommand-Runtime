@@ -3284,7 +3284,7 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_463_v1::v1_variables_violations_are_refused_with_their_reason_and_pointer",
     "actingcommand-execution-kernel::lib::contained_task::gate_463_v1::v1_a_package_with_variables_is_admitted_and_answers_as_without_them",
     "actingcommand-pack-containment::lib::source::declarations::tests::v1_source_parser_takes_variables_and_refuses_each_at_its_pointer",
-    "actingcommand-resource-tooling::lib::gate_463_v1::v1_check_reports_each_problem_at_the_package_and_lists_what_applies",
+    "actingcommand-resource-tooling::lib::gate_463_v1::v1_check_refuses_each_problem_at_the_package",
     "actingcommand-resource-tooling::lib::gate_463_v1::v1_a_root_without_variables_answers_without_the_listing",
 ]
 incident = ["#463 V1"]
@@ -3517,7 +3517,7 @@ incident = ["#463 R4", "#464 P4"]
 coverage = "Y"
 tests = [
     "actingcommand-resource-tooling::lib::gate_463_s36::s36_a_held_pack_s2_names_its_reason_and_reference",
-    "actingcommand-resource-tooling::lib::gate_463_s36::s36_a_variable_that_does_not_apply_is_listed_on_the_declaring_pack_s_row",
+    "actingcommand-resource-tooling::lib::gate_463_s36::s36_a_variable_that_does_not_apply_refuses_every_pack_s_root_check",
     "actingcommand-resource-tooling::lib::gate_463_s36::s36_a_root_without_warnings_answers_as_before",
     "actingcommand-resource-tooling::lib::gate_463_s36::s36_a_warning_that_names_no_pack_is_on_no_row",
 ]
@@ -4313,7 +4313,7 @@ tests = [
     "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_dry_run_and_a_real_run_answer_every_stage_in_order",
     "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_refusal_in_the_root_check_names_it_and_no_later_stage",
     "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_refusal_in_the_cases_names_it_and_no_later_stage",
-    "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_root_check_that_warns_answers_as_the_readiness_function_with_its_own_check",
+    "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_variable_declared_differently_refuses_the_adoption_in_the_root_check",
     "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_readiness_not_judged_answers_as_the_readiness_function_refuses",
     "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_an_adoption_checks_the_root_once",
 ]
@@ -5382,3 +5382,14 @@ tests = [
     "actingcommand-recognition-pack::lib::candidate_layout::gate_506_s5::passed_conf_t6_an_ocr_check_that_did_not_pass_keeps_its_reads_confidence",
 ]
 incident = ["PASSED-CONF"]
+
+# D1 (0.12.145; the coordinator's ruling of 12-08 on the Lab's gaps, second slice; contracts/package-variables.md, "Shared names and the root check"): standard-pack check refuses a game root whose packages' variables break the root check, standard_pack_root_invalid (usage_validation) with the first problem as details.outcome and every one in details.issues, each naming the declaring package's control.json: two packages declaring one variable differently, variable_conflict at each declaration (t1); seven packages of fourteen names each, variable_out_of_limits at the 97th and 98th names (t2); a press count reading an integer variable whose max is 2000, variable_cap_range at its max (t3); a root whose two packages declare one variable byte for byte and a third none is checked as before, no standard_pack_root_invalid, the variable listed under pack (t4). Adapted, the requirement changing on purpose what they pinned, each renamed in its row (ci/retired-gates.toml): gate_463_v1's v1_check_refuses_each_problem_at_the_package, gate_463_s36's s36_a_variable_that_does_not_apply_refuses_every_pack_s_root_check and gate_463_s2b1's s2b1_a_variable_declared_differently_refuses_the_adoption_in_the_root_check
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_variable_block::vb_t1_a_variable_two_packages_declare_differently_fails_the_check",
+    "actingcommand-resource-tooling::lib::gate_variable_block::vb_t2_a_root_of_more_than_96_names_fails_the_check",
+    "actingcommand-resource-tooling::lib::gate_variable_block::vb_t3_a_cap_read_from_a_variable_out_of_its_range_fails_the_check",
+    "actingcommand-resource-tooling::lib::gate_variable_block::vb_t4_a_root_without_a_problem_is_checked_as_before",
+]
+incident = ["LAB-GAPS D1"]

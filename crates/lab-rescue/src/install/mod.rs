@@ -270,6 +270,11 @@ mod gate_503_inst_disk;
 // and the renamed program files beyond their limits, and nothing else.
 #[cfg(test)]
 mod gate_503_inst_keep;
+// Test-only: the coordinator's ruling of 12-08 on the Lab's gaps, second slice: the composition
+// row beside an activation (C1), `place --check` (C2) and the plan's judgement of the variables of
+// the packs (D2).
+#[cfg(test)]
+mod gate_place_check;
 
 pub(crate) use host::{Host, SystemHost};
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

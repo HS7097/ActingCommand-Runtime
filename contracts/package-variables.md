@@ -71,18 +71,24 @@ Such a variable has no default, is not on the goal page, reads no value stored o
 application, and a run that holds no value of it is refused; `package` revision 26.
 
 **What does not apply is enforced at run time since V2.** "Does not apply" (a name the root check
-reports, "Shared names and the root check") is, in `actinglab standard-pack check`, a warning: the
-check only warns wherever it runs (its exit stays 0). The installer runs it: the post check of
-`place` runs the installation's `<root>\tools\actinglab.exe --json standard-pack check --root
-<game root>` after every placement (its row `not_evaluated` when the installation holds no such
-file) and reads only its exit code (`crates/lab-rescue/src/install/place.rs`, `check_step`), so a
-variable warning does not stop a placement, its row `standard_pack_check` is `pass` with
-`{exit: 0}`, and the answer, warnings included, is not kept (it is kept only when the check
-fails). `resource verify`'s `bundle` step runs it on its installed root and relays the warnings.
-`package bundle` does not run it. Since V2 the Runtime runs the same check (the contract crate's
-`check_root_variables`, no second copy; until 0.12.77 with `IrreversiblePackages`), and a variable that does not
-apply is handed no value from outside: the run reads its default, whatever the application holds
-("A variable that does not apply"). Since its fix round 1 (the coordinator's ruling), with a
+reports, "Shared names and the root check") is, in `actinglab standard-pack check`, a refusal
+since 0.12.145 (D1, the coordinator's ruling of 12-08 on the Lab's gaps): the check fails, a
+non-zero exit, wherever it runs; until 0.12.144 it only warned (its exit 0). The installer runs
+it: the post check of `place` runs the installation's `<root>\tools\actinglab.exe --json
+standard-pack check --root <game root>` after every placement (its row `not_evaluated` when the
+installation holds no such file) and reads only its exit code
+(`crates/lab-rescue/src/install/place.rs`, `check_step`), so such a root fails the row
+`standard_pack_check` and the placement ends `post_check_failed` with its answer kept; since the
+same release the plan of `place` refuses before anything is held a zip whose packs declare a name
+differently or more than 96 names ("Shared names and the root check"). `resource verify`'s
+`bundle` step runs it on its installed root and fails with it. `package bundle` does not run it.
+Since V2 the Runtime runs the same check (the contract crate's `check_root_variables`, no second
+copy; until 0.12.77 with `IrreversiblePackages`). For a variable that does not apply, a value set
+on the application is not handed to the run, which reads its default whatever the application
+holds, and a value a direct run's request gives is refused (`run_variable_not_applying`, "A direct
+run given values"); the value a dispatched task's rule carries (Workflow #500 SV-2) is still handed
+to the run, judged against the package's own declaration only ("Resolution, once per selected
+dispatch"). Since its fix round 1 (the coordinator's ruling), with a
 composed standard pack the check is the root check over the whole root, as `standard-pack check`
 runs it: every package of the registry, a package no rule runs included, against the names the
 root's accepted `goals.json` takes, which the Runtime's scheduler workbench reads for this alone.
@@ -238,15 +244,28 @@ then declaration order), the first of these holds:
 | `variable_conflict` | an entry of an accepted `goals.json` uses the name for anything but its placement | `/variables/<i>/name` of each declaration |
 | `variable_cap_range` | a package that declares it reads a designated effect's cap from `session.dispatch.parameter.<name>` (`max_repeats: {fact_key}`, which takes a whole number from 0 to 1000), or (Workflow #477 LR-1, since 0.12.79) a press step's count from it (`presses: {fact_key}`, read as such a cap is), and the variable is of another type than `integer` (fix round 1: a cap is read from an `integer` variable only), or an `integer` whose `min` is below 0 (fix round 1) or whose `max` is above 1000, the first of these | `/variables/<i>/type`, `/variables/<i>/min` or `/variables/<i>/max` of each such package's declaration |
 
-Each problem is one `standard_pack_root_invalid` warning with `game`, `path` (the package's
-`control.json`), `standard_pack_problem` and `json_pointer`, after the composition's warnings and
-before those of `goals.json`. **The root still runs**, and no variable of that name applies (as a
-refused `goals.json` applies no entry). The check warns only, wherever it runs: the installer's
-`place` runs it after every placement and reads its exit code only, so a warning passes its post
-check; `package bundle` does not run it. Since V2 the Runtime enforces it: it runs the same check
-and hands a variable that does not apply no value from outside ("The run"); since V2's fix round
-1, with a composed standard pack, over the whole root as this check runs it, `goals.json`
-included. A `goals.json` the reader refuses applies no entry, so it takes no name. The root
+Each problem is one `standard_pack_root_invalid` with `game`, `path` (the package's
+`control.json`), `standard_pack_problem` and `json_pointer`, and no variable of that name applies
+(as a refused `goals.json` applies no entry). Since 0.12.145 (D1, the coordinator's ruling of 12-08
+on the Lab's gaps) **`standard-pack check` refuses the root** with them, after the composition's
+checks and before `goals.json`'s: the check fails (a non-zero exit), its outcome the first
+problem, `details.issues` every one and its message naming each; until 0.12.144 each was a
+warning and the root was checked. So `standard-pack adopt` (its `root_check`), `resource verify`'s
+`bundle` step, `standard-pack ready` (S7) and the post check of the installer's `place` fail on
+them too. The plan of `place` (D2) holds the variables its zip's packs declare (each
+`control.json`'s `variables` read by `parse_package_variables` against its `provides`; a
+declaration that does not read counts none, its admission being the post check's) to each other
+and to the zip's `goals.json` by the same `judge_root_variables`: the first `variable_conflict` or
+`variable_out_of_limits` is `pack_invalid` caused by `standard_pack_root_invalid` at the pack's
+`control.json` below the zip with `package_id`, before anything is held or written;
+`variable_cap_range` needs the execution kernel's reading of caps, which the rescue module does
+not link, and is the post check's alone. `package bundle` does not run it. Since V2 the Runtime
+enforces it: it runs the same check; a variable that does not apply reads its default whatever
+value the application holds, and a value a direct run's request gives is refused
+(`run_variable_not_applying`), while the value a dispatched task's rule carries is still handed to
+the run, judged against the package's own declaration only ("The run"); since V2's fix round 1,
+with a composed standard pack, over the whole root as this check runs it, `goals.json` included.
+A `goals.json` the reader refuses applies no entry, so it takes no name. The root
 check's words, like V1's three others (`goal_variable_unknown` of the placement, fix round 1's
 `variable_undeclared` of the installer and fix round 3's `goal_version_retired` of a version 1
 `goals.json`), are words of the existing vocabulary `standard_pack_problem` under the existing
@@ -258,8 +277,9 @@ Workflow #455 G-SLx (0.12.78): the word stays registered for what earlier releas
 `variable_provenance` `{pack: [names], model: [names]}` when a package of the root declares
 variables: each variable that applies, once, in the root's order, by who wrote its default
 (`pack` without `default_origin`, `model` with it), as the schedule's provenance lists its fixed
-values ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"). A name a problem
-keeps from applying is in neither list (its warning says why). A root whose packages declare none
+values ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"). A root with a
+problem is refused (above) and answers no listing (until 0.12.144 a name a problem kept from
+applying was in neither list, its warning saying why). A root whose packages declare none
 answers without the member, byte for byte as before. `package bundle` runs no root check of
 variables. (From fix round 1 to 0.12.77 the listing also had `not_applying`
 `[{name, standard_pack_problem: "variable_irreversible_by_root"}]`, absent when empty; since
@@ -505,8 +525,9 @@ answers, per name, the packages that declare it, its first declaration, and why 
 with the detail of the cause (`RootVariableVerdict`; "What the next slice reads" below).
 `standard-pack check` never passes an unreadable file: a `goals.json` it cannot read is its usage
 error naming the file, and it checks nothing further, so it answers no root of which the Runtime
-would judge otherwise; for every file it can read, absent, accepted or refused, its warnings and
-its provenance listing come from the same judgement as the Runtime's.
+would judge otherwise; for every file it can read, absent, accepted or refused, its problems
+(since 0.12.145 its refusal) and its provenance listing come from the same judgement as the
+Runtime's.
 
 - **With a composed standard pack** (fix round 1, the coordinator's ruling: the judgement is the
   root check's, over the whole root). The scheduler workbench runs it where it already reads the

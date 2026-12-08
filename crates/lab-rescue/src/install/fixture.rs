@@ -428,6 +428,10 @@ pub(super) struct Programs {
     /// Workflow #513 B1-2 fix round 1: taken once when a check-config runs, before it answers
     /// (none by default).
     pub(super) on_check_config: RefCell<Option<OnceHook>>,
+    /// C1 (the coordinator's ruling of 12-08 on the Lab's gaps): the exit code and the line of each
+    /// of the next check-configs, one per run in order, before `check_config_line` and the
+    /// default's (none by default).
+    pub(super) check_config_lines: RefCell<VecDeque<(i32, Value)>>,
 }
 
 /// The process id of a fake program left running at its deadline.
@@ -476,6 +480,7 @@ impl FakeHost {
                 claim: RefCell::new((0, Value::Null)),
                 check_config_line: RefCell::new(None),
                 on_check_config: RefCell::new(None),
+                check_config_lines: RefCell::new(VecDeque::new()),
             },
             on_step: RefCell::new(None),
             log: RefCell::new(Vec::new()),
@@ -637,6 +642,15 @@ impl Host for FakeHost {
             return Err(NotRan::StillRunning { pid: STALLED_PID });
         }
         let head = self.programs.ledger_head.get();
+        // C1: the line the test set for this one check-config, in order.
+        let next_check_config = if name == "actingcommand-actingd.exe" && doing == "check-config" {
+            self.programs.check_config_lines.borrow_mut().pop_front()
+        } else {
+            None
+        };
+        if let Some((exit_code, line)) = next_check_config {
+            return Ok(ran(exit_code, line));
+        }
         Ok(match (name.as_str(), words.first().map(String::as_str)) {
             // Workflow #453 S12: the line the test set for every check-config.
             ("actingcommand-actingd.exe", Some("check-config"))

@@ -2715,7 +2715,10 @@ fn add_next(members: &mut Map<String, Value>, name: &str, form: Value) {
 /// #463 S3-2: a plan that changes something is placed only under the authorization it names
 /// (`place::authorize`), judged once, after the plan and before the choice of the path, so before
 /// the hold, any pause and any write, with a Runtime and without one; `--plan` and a plan that
-/// changes nothing read neither parameter.
+/// changes nothing read neither parameter. C2 (the coordinator's ruling of 12-08 on the Lab's
+/// gaps, second slice): `[--check]`, only the checks of a bundle already in place
+/// ([`place_check`]); with `--plan` it is `actingctl_usage_invalid` (`conflicting`, `--check`)
+/// before anything is read.
 fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
     const PLACE: InstallLocation = InstallLocation::PackPlace;
     let bundle = text(params, "bundle")
@@ -2724,8 +2727,15 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
     let sums = text(params, "sums").map(PathBuf::from);
     let facts = text(params, "facts").map(PathBuf::from);
     let plan_only = switch(params, "plan");
+    let check_only = switch(params, "check");
     let authorization = params.get("authorization");
     let enables = params.get("enables");
+    if plan_only && check_only {
+        return cli_line::failure(
+            &cli_line::usage_invalid(Some(CHECK_FLAG), ArgumentProblem::Conflicting),
+            None,
+        );
+    }
     let run = || -> Result<Exit, Outcome> {
         let paths = context.paths(PLACE)?;
         let loaded = plan::load(&paths, PLACE)?;
@@ -2764,6 +2774,18 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
             &install::done(PLACE).plan_id(placement.id.clone()),
             placement.value(),
         )];
+        // C2: only the checks, nothing held, journalled or written.
+        if check_only {
+            return Ok(place_check(
+                context,
+                &paths,
+                &loaded,
+                &placement,
+                seen.is_some(),
+                steps,
+                members,
+            ));
+        }
         if plan_only || placement.changes().next().is_none() {
             let done = install::done(PLACE)
                 .plan_id(placement.id.clone())
@@ -2868,6 +2890,51 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
         Ok(composite_exit(context, steps, done, members))
     };
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
+}
+
+/// C2: the switch of `place` that only checks.
+const CHECK_FLAG: &str = "--check";
+
+/// C2 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice): `place --check`, the
+/// checks after a placement of a bundle already in place, without placing it. A plan that changes
+/// something (an item `new`, `replace` or `retire`) is `actingctl_usage_invalid` (`unusable`,
+/// `--check`) beside the plan, before anything else is read: the bundle is not the one in place.
+/// Otherwise the rows of `place::check_in_place` over the game root as it is, a Runtime `running`
+/// or not, with no writer lock, no journal, no hold and no write, as a step `check` (`{game,
+/// checks, failed}`); a failed row ends the command `post_check_failed` (`count` the rows failed,
+/// `game`) with those rows also as `checks`, nothing to undo and no hold to release; else
+/// `install_command_done` with `installation_changed` false. The authorization and `--enables` are
+/// not read: nothing is placed.
+fn place_check(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    placement: &place::Placement,
+    running: bool,
+    mut steps: Vec<Value>,
+    mut members: Map<String, Value>,
+) -> Exit {
+    const PLACE: InstallLocation = InstallLocation::PackPlace;
+    if placement.changes().next().is_some() {
+        return composite_exit(context, steps, install::unusable(CHECK_FLAG), members);
+    }
+    let checked = place::check_in_place(context.host, paths, loaded, placement, running);
+    let top = if checked.failed == 0 {
+        install::done(PLACE)
+            .plan_id(placement.id.clone())
+            .game(placement.game.clone())
+            .installation_changed(false)
+    } else {
+        install::refusal(PLACE, InstallRefusal::PostCheckFailed)
+            .count(checked.failed)
+            .game(placement.game.clone())
+    };
+    let top = plan::with_notes(top, &checked.notes);
+    steps.push(step("check", &top, checked.evidence.clone()));
+    if checked.failed > 0 {
+        members.insert("checks".to_owned(), checked.evidence);
+    }
+    composite_exit(context, steps, top, members)
 }
 
 /// Workflow #453 S6: `place` while no Runtime answers. Under the writer lock, with no operation
