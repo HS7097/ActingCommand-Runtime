@@ -794,7 +794,11 @@ failure started the ladder at once.
   `task.failed` terminal's outcome code (ledger revision 3; the relayed spelling's `raw_code`
   for `outcome_relay_unregistered`, `scheduled_failure_code_str`) an item matches at `task` starts a
   ladder for the instance, unless the instance's `stuck_recovery` is `false`. Fixture-simulated
-  instances, startup package runs and the ladder's own rung runs never trigger one. A direct
+  instances, startup package runs and the ladder's own rung runs never trigger one, nor (since
+  0.12.147) the terminal of a failure that carries no task failure evidence (the foreground gate's
+  refusal, a handset's start gate; [policy-suspension.md](policy-suspension.md), "A failure
+  without task evidence"), whatever item names its code; direction ① counts that run's failure
+  once, as before, whichever of its records comes first. A direct
   task run (`actingctl task-run`, the console's task run, MCP `ac_run_pack`) starts none while
   `rules.direct_runs` is `exempt` (the default; Workflow #369-3, coordinator rulings Q1 and P1:
   the ladder exists for the routine; whoever ran it has the receipt and decides); under

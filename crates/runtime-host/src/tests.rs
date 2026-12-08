@@ -523,6 +523,10 @@ mod gate_469_h3;
 // provider failure starts no ladder at once and is counted toward the burst; a real evaluation
 // error there still starts the ladder.
 mod gate_469_d4b;
+// 0.12.147 (the coordinator's ruling of 12-09): a scheduled run whose failure carries no task
+// failure evidence (the foreground gate's refusal, a handset's start gate) commits its terminal,
+// settles as before and hands no ladder a trigger.
+mod gate_sched_terminal;
 // Workflow #437 ORD-1c (0.12.60; register §1.373): the host passes the order within one device: the
 // member in front, the queue waits and the configured default limit.
 mod gate_ord1c;

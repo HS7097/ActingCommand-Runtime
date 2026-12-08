@@ -155,6 +155,29 @@ it has no terminal, `policy_runtime_budget_exceeded` when it ran over its runtim
 outcome's category. The failure's code is the outcome's code, or for
 `outcome_relay_unregistered` the spelling it keeps as `raw_code`.
 
+**A failure without task evidence** (0.12.147; the coordinator's ruling of 12-09). A scheduled run
+that ends with a failure no task step raised (the foreground gate's refusal of an input, a
+handset's start gate, and every other failure of the run's boundary that carries no task failure
+evidence) commits its terminal, `task.failed` with that failure's own outcome, by the same code a
+direct run's failure commits it with; until 0.12.146 it ended with no terminal. Its settlement reads
+that terminal and records what it recorded without one: the same code, the class `recoverable`,
+the same failure identity (a terminal is no row the identity reads, "Scope and step"), so the same
+backoff and `retry_limit`; the settlement's `runtime.failed` is the lifecycle record of a failure
+whose terminal carries it. The terminal is no ladder trigger: the run's lease end starts no ladder
+at the task stage and notes no ladder hold (#503 LADDER-HOLD), whatever `recovery_ladder.triggers`
+lists; direction ① counts the run's failure once, as before
+([emulator-control.md](emulator-control.md)). No terminal is written, as before, for a failure that
+poisons, a fatal one, a capacity refusal, one that left resources unconfirmed, a stop's, or one
+whose terminal would settle with another class; nor once the run's lease is no longer current by
+the terminal's own check (a lease refusal, a lease the sweep expired) or the run is not in its end
+phase under it: its settlement releases the lease. A run the host starts itself (a startup package,
+a rung, a switch's startup run) is unchanged, and so is a run whose capture summary could not be
+written for another cause than a capacity refusal: it ends with that failure and no terminal.
+`run show` and `runs` read such a run `failed` with its code, no longer `interrupted_unterminated`;
+a restart that finds it unsettled settles it once from its terminal, as a failure of its code, the
+rerun rules deciding it as any settled failure, no longer as `policy_settlement_interrupted`; its
+frames are pinned and kept as every failed run's are.
+
 ### Scope and step
 
 - `prepare`: the prerequisite chain was not resolved and admitted; the run has no task
