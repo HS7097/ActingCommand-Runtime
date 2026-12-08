@@ -433,6 +433,12 @@ A round stops with one of three codes, each with `remedy_problem`:
   `task_id` the root task, and its outcome the stop code with its values, among them
   `remedy_inputs_digest`. It is checked against the planning-signal projection before it is
   written (the clock-slot rule), so it is written once per round, across restarts too.
+- Since 0.12.145 the stop is also **told** where that record is new, so once per round as well:
+  its outcome (the code with its values) goes to the daemon's log and into one `runtime.failed`
+  record under the instance's links, as the host tells its other waits for a person
+  (`instance_entry_blocked_awaiting_person`, `instance_unavailable_awaiting_person`). The record
+  is asked at warning severity and stored, as every record, at its code's category, so
+  `policy_remedy_unavailable` is an error record. A lift and an expiry are not told.
 - It is visible in `actingd suspended` (the list `remedies`,
   [policy-suspension.md](policy-suspension.md)), in MCP `ac_diagnose` (the instance's `remedies`
   rows), in the not-running row of `ac_overview` and `ac_schedule` (MCP-19; the instance status

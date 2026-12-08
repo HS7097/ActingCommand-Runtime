@@ -1046,13 +1046,7 @@ impl RemedyState {
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_owned)
             };
-            let stop_code = [
-                PolicyCode::PolicyRemedyUnchosen,
-                PolicyCode::PolicyRemedyUnavailable,
-                PolicyCode::PolicyRemedyExhausted,
-            ]
-            .into_iter()
-            .any(|code| outcome.is(code));
+            let stop_code = is_stop_code(outcome);
             if let (true, Some(task_id), Some(decision_id), Some(digest)) = (
                 stop_code,
                 task_id.map(str::to_owned).or_else(|| text("task_id")),
@@ -1140,6 +1134,29 @@ pub(crate) fn signal_event(
         observed_at_unix_ms,
         detection_budget: None,
     }
+}
+
+/// Whether `outcome` carries one of the three codes a round stops with for a person
+/// (`contracts/remedies.md` section 5.5): `policy_remedy_unchosen`, `policy_remedy_unavailable`
+/// or `policy_remedy_exhausted`.
+fn is_stop_code(outcome: &Outcome) -> bool {
+    [
+        PolicyCode::PolicyRemedyUnchosen,
+        PolicyCode::PolicyRemedyUnavailable,
+        PolicyCode::PolicyRemedyExhausted,
+    ]
+    .into_iter()
+    .any(|code| outcome.is(code))
+}
+
+/// 0.12.145 (`contracts/remedies.md` section 5.5): whether `signal` is a round's stop for a
+/// person, a `signal:remedy:stopped:` record with one of the three stop codes.
+pub(crate) fn is_stop(signal: &PolicyPlanningSignalEventData) -> bool {
+    signal
+        .signal_id
+        .strip_prefix(SIGNAL_PREFIX)
+        .is_some_and(|rest| rest.starts_with("stopped:"))
+        && is_stop_code(&signal.outcome)
 }
 
 /// Whether a reason of a dispatch's chain names a remedy round: `policy_remedy_requested` or

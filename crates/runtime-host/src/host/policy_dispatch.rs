@@ -2504,11 +2504,20 @@ impl HostShared {
             self.record_policy_planning_signal(signal.clone())?;
         }
         // Workflow #411 B15 R4 (model-b15 §7.5 to §7.7): the remedy stops, lifts and expiries
-        // this evaluation decided, none of them in the projection when it was read.
+        // this evaluation decided, none of them in the projection when it was read. 0.12.145
+        // (`contracts/remedies.md` section 5.5): a stop this cycle records anew waits for a
+        // person and is told too; the projection check before its record keeps that to once per
+        // round, across restarts too, with no state of its own.
         let remedy_signals =
             lock(self.policy()?, HostLocation::RecordPolicyPlanningSignal)?.take_remedy_signals();
         for signal in remedy_signals {
-            self.record_policy_planning_signal(signal)?;
+            let stop = crate::remedy::is_stop(&signal)
+                .then(|| (signal.instance_id.clone(), signal.outcome.clone()));
+            if self.append_policy_planning_signal(signal)?
+                && let Some((instance_alias, outcome)) = stop
+            {
+                self.record_remedy_stop_warning(&instance_alias, outcome)?;
+            }
         }
         // Workflow #463 V2 (register §1.382): each value set on an application that this cycle's
         // new dispatches do not hand their runs, once per (instance, name, declaration, stored
@@ -6466,6 +6475,54 @@ impl HostShared {
             )?;
             self.fatal.report_warning(&outcome);
         }
+        Ok(())
+    }
+
+    /// 0.12.145 (`contracts/remedies.md` section 5.5): a remedy round of `instance_alias` that
+    /// stopped for a person, its `signal:remedy:stopped:` record just appended, is told as the
+    /// host tells its other waits for a person: one `runtime.failed` record of the stop's own
+    /// `outcome` (its code and values) under the instance's links (system links alone for an alias
+    /// no registered instance has), handed to the daemon's log too.
+    fn record_remedy_stop_warning(
+        &self,
+        instance_alias: &str,
+        outcome: Outcome,
+    ) -> RuntimeHostResult<()> {
+        let operation = HostLocation::RecordPolicyPlanningSignal;
+        let registered = lock(
+            &self.registered_instances,
+            HostLocation::ReadInstanceRegistry,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .map(RegisteredInstance::instance_id);
+        let links = match registered {
+            Some(instance_id) => self
+                .events
+                .system_links()?
+                .with_instance_id(self.events.issuer().issue_registered_instance(instance_id)),
+            None => self.events.system_links()?,
+        };
+        self.append_event_raw(
+            EventSeverity::Warning,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                outcome.clone(),
+                DiagnosticDetailDraft::new(
+                    "remedy_stop",
+                    operation,
+                    "runtime_host",
+                    operation.as_str(),
+                ),
+                AuditInput::new(),
+            ),
+        )?;
+        self.fatal.report_warning(&outcome);
         Ok(())
     }
 }
