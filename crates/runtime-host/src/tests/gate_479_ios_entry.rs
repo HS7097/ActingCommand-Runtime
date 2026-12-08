@@ -80,8 +80,9 @@ pub(super) enum Device {
 }
 
 /// The neutral package in `directory`: from any screen its one step restarts the instance's
-/// application, to `home`, which its recognition pack knows by pixel 0.
-fn home_package(directory: &Path) -> PathBuf {
+/// application, to `home`, which its recognition pack knows by pixel 0. SWITCH-ALERT: shared with
+/// `gate_switch_alert` (`pub(super)`).
+pub(super) fn home_package(directory: &Path) -> PathBuf {
     let space = json!({"width": 16, "height": 9});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
@@ -147,8 +148,8 @@ fn home_package(directory: &Path) -> PathBuf {
 }
 
 /// The shared interrupt page `notice` (a white first pixel), handled by no handler, ending the run
-/// with `result`.
-fn ending_entry(result: &str) -> Value {
+/// with `result`. SWITCH-ALERT: shared with `gate_switch_alert` (`pub(super)`).
+pub(super) fn ending_entry(result: &str) -> Value {
     json!({
         "page": "notice",
         "handlers": [],

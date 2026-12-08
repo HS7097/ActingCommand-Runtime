@@ -578,6 +578,13 @@ impl HostShared {
                 if let Some(instance_alias) = scope.instance_alias() {
                     self.require_physical_instance_alias(instance_alias)?;
                 }
+                // SWITCH-ALERT (0.12.147): the resume ends the series of failed switches of the
+                // instance it resumes (of every instance for the global scope). Fix round 1:
+                // before the pause is lifted, so that no lease sweep tick between the lift and the
+                // end finds the instance free and its series due; a resume refused below leaves
+                // the series ended, the instance still paused.
+                self.end_switch_failing_at_resume(scope)
+                    .map_err(RequestFailure::poison_without_terminal)?;
                 // #479 PERSON fix round 1: with `person_dealt_with` the resume also ends the
                 // instance's wait for a person (`resume_scheduling`); without it no wait ends.
                 let resumed = self.resume_scheduling(

@@ -6014,3 +6014,18 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_hs5::hs5_scheduled_run_application_entry_with_its_startup_package_starts_the_application_once",
 ]
 incident = []
+
+# SWITCH-ALERT (0.12.147; the coordinator's ruling of 12-09, A1 to A8; contracts/device-group.md, "A switch that keeps failing"; one new warning code instance_switch_failing_awaiting_person, no configuration key, no interface revision): an instance's failed switches before a run in a row are kept in memory, and once two of them have lasted scheduling.unavailable_probe.attention_after_ms (shipped one hour) from the first, the lease sweep's tick tells a person once per series. On an iOS handset alone, a person's direct runs on a manual clock, the switch failing at startup_package with startup_package_missing: two failures half an hour apart tell nobody a millisecond short of the threshold and exactly one warning at it (under the handset; elapsed_ms, limit_ms, count 2, the latest step and code), the series kept and told, a third failure and another hour telling no more (1); a run between them whose switch succeeds and which completes ends the series, nothing is told at the first failure's threshold, and the next two failures are told at their own (2); a startup run ending on the game's update dialog (contained_task_application_update_required, class planned_stop) twice an hour apart begins no series and tells nobody while its cooldown runs as before (3); one failure and two hours tell nobody, a second failure is told at the next tick (4); a person's pause of the handset holds the word at the threshold, the series kept untold, and the resume ends the series (5). Fix round 1 (the coordinator's ruling on the review): the series begins at its first failure, between two reads of the clock (1); the resume ends the series before it lifts the pause, so no sweep tick between them tells of it (5); with the test-only switch off, a direct run that takes no switch and completes ends the series, nobody told at its threshold (6); with the startup package declared, a startup run that reaches its home and a renewal after it the scheduler refuses (lease_mismatch) fail the switch at lease_renewal twice, the second adding one to the series the first began (7); an emulator alone that declares a startup package (the SWITCH-LONE fixture of gate_mapp2b), its startup run reaching no home, fails the switches of two scheduled runs forty minutes apart and is told exactly once at the hour, under it (8).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_switch_alert::switch_alert_1_failures_in_a_row_past_the_threshold_tell_once_and_no_more",
+    "actingcommand-runtime-host::lib::tests::gate_switch_alert::switch_alert_2_a_success_between_ends_the_series_and_the_next_one_counts_anew",
+    "actingcommand-runtime-host::lib::tests::gate_switch_alert::switch_alert_3_a_planned_stop_counts_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_switch_alert::switch_alert_4_one_failure_tells_nobody_and_a_second_is_told_at_the_next_tick",
+    "actingcommand-runtime-host::lib::tests::gate_switch_alert::switch_alert_5_a_pause_holds_the_word_and_the_resume_ends_the_series",
+    "actingcommand-runtime-host::lib::tests::gate_switch_alert::switch_alert_6_a_run_that_succeeds_with_no_switch_ends_the_series",
+    "actingcommand-runtime-host::lib::tests::gate_switch_alert::switch_alert_7_a_startup_run_that_succeeds_ends_nothing_and_a_refused_renewal_counts",
+    "actingcommand-runtime-host::lib::tests::gate_switch_alert::switch_alert_8_an_emulator_alone_on_the_policy_path_is_told_once",
+]
+incident = []

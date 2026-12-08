@@ -304,20 +304,15 @@ whether its entry names a `device_group` alone or none (`HostShared::switches_be
   handset) meets the switch only when it declares a startup package (since 0.12.146, "An instance
   alone that declares a startup package" below); one that declares none never meets it, its
   records and its bytes as before.
-- **A known boundary** (the coordinator's question, read in the code; no mechanism is added in this
-  slice). When such a handset's application never comes to the front (the phone locked, the
-  application closing as it starts), each try is one failed switch per cooldown and per pair's
-  pacing, and nothing brings the handset to a person's attention as an entry block's
-  `instance_entry_blocked_awaiting_person` does ([policy-suspension.md](policy-suspension.md), "A
-  failure at the entry"). What a person finds: each run's `application_switch_failed` failure and
-  its pair's failed execution record (the ledger and its Errors view, "What a person sees of a
-  failed switch on the policy path"), the startup run's own failure records, the schedule
-  explanation's `dispatch_instance_cooldown` with `failure_code` `application_switch_failed` while
-  the cooldown runs, and from a pair's second failure in a row #503 PACE's
-  `instance_task_failure_waiting` ([policy-suspension.md](policy-suspension.md), "A pair whose runs
-  keep failing"). No ladder climbs (so no `instance_entry_blocked_recovery_failed`), PACE never sets
-  such a pair aside while nothing else succeeds on the instance, and only a rule's own `on_failure`
-  pauses a task (one whose `escalation_threshold` is 1, at its first failure, as for any failure).
+- **A switch that keeps failing** (since 0.12.147, "A switch that keeps failing" below). When such
+  a handset's application never comes to the front (the phone locked, the application closing as
+  it starts), each try is one failed switch per cooldown and per pair's pacing, and no ladder
+  climbs; once the handset's failed switches in a row have lasted
+  `scheduling.unavailable_probe.attention_after_ms`, a person is told once
+  (`instance_switch_failing_awaiting_person`). Each run's `application_switch_failed` failure and
+  its pair's failed execution record, the startup run's own failure records, the schedule
+  explanation's `dispatch_instance_cooldown` and #503 PACE's `instance_task_failure_waiting` say the
+  rest, as before; only a rule's own `on_failure` pauses a task.
 
 **An instance alone that declares a startup package (SWITCH-LONE, since 0.12.146; the
 coordinator's ruling of 12-08).** Until 0.12.145 every instance alone on its device but an iOS
@@ -364,17 +359,18 @@ handset), on the iOS handset's path above, nothing written anew (`HostShared::sw
   Runtime does not know it (`health.application.update_required` not set) has the startup package
   launch the application over the store; not verified on a device. No code, no configuration key
   and no interface revision is added.
-- **A known boundary: a switch that keeps failing** (fix round 1, the review's S1; no mechanism
-  is added). A failed switch starts no ladder, so on an emulator alone nothing ever climbs to the
-  ladder's emulator restart: when another package's activity covers the application (a permission
-  dialog, a sign-in prompt, a store page) or the application closes as it starts, each switch
-  cooldown ends with one more try, each try one more launch or restart of the application by the
-  startup package, with no escalation and no alert, as for an iOS handset above. What the owner
-  finds: each try's `application_switch_failed` and the pair's failed execution record in the
-  ledger and its Errors view, the startup run's own failure records, the instance's
-  `application.foreground` naming the package that was read in front, and the schedule
-  explanation's `dispatch_instance_cooldown` with `failure_code` `application_switch_failed` while
-  the cooldown runs.
+- **A switch that keeps failing** (fix round 1, the review's S1; since 0.12.147, "A switch that
+  keeps failing" below). A failed switch starts no ladder, so on an emulator alone nothing ever
+  climbs to the ladder's emulator restart: when another package's activity covers the application
+  (a permission dialog, a sign-in prompt, a store page) or the application closes as it starts,
+  each switch cooldown ends with one more try, each try one more launch or restart of the
+  application by the startup package, with no escalation. Once the instance's failed switches in a
+  row have lasted `scheduling.unavailable_probe.attention_after_ms`, a person is told once
+  (`instance_switch_failing_awaiting_person`), as for an iOS handset above. Besides it the owner
+  finds each try's `application_switch_failed` and the pair's failed execution record, the startup
+  run's own failure records, the instance's `application.foreground` naming the package that was
+  read in front, and the schedule explanation's `dispatch_instance_cooldown` while the cooldown
+  runs.
 - **A known boundary: a pause waits for the startup run** (fix round 1, the review's S3). The
   startup run inside a switch is a run of its own that no stop may end ("A stop or a shutdown in
   mid-switch"), so a pause or a stop of the instance's run that comes during it takes effect only
@@ -1014,6 +1010,40 @@ position 2 of [scheduling-blackout.md](scheduling-blackout.md), "Order of the de
   switch starts this cooldown as a member's ("A group of one is today", "An iOS handset alone",
   "An instance alone that declares a startup package").
 
+**A switch that keeps failing** (SWITCH-ALERT, built in Runtime 0.12.147; the coordinator's ruling
+of 12-09). A failed switch has no run and no terminal, so no ladder and no entry block sees it.
+Each instance that switches (a member, an iOS handset alone, an instance alone that declares a
+startup package) keeps its failed switches in a row in the host's memory
+(`HostShared::switch_failing`): when the first failed, how many, the latest one's step and that
+step's own code, and whether a person was told.
+
+- **What counts.** Every `application_switch_failed` of the switch before a run, at any step, the
+  `foreground_read` of a lost connection included, but one whose step's own code (`failure_code`)
+  is of the ladder class `planned_stop` (the game's update dialog, a page for a person, a handset's
+  start gate), which has its own fact and its own word to a person: it neither counts nor ends the
+  series. A refusal as itself (`instance_mismatch`, a member with no application) and a Runtime-level
+  failure of the switch count nothing either.
+- **What ends it.** A switch of the instance that succeeds; a scheduled or a direct run of it that
+  succeeds (a run the host starts itself, a startup package or a rung's, ends none); a resume of it
+  or the global one, ended before the resume lifts the pause (a resume refused after that leaves
+  the series ended, the instance still paused); its removal; a restart (memory only). The resume a
+  tool sends to hand back a hold it set itself (the Lab's `release-hold`, or a composite's release
+  such as `place`'s, [install-cli.md](install-cli.md)) ends it too, as it ends an entry block: a
+  resume does not say who sent it.
+- **When a person is told.** At a lease sweep tick, once the series holds two failures at least and
+  has lasted `scheduling.unavailable_probe.attention_after_ms` from its first (the threshold
+  AVAIL-1's and ENTRY-A's attentions read), while nothing owns the instance: no pause, fence or
+  idle stop, and no wait for a person, the instance's own or another member's of its device (the
+  wait of a page only a person can deal with, [policy-suspension.md](policy-suspension.md),
+  "Condition termination and owed reruns", which owns an instance as a pause does). As for
+  AVAIL-1's attention the series' clock runs on meanwhile, and it is told at the first tick
+  nothing owns it: one warning `instance_switch_failing_awaiting_person` under the instance
+  (`elapsed_ms`, `limit_ms`, `count`, the latest `application_switch_step` and `failure_code`), a
+  `runtime.failed` record handed to the daemon's log too, once per series. One failure with no
+  task due after it tells nobody; a second failure after the threshold is told at the next tick.
+- **Nothing else changes.** The cooldown, the run's failed settlement and the absence of a ladder
+  are as above; no configuration key and no interface revision is added.
+
 ## The member in front (ORD-1c, built in Runtime 0.12.60)
 
 The order within one device ("Ranking across members" above; [scheduling/README.md](scheduling/README.md),
@@ -1643,6 +1673,7 @@ of a device group of several:
 | `application_switch_failed` | `runtime-host` | error, `none` | `alias`, `application_switch_step`, `failure_code`, `application_id` | registered, MAPP-2a (0.12.59) |
 | `device_group_action_refused` | `runtime-host` | error, `none` | `alias`, `operation` | registered, MAPP-1b |
 | `device_held_for_member_close` | `runtime-host` | error, `none` | `alias` | registered, G1 (0.12.67) |
+| `instance_switch_failing_awaiting_person` | `runtime-host` | warning, `none` | `instance_id`, `elapsed_ms`, `limit_ms`, `count`, `application_switch_step`, `failure_code` | registered, SWITCH-ALERT (0.12.147) |
 
 New value keys, each with its vocabulary:
 
