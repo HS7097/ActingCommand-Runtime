@@ -9,6 +9,44 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.145
+
+本版是 v0.12.144 之后的 5 张 PR：补救停下等人时告知一次 #2110、离线工具两处 #2111、放置和包根检查 #2112、放置最后一步解不开暂停 #2113 和它的修正 #2115。
+接口：`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 22]、`package` [3, 41] 都不变。
+新的码和词：`install_caveat` 多一个词 `check_not_evaluated`（见下）。
+**使用中的安装会碰到的**：
+- **`standard-pack check` 遇到包变量的三种问题，从警告改成判失败**（`variable_conflict`、`variable_out_of_limits`、`variable_cap_range`）。跟着失败的有 `standard-pack adopt`、`resource verify` 的 bundle 步骤、`standard-pack build`、`standard-pack ready`、放置后的检查和 `vision check`。`vision check` 对包根目录下每个游戏根都跑这项检查，一个根不过，整条命令被拒。装之前先确认各个游戏根没有这三种问题。
+- **放置在计划阶段就挡变量声明冲突。** zip 里的包把同一个变量名声明得不一样，或者一个根超过 96 个变量名，`place` 和 `place --plan` 在挂暂停、写文件之前就拒（`install_command_refused`、`pack_invalid`，原因是 `standard_pack_root_invalid`，带那个包的 `control.json`、指针和 `package_id`）。
+- **新开关 `place --check`**：只对已经放好的包跑放置后的那几项检查，不挂暂停、不写操作记录、不写文件。给的包和已放置的不一样（计划会改东西）就拒（`actingctl_usage_invalid`、`unusable`、`<bundle>`）。有的行是 `not_evaluated` 时，顶层带一条 `check_not_evaluated` 的说明，这些行什么都没证明。
+- **热放置检查不过（`post_check_failed`）时，`next` 里多了 `undo`**，先做它、再做 `release_hold`：只放开暂停的话，实例会在没过检查的包根上接着跑。
+- **check-config 撞上目录激活时自己重读。** 预览先读账本、后读 State 里的 active 指针，不拿守护进程的锁；两次读之间守护进程正好提交了一次激活，以前答 `catalog_active_source_mismatch`，放置后组合那一行因此成了 `not_evaluated`。现在整个重读，最多读 3 次，三次共用原来的 60 秒期限，读稳了照常答。这个码从此只有一个原因：每一次读都对不上。
+- **补救停下等人时会告知一次。** `policy_remedy_unchosen`、`policy_remedy_unavailable`、`policy_remedy_exhausted` 这三种停下，各写一行守护日志、记一条挂实例链接的 `runtime.failed`，每轮一次；放开或到期以后再停下，再说一次。以前这种停下只有一条系统级的规划信号，实例上看不到。
+- **`replay --facts` 改吃 `facts` 命令的真答案。** 给它的文件就是 `facts` 答的那一份（实例的事实视图）；别的形状、缺 server 或 game 的被拒。以前要手写一份快照。
+- **回归用例可以写 `template_variants`**（可选），点名这台实例用的模板变体；写了包里没有图的变体名判 `member_invalid`。
+- **放置最后一步解不开暂停时，不再答成「拒绝」。** 文件已经放上、检查也过了，只差把放置自己挂的暂停放掉，这时实例正忙（常见的是同一台设备上别的实例在跑）：以前 Runtime 等 3 秒就拒了这次恢复，整个放置答成 `install_command_refused`、原因写 `runtime_not_running`，暂停留在实例上。现在放置一台一台放，忙的等、被拒的再问，在 `install.hot.idle_wait_ms`（发货值十分钟）里反复问（两次之间隔 500 毫秒，被拒的那一问自己要等满 Runtime 的 3 秒）；到时限还有没放掉的，操作留成没做完的，答 `install_operation_interrupted`（原因 `instances_not_idle`，点名实例和暂停原因），`next` 是 `op resume`。**答了这个以后要尽快 `op resume`**：操作没做完期间，别的写命令（别的放置、更新）会拒。看门狗不受影响：只欠解暂停的放置不拦它，Runtime 崩了照常被拉起，暂停按原因恢复；只是在单一安装位置的根上手动 `up` 仍会被拒，要先 `op resume`。
+- 可以退回 v0.12.144。
+
+- **放置和包根检查（#2112）**
+  - **为什么**：两个包把同名变量声明得不一样时，`standard-pack check` 只给警告，放置照常完成，之后这个变量在整个根上不生效：存着的值被忽略、手动给值的运行被拒。生产上出过一次，放置时没有任何一步拦住。另外放置后算期望组合的那次 check-config 会和守护进程激活新目录撞上，那一行落成 `not_evaluated`；想重查一遍已经放好的包也没有入口。
+  - **现在**：见上面前五条。变量问题每一条都带声明它的包的 `package_id`，所以 `standard-pack ready` 把问题记在声明它的包上，别的包记成被这个根挡住（`root_refused`，`blocking_package_id` 指向第一个声明的包）。`resource verify` 和 `standard-pack build` 的 JSON 里把被拒的那条问题挂成原因。
+  - **不改的**：变量「不生效」的含义不变（存着的值读默认值、手动给值被拒、规则带的值照样交给运行）；`standard-pack adopt` 一次仍只收一个包，要改两个包共用的变量声明时，先手改仓里另一个包、再收编。
+  - **已知的限度**：计划阶段只报第一条问题；`place --check` 在游戏没有绑定实例时看不出它没被组合，也不查旁边有没有放置在跑；check-config 重读过在报告里没有单独的次数，只能从阶段时间看出来。
+
+- **离线工具两处（#2111）**
+  - `replay --facts`：快照在本地由那份视图建出来，编号是 `snapshot:replay:` 加文件的 SHA-256。
+  - 回归用例的 `template_variants`：用例在这些变体的模板上跑。
+
+- **补救停下等人时告知一次（#2110）**
+  - **为什么**：一个被挡住的任务把补救用完或者没有可用的补救，就停下等人，这件事以前只记成一条系统级的信息记录，不进守护日志，也不挂在实例上。
+  - **现在**：新落账的那一次告知；同一轮里信号还在，不说第二次。
+  - 合同里关于变量「不生效」的两处旧话改对了：规则带的值照样交给运行。
+
+- **放置最后一步解不开暂停（#2113、#2115）**
+  - **为什么**：恢复一台实例要先等它的重连轮到，Runtime 自己只等 3 秒；实例或它所在的设备正被一趟运行占着，就拒。放置把这次拒绝当成 Runtime 没在运行，记成做完了的拒绝，操作记录里没有欠着的步骤，`op resume` 接不了，暂停就这样留在实例上。
+  - **现在**：见上面那一条。欠着的那一步在 `op status --operation <编号>` 里看得到（`release_hold` 是 `started`，证据里有 `unreleased`）；`place` 的答案里写明放了什么、查了什么、哪几台放掉了。Runtime 真的不应答时照旧答 `runtime_not_running`，暂停留着，答案里同样写明放了什么、查了什么。
+  - **看门狗（#2115）**：没做完的放置本来会让看门狗不拉起 Runtime。只欠解暂停的这一种例外：看门狗读这次放置的操作记录，每一项都放了、放置后检查做完了、只欠解暂停，就和没做完的 `release-hold` 一样放行；记录读不出或是别的形状照旧不拉。这样一台实例忙，不会变成整台 Runtime 起不来。
+  - **不改的**：Runtime 那 3 秒的上限；别的操作（部署、回退、`release-hold`）放暂停的做法；操作记录的格式。没有新码、新配置键。
+
 ## v0.12.144
 
 本版是 v0.12.143 之后的 3 张 PR：存下的帧真压缩 #2106、租约结束就算运行结束 #2107、入口失败先只让这一个任务自己等 #2108。
