@@ -559,6 +559,7 @@ mod gate_357_db2;
 mod gate_375_r3;
 mod gate_381b;
 mod gate_agt_1a;
+mod gate_preview_reread;
 // Workflow #432 AGT-1b: the worker of the Runtime's messages, over a real ledger and a fake clock.
 mod gate_agt_1b;
 // Workflow #432 AGT-2: the tap, the first triggers, the rules and the guards of the wakes.

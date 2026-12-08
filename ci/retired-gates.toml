@@ -2176,3 +2176,25 @@ test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledg
 ruling = "Workflow #392 RM-1 (Runtime 0.12.141; the coordinator's rulings of 12-06, item 7; contracts/component-interfaces.md, the ledger row of revision 13: the optional member smoothed of a template row, declared [3, 13])"
 reason = "Renamed: the name gave the range [3, 12] the build declared at #479 IOS-RUN and #479 TPL-ALLOW, while the test asserts the declaration [3, 13] since Workflow #392 RM-1 (ledger max 13), so the name said a range the build no longer declares."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_13, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 13], the row of revision 11 still says [3, 11], the row of revision 12 [3, 12] and the row of revision 13 [3, 13]."
+
+# exec.toml, the rows of Workflow #463 V1, S3-6 and S2b-1: three tests that held the root check of variables as warnings of a checked root, which D1 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice) turns into a refusal; each is adapted and renamed in its row.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_463_v1::v1_check_reports_each_problem_at_the_package_and_lists_what_applies"
+ruling = "D1 of the coordinator's ruling of 12-08 on the Lab's gaps, second slice (Runtime 0.12.145; contracts/package-variables.md, \"Shared names and the root check\")"
+reason = "Its requirement changed on purpose: it pinned that standard-pack check warns of variable_conflict at each declaration and checks the root with the variable listing. The check now refuses such a root, standard_pack_root_invalid with every problem in details.issues, so the name no longer says what the test asserts."
+covered_by = "actingcommand-resource-tooling::lib::gate_463_v1::v1_check_refuses_each_problem_at_the_package (the same root, the same three problems in the same order, now as the refusal's issues), in the same exec.toml row of #463 V1."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_463_s36::s36_a_variable_that_does_not_apply_is_listed_on_the_declaring_pack_s_row"
+ruling = "D1 of the coordinator's ruling of 12-08 on the Lab's gaps, second slice (Runtime 0.12.145; contracts/package-variables.md, \"Shared names and the root check\")"
+reason = "Its requirement changed on purpose: it pinned that the readiness lists the check's variable_conflict warning on the declaring packs' rows. The check now refuses the root, so the readiness carries the refusal on S7 of every pack (it names no package) and lists no warning."
+covered_by = "actingcommand-resource-tooling::lib::gate_463_s36::s36_a_variable_that_does_not_apply_refuses_every_pack_s_root_check (the same root: the check's refusal and S7 check_refused on each row), in the same exec.toml row of #463 S3-6."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_root_check_that_warns_answers_as_the_readiness_function_with_its_own_check"
+ruling = "D1 of the coordinator's ruling of 12-08 on the Lab's gaps, second slice (Runtime 0.12.145; contracts/package-variables.md, \"Shared names and the root check\")"
+reason = "Its requirement changed on purpose: its warning of the root check was the variable two packages declare differently, which the check now refuses, so the adoption stops in root_check. No other warning of the check names a package by its control.json, so the adopted pack's own warnings against the other packages' counted have no case left in this fixture."
+covered_by = "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_variable_declared_differently_refuses_the_adoption_in_the_root_check (the same adoption, refused in root_check, nothing written), in the same exec.toml row of #463 S2b-1; the readiness taken from the adoption's own check stays covered by s2b1_a_readiness_not_judged_answers_as_the_readiness_function_refuses."

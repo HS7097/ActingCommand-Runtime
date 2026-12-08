@@ -1628,7 +1628,10 @@ the rescue face:
   the instances bound to the bundle's game (the game comes from the bundle), waits until they are
   idle, places each item `.part` → `.old-<ms>` → in place (step `pack_item`), checks the bundle
   again, runs `<root>\tools\actinglab.exe standard-pack check` on the placed game root and checks
-  the composition ("The composition after a placement", below), releases and reads the schedule;
+  the composition ("The composition after a placement", below), releases and reads the schedule
+  (a failed check ends it `post_check_failed` with the hold kept, `next` naming its
+  `release_hold` and, since 0.12.145, the placement's `undo`, to take first: released alone, the
+  instances would go on over the root that failed);
   the notices directory is one item (kind `notices`, Workflow
   #444 NOTICES-2), placed first and, when the zip no longer carries it, set aside as a root file
   is; the loading templates directory is one item (kind `loading`, `<game root>\loading`, Workflow
@@ -1676,7 +1679,16 @@ the rescue face:
   under `resources`, the entry task's document when it is missing, no JSON or holds a
   `scheduling_outcome` that does not read), before the hold; the plan reads these from the zip
   itself, a second reader beside the Runtime's metadata reader that `standard-pack check` runs,
-  both through the contract crate's declaration; no interface revision moves;
+  both through the contract crate's declaration; no interface revision moves; from 0.12.145 (D2,
+  the coordinator's ruling of 12-08 on the Lab's gaps) the plan holds the variables the zip's packs
+  declare (each `control.json`'s `variables`, read by the contract crate's reader against its
+  `provides`; one that does not read counts none, its admission being the post check's) to each
+  other and to the zip's `goals.json` by the contract crate's `judge_root_variables`: the first
+  `variable_conflict` or `variable_out_of_limits` is `pack_invalid` caused by
+  `standard_pack_root_invalid` (`path` the pack's `control.json` below the zip, its
+  `json_pointer`, `game`, `package_id`), before the hold; `variable_cap_range`, which needs the
+  execution kernel's reading of caps, is the post check's (`standard-pack check`, which refuses
+  every problem of the root check of variables since that release);
   `alive [--wait]`
   is the watchdog's status of the root; `instance add <alias> …` (Workflow #421 INST-5, first
   slice; "Configuration, instances, packs and a fresh root", "Instances, the first slice") composes
@@ -1747,6 +1759,12 @@ the rescue face:
     workbench falls back for that game alone and goes on), a check-config refused for a reason
     that names another game or none, one that did not answer, a configuration without `policy`.
     The operation then ends as its other rows say: with them passing, done, its hold released.
+  - *check-config beside an activation* (C1, since 0.12.145; the coordinator's ruling of 12-08 on
+    the Lab's gaps, as its fix round 1 settled it). check-config reads the ledger and then the
+    State's active pointer without the daemon's lock; a generation the Runtime activates between
+    the two reads is read again in check-config's own preview, which answers the new generation
+    ([actingd-check-config.md](actingd-check-config.md)). The row knows no code of the Runtime's
+    for it: an answer without a digest is judged as above.
 
   With `bound` empty it passes at its first read, `expected` `unchanged` and `bound` `[]`: the
   workbench reads only the games of configured instances (a game root no instance binds is never
@@ -1764,6 +1782,20 @@ the rescue face:
   parameters, their options and default) and the recognition maintenance packages' marks
   ([remedies.md](remedies.md) section 7.1). The row does not wait for that check, so the
   placement can answer before it.
+- **`place --check`** (C2, since 0.12.145; the coordinator's ruling of 12-08 on the Lab's gaps;
+  MCP `check`): only the checks of a bundle already in place. The plan is made as for a placement;
+  one that changes something (an item `new`, `replace` or `retire`) is `actingctl_usage_invalid`
+  (`unusable`, `<bundle>`, the bundle not being the one in place; `--check` until its fix round 1)
+  beside the plan, and with `--plan` the switch is `conflicting`. Otherwise
+  the checks after a placement run over the game root as it is, as the step `check` (`game`,
+  `checks`, `failed`), with no writer lock, no journal, no hold and no write: `rerun`, answered by
+  the plan itself, `standard_pack_check`, and with a Runtime `composition` (the catalog read now as
+  `catalog_before`, the schedule taken as unchanged, so never `schedule_changed_rules_unchanged`),
+  without one `check_config` and `composition` `not_evaluated`, as a placement while stopped. A
+  failed row ends the command `post_check_failed` (`count`, `game`), the rows also as `checks`;
+  else `install_command_done` with `installation_changed` false. Fix round 1: a row
+  `not_evaluated` proves nothing, so either top then also notes the caveat `check_not_evaluated`
+  (`game`, `count` and `names` those rows). The authorization is not read.
 - **`place` while the Runtime is stopped** (Workflow #453 S6, since 0.12.59; register §1.345; the
   coordinator's rulings of 11-13 on board #453, not the owner's words; fix 1 after the
   independent review). With no Runtime answering, `place` no longer refuses
@@ -3126,6 +3158,9 @@ the fragment registers, names the command.
   `commit_sha`) and `prune_unprobed` (`count`, the probe's failure as the cause), each a note of
   `install_command_done` of `install_update_apply` (and of `install_resume` through its `related`
   link); the journal step `prune`; no code, location or key is new.
+- **C2 fix round 1** (since 0.12.145; "`place --check`"): `install_caveat` `check_not_evaluated`
+  (`game`, `count`, `names` the rows), a note of the top of `place --check` with a row
+  `not_evaluated`; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

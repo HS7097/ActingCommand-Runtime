@@ -101,9 +101,13 @@
 //! Workflow #463 V1 (register §1.378; contracts/package-variables.md): before the goal
 //! declaration, the root check of the variables the packages' control declarations declare: each
 //! problem (`variable_conflict`, `variable_out_of_limits`, `variable_cap_range`) is one
-//! `standard_pack_root_invalid` warning naming the package's `control.json`, and the answer's
+//! `standard_pack_root_invalid` naming the package's `control.json`, and the answer's
 //! `variable_provenance` lists each variable that applies by its default's origin. A root whose
-//! packages declare no variable answers as before. Workflow #455 G-SLx (register §1.501): until
+//! packages declare no variable answers as before. D1 (the coordinator's ruling of 12-08 on the
+//! Lab's gaps): the problems refuse the root (`standard_pack_root_invalid`, the first as the
+//! refusal's outcome, every one in `details.issues`, the developer message naming each); until
+//! 0.12.144 each was a warning and the root was checked. A root without a problem answers as
+//! before. Workflow #455 G-SLx (register §1.501): until
 //! 0.12.77 (since V1 fix round 1) also `variable_irreversible_by_root`, and under `not_applying`
 //! each variable of a package that counted as irreversible by the whole root; neither since.
 //!
@@ -130,7 +134,7 @@
 use crate::codes::ResourceToolingCode;
 use crate::notices_directory::game_root_notices;
 use crate::package_directory::{PACK_DEADLINE, packs_empty};
-use crate::package_loading::{check_loading, stale_copies};
+use crate::package_loading::{check_loading, refused, stale_copies};
 use crate::standard_pack_goals::{
     GoalFiles, goal_issues, goal_warnings, read_goal_tables_file, read_goals_file,
     root_irreversibility, variable_report,
@@ -176,6 +180,9 @@ const RECOGNIZE_ONLY: &str = "recognize_only";
 pub(crate) const CHECK_LABEL: &str = "standard-pack-check";
 /// The pack table of `bundle.json` (Workflow #411 A40).
 const PACKS_POINTER: &str = "/packs";
+/// D1 (the coordinator's ruling of 12-08 on the Lab's gaps): the developer message of the refusal
+/// of the root check of variables, before the problems it names.
+const VARIABLES_REFUSED: &str = "variables of the game root's packages do not apply";
 
 /// One root file's bytes and the path they were read from.
 pub(crate) struct RootFile {
@@ -588,13 +595,17 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     }
     // Workflow #463 V1 (register §1.378): the root check of the variables the packages declare,
     // before the goal declaration that places them. Each problem is one
-    // `standard_pack_root_invalid` warning naming the package's `control.json`; the root stays as
-    // valid as it is, and no variable of that name applies.
-    let (variable_warnings, variable_provenance) =
+    // `standard_pack_root_invalid` naming the package's `control.json`, and no variable of that
+    // name applies. D1 (the coordinator's ruling of 12-08 on the Lab's gaps): they refuse the root,
+    // the first as the refusal's outcome and every one in `details.issues`; until 0.12.144 each
+    // was a warning and the root was checked.
+    let (variable_problems, variable_provenance) =
         variable_report(&game, &checked, goals.as_deref(), &|directory: &str| {
             root.join(directory)
         })?;
-    warnings.extend(variable_warnings);
+    if !variable_problems.is_empty() {
+        return Err(refused(VARIABLES_REFUSED, &variable_problems));
+    }
     // Workflow #455 G-R1 (register §1.356): the goal declaration, after the composition. Each
     // problem of a refused file is one `standard_pack_root_invalid` warning, in file order; the
     // root stays as valid as it is without the file. Workflow #455 RR1 (register §1.535): and the

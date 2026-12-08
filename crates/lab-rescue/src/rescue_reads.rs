@@ -81,6 +81,7 @@ pub static READ_HERE: [Reads; 24] = [
     // Workflow #513 B1-3b: the instance taken out while the Runtime runs.
     reads("instance remove", &["alias"]),
     // Workflow #463 S3-2: and the authorization a placement names, with the packages it enables.
+    // C2 (the coordinator's ruling of 12-08 on the Lab's gaps): and the switch that only checks.
     reads(
         "place",
         &[
@@ -88,6 +89,7 @@ pub static READ_HERE: [Reads; 24] = [
             "sums",
             "facts",
             "plan",
+            "check",
             "authorization",
             "enables",
         ],

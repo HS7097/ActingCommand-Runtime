@@ -10,6 +10,8 @@ pub(crate) use blackout::{
 };
 mod catalog_preview;
 pub(crate) mod clock_slot;
+#[cfg(test)]
+pub(crate) use catalog_preview::PREVIEW_BETWEEN_READS_FOR_TEST;
 pub use catalog_preview::{
     CatalogPreview, CatalogPreviewPhases, CatalogPreviewRequest, preview_policy_catalog_transition,
 };

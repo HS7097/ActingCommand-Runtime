@@ -5983,3 +5983,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_411_b15h::remedy_told_2_a_remedy_signal_that_is_no_stop_is_not_told",
 ]
 incident = []
+
+# Check-config beside an activation (0.12.145; the coordinator's ruling of 12-08 on the Lab's gaps, second slice, fix round 1, C1; contracts/actingd-check-config.md; no new code, no configuration key, no interface revision): actingd check-config's catalog preview reads the ledger and then the State's active pointer without the daemon's lock, and reads both again whole, at once, up to three reads, when they disagree. A running host has the first catalog active; between the preview's projection of the ledger and its read of the pointer (a test seam of the preview) the host activates the second: the preview answers the second generation, no error, the seam run (1). A stopped root whose active pointer is put back to the first generation while its ledger projects the second disagrees at every read: catalog_active_source_mismatch, as before (2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_preview_reread::preview_reads_again_an_activation_committed_between_its_two_reads",
+    "actingcommand-runtime-host::lib::tests::gate_preview_reread::preview_a_pointer_the_ledger_never_projects_answers_catalog_active_source_mismatch",
+]
+incident = ["LAB-GAPS C1"]

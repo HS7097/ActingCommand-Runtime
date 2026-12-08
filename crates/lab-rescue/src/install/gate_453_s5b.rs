@@ -557,7 +557,8 @@ fn s5b_a_rule_that_enters_waits_for_the_expected_digest_not_a_third() {
 // reads it again every 500 ms until its wait ends and fails with `waited_ms` and the three digests,
 // before the hold ([`DIGEST_BEFORE`]), expected ([`DIGEST_EXPECTED`]) and read ([`DIGEST_THIRD`]),
 // beside the catalog it read and `expected` `new`. The operation ends `post_check_failed` with that
-// row alone failed, and its hold is kept: the instance is not resumed.
+// row alone failed, and its hold is kept: the instance is not resumed; its `next` names the `undo`
+// beside the `release_hold` (the coordinator's ruling of 12-08 on the Lab's gaps, fix round 1).
 #[test]
 fn s5b_a_third_composition_alone_fails_with_the_three_digests() {
     let after = without_entering_rule().rule("rule.entering", ENTERING);
@@ -619,6 +620,10 @@ fn s5b_a_third_composition_alone_fails_with_the_three_digests() {
         "{:?}",
         scene.host.runtime.calls.borrow()
     );
+    // The coordinator's ruling of 12-08 on the Lab's gaps, second slice, fix round 1: with the
+    // hold kept, `next` names the placement's `undo` beside its release.
+    assert!(placed["next"]["undo"].is_array(), "{placed}");
+    assert!(placed["next"]["release_hold"].is_array(), "{placed}");
 }
 
 /// Fix round 1: a placement of a rule that enters ([`ENTERING`]), the Runtime's latest evaluation
