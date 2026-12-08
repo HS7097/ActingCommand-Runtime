@@ -698,17 +698,8 @@ fn admit_at(host: &RuntimeHost, clock: &ManualRuntimeClock, at: u64, seed: u64) 
     intent
 }
 
-/// `intent`'s run, `RUN_MS` long, settled as one that failed at its entry in its prerequisite
-/// layer (the input the live settlement builds): its execution record.
-fn settle_at_entry(
-    host: &RuntimeHost,
-    clock: &ManualRuntimeClock,
-    intent: &DispatchIntent,
-) -> actingcommand_contract::PolicyExecutionEventData {
-    settle_at_entry_after(host, clock, intent, RUN_MS)
-}
-
-/// Fix round 4: [`settle_at_entry`] of a run `run_ms` long.
+/// `intent`'s run, `run_ms` long (fix round 4), settled as one that failed at its entry in its
+/// prerequisite layer (the input the live settlement builds): its execution record.
 fn settle_at_entry_after(
     host: &RuntimeHost,
     clock: &ManualRuntimeClock,
@@ -803,8 +794,7 @@ fn settle_blocking_after(
     settle_at_entry_after(host, clock, intent, run_ms)
 }
 
-/// The owner's ruling of 12-08: [`settle_at_entry`] of a failure that blocks the instance
-/// ([`settle_blocking_after`]).
+/// The owner's ruling of 12-08: [`settle_blocking_after`] of a run `RUN_MS` long.
 fn settle_blocking(
     host: &RuntimeHost,
     clock: &ManualRuntimeClock,
