@@ -2390,6 +2390,13 @@ fn mapp2d_with_real_deadlines_a_member_switches_and_runs_on_its_renewed_lease() 
         "SWITCH-LONE fix round 1: the startup run ran on the key renewed for it: \
          {startup_key} <= {granted_expiry}"
     );
+    // The renewal comes after the read and gives the startup run its whole lease, so the renewed
+    // key ends at least the read's time after the granted one.
+    assert!(
+        startup_key >= granted_expiry + READ_MS,
+        "the key is renewed to the startup run's whole lease after the read: \
+         {startup_key} < {granted_expiry} + {READ_MS}"
+    );
     assert_eq!(
         startup_deadline + RESERVE_MS,
         startup_key,
@@ -2515,6 +2522,13 @@ fn mapp2d_a_key_short_of_the_startup_run_is_renewed_for_it_and_too_little_fails_
     assert!(
         startup_key > granted_expiry,
         "the startup run ran on the key renewed for it: {startup_key} <= {granted_expiry}"
+    );
+    // The renewal comes after the read, which left `LEFT_MS` of the run's deadline, and gives the
+    // startup run its whole lease: the renewed key ends at least `LEFT_MS` after the granted one.
+    assert!(
+        startup_key >= granted_expiry + LEFT_MS,
+        "the key is renewed to the startup run's whole lease after the read: \
+         {startup_key} < {granted_expiry} + {LEFT_MS}"
     );
     assert_eq!(
         startup_deadline + RESERVE_MS,
