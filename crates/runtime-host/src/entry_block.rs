@@ -15,9 +15,14 @@
 //! failure (`instance_entry_task_waiting`, until the wait's end) and, once its failures that came
 //! although the instance let another scheduled run in reach its rule's `escalation_threshold`, is
 //! set aside until the end of its activity window (`instance_entry_task_set_aside`); both wake at
-//! their end, and neither outlives the window. The Runtime names no game, package or page here.
+//! their end, and neither outlives the window. The owner's ruling of 12-08 (E3): a pair whose
+//! latest failure at the entry blocked nothing waits at least for the end of the cool-down window
+//! that failure met the ladder in, read again at each evaluation as #503 LADDER-HOLD reads its
+//! pairs (`crate::failure_pacing`), which the activity window's end does not cut. The Runtime names
+//! no game, package or page here.
 
 use crate::codes::HostCode;
+use crate::failure_pacing::LadderInstanceGate;
 use actingcommand_contract::outcome::{CodeStr, Outcome};
 use actingcommand_policy::{CandidateEligibility, DecisionReason, InstanceHolds};
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,6 +61,9 @@ pub(crate) struct EntryPairGate {
     /// Ruling 3: set aside until the window's end, with its failures that came although another
     /// scheduled run was let in since the previous one, and its rule's `escalation_threshold`.
     pub(crate) set_aside: Option<(u32, u16)>,
+    /// The owner's ruling of 12-08 (E3): the end of the cool-down window its latest failure met
+    /// the ladder in, while that failure blocked nothing (`0`: none, or its wait has ended).
+    pub(crate) ladder_until_unix_ms: u64,
 }
 
 /// The blocked instances and (fix round 4) the pairs that wait or are set aside, by alias, as the
@@ -65,6 +73,9 @@ pub(crate) struct EntryBlockGates {
     blocked: BTreeMap<String, EntryBlockGate>,
     /// Fix round 4: by instance alias and catalog task.
     pairs: BTreeMap<(String, String), EntryPairGate>,
+    /// The owner's ruling of 12-08 (E3): by alias, each instance a pair of which waits for the
+    /// ladder, as the evaluation read it.
+    ladder_instances: BTreeMap<String, LadderInstanceGate>,
 }
 
 impl EntryBlockGates {
@@ -72,7 +83,21 @@ impl EntryBlockGates {
         blocked: BTreeMap<String, EntryBlockGate>,
         pairs: BTreeMap<(String, String), EntryPairGate>,
     ) -> Self {
-        Self { blocked, pairs }
+        Self {
+            blocked,
+            pairs,
+            ladder_instances: BTreeMap::new(),
+        }
+    }
+
+    /// The owner's ruling of 12-08 (E3): the gates with what each instance, by alias, holds its
+    /// pairs that wait for the ladder with.
+    pub(crate) fn with_ladder_instances(
+        mut self,
+        instances: BTreeMap<String, LadderInstanceGate>,
+    ) -> Self {
+        self.ladder_instances = instances;
+        self
     }
 
     /// The gate of the instance `instance_id` (its alias) when it is blocked.
@@ -84,8 +109,12 @@ impl EntryBlockGates {
     /// on the instance `instance_id` (its alias) at `now_unix_ms`, when its pair is set aside
     /// until its activity window's end (`instance_entry_task_set_aside`) or waits after its latest
     /// failure at the entry (`instance_entry_task_waiting`); each wakes at its end, and neither
-    /// holds once the window has ended. `None` for any other pair. A fact refresh's names the
-    /// code as its gate.
+    /// holds once the window has ended. The owner's ruling of 12-08 (E3): the wait lasts at least
+    /// to the end of the cool-down window the pair's latest failure, which blocked nothing, met
+    /// the ladder in, and on while the instance has a window in force, keeps a recovery the
+    /// cool-down suppressed or has a ladder holding or waiting for it
+    /// ([`LadderInstanceGate::hold`], as #503 LADDER-HOLD's pair), which the activity window's end
+    /// does not cut. `None` for any other pair. A fact refresh's names the code as its gate.
     pub(crate) fn pair_deferral(
         &self,
         instance_id: &str,
@@ -97,7 +126,14 @@ impl EntryBlockGates {
             .pairs
             .get(&(instance_id.to_owned(), task_id.to_owned()))?;
         let window_end = pair.window_end_unix_ms;
-        if window_end > 0 && now_unix_ms >= window_end {
+        let window_open = window_end == 0 || now_unix_ms < window_end;
+        let ladder = self
+            .ladder_instances
+            .get(instance_id)
+            .copied()
+            .unwrap_or_default()
+            .hold(pair.ladder_until_unix_ms, now_unix_ms);
+        if !window_open && ladder.is_none() {
             return None;
         }
         let pair_outcome = |code: HostCode| {
@@ -112,28 +148,36 @@ impl EntryBlockGates {
             }
         };
         let (code, outcome, wake) = match pair.set_aside {
-            Some((count, threshold)) if window_end > 0 => {
+            Some((count, threshold)) if window_end > 0 && window_open => {
                 let code = HostCode::InstanceEntryTaskSetAside;
                 let outcome = pair_outcome(code)
                     .count(count)
                     .limit_count(threshold)
                     .window_end_unix_ms(window_end);
-                (code, outcome, window_end)
+                (code, outcome, Some(window_end))
             }
             _ => {
-                let until = if window_end > 0 {
+                let paced = if !window_open {
+                    0
+                } else if window_end > 0 {
                     pair.until_unix_ms.min(window_end)
                 } else {
                     pair.until_unix_ms
                 };
-                if now_unix_ms >= until {
+                let (until, open_ended) = ladder.map_or((paced, false), |(held, open_ended)| {
+                    (paced.max(held), open_ended)
+                });
+                if now_unix_ms >= until && !open_ended {
                     return None;
                 }
                 let code = HostCode::InstanceEntryTaskWaiting;
                 let outcome = pair_outcome(code)
                     .count(pair.in_a_row)
                     .next_eligible_unix_ms(until);
-                (code, outcome, until)
+                // E3: a wake that has come would be the evaluation's own time: a kept recovery
+                // past its due time, or a ladder that holds or waits for the instance, wakes
+                // nothing of its own (as #503 LADDER-HOLD's pair).
+                (code, outcome, (until > now_unix_ms).then_some(until))
             }
         };
         let reason = DecisionReason {
@@ -143,14 +187,14 @@ impl EntryBlockGates {
         Some(if fact_refresh {
             CandidateEligibility::Refresh {
                 reason,
-                next_wake_unix_ms: Some(wake),
+                next_wake_unix_ms: wake,
                 gate: code.code(),
                 limit: None,
             }
         } else {
             CandidateEligibility::Deferred {
                 reason,
-                next_wake_unix_ms: Some(wake),
+                next_wake_unix_ms: wake,
             }
         })
     }

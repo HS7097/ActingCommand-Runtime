@@ -403,9 +403,14 @@ status member holds them.
   one that has just failed again comes after the others) has passed since the end of the block
   that failure set, whatever ends it (the coordinator's addition to fix round 4); until a block
   ends, and when none ended since the failure (it set none), since its settlement; and never past
-  the window's end. At every block's end the pairs of the instance with a count in a row wait from
-  that end in turn (fix round 7, ruling 1, which replaces fix round 6's rule; fix round 8, ruling
-  1): first the pairs whose failures did not set the block, in the order of their latest failure
+  the window's end. After a failure that blocked nothing (the owner's ruling of 12-08, E3) the
+  pair also waits at least until the end of the cool-down window that failure met the ladder in,
+  read again at each evaluation as #503 LADDER-HOLD's pair is ("A failure that met the recovery
+  ladder" below: a window in force, a kept recovery, a ladder holding or waiting), which neither
+  the activity window's end nor a run let in cuts. At every block's end the pairs of the instance
+  with a count in a row wait from that end in turn (fix round 7, ruling 1, which replaces fix
+  round 6's rule; fix round 8, ruling 1): first the pairs whose failures did not set the block,
+  in the order of their latest failure
   at the entry, the one that failed longest ago first (equal times by the task's id, so the order
   is the same on every run), then the pairs whose failures set or renewed the block, in the same
   order among themselves; the pair at place n waits n `first_interval_ms` from that end, and a
@@ -490,19 +495,40 @@ status member holds them.
   recovery, a resume and a blackout end the block but leave the counts as they are (the wait then
   runs from that end, above).
 
-**The worst cases** (fix round 4, ruling 3; fix round 5, ruling 3). Shipped values
-(`first_interval_ms` 60 000, `factor` 2, `max_interval_ms` 1 800 000,
-`recovery_ladder.cooldown_secs` 600), climbs that end within about two minutes and a recovery that
-brings the game home each time (a pair whose own entry is broken), runs short:
+**The worst cases** (fix round 4, ruling 3; fix round 5, ruling 3; the owner's ruling of 12-08 and
+its fix round 1). Shipped values (`first_interval_ms` 60 000, `factor` 2, `max_interval_ms`
+1 800 000, `attention_after_ms` 3 600 000, `recovery_ladder.cooldown_secs` 600), climbs that end
+within about two minutes and a recovery that brings the game home each time (a pair whose own
+entry is broken), runs of about a minute. Since the owner's ruling of 12-08 ("One failure holds
+its pair" below) a failure at the entry blocks the instance only after another task's failure
+there within the hour with nothing let in since, or when its own recovery did not recover: the
+two cases of a lone broken pair (with a healthy task due, with nothing else due) block nothing,
+and the others walk failures that block the instance (an outage's: several tasks failing within
+the hour with nothing let in). Two exceptions. In a stretch (a block ended and nothing was let in
+since) a lone pair's failure blocks nothing, but the stretch's paced climb its lease end prepared
+is let go at its settlement, so that run climbs nothing (a known limit). A pair whose activity
+window the policy does not know is never set aside (as before the ruling), so where a case below
+sets a pair aside such a pair goes on failing at its wait, and with a healthy task let in between
+its failures nobody is told of it. The three cases that follow an outage (*After a long outage*,
+*A new broken pair ahead of healthy pairs the outage left with long waits*, *Broken pairs at
+different counts ahead of a healthy pair*) stand as fix rounds 5 to 8 computed them, every
+failure at the entry blocking the instance: they were not walked again under the ruling of 12-08,
+under which a broken pair's failure after a run was let in blocks nothing, so their times past
+the first run let in are the old rule's.
 
-- *A broken pair with a healthy task due* (two broken pairs ahead of the healthy one; a healthy
-  task that never failed has no wait). The first broken pair fails at about 0; its block ends at
-  about 2 and it waits its minute, the second broken pair fails at about 2 and its block's climb,
-  held by the cool-down window, ends at about 12; the healthy task runs then and is let in, which
-  ends both waits: the first pair fails at about 13, the first against it (a threshold of 1 sets
-  it aside there), and the second at about 23 after the next climb (set aside there under 1).
-  With the recommended `on_failure` (threshold 2) they are set aside at about 33 and 43, the
-  healthy task running at every block's end. As fix round 4 (case (c) of fix round 5).
+- *A broken pair with a healthy task due* (a broken pair first in the evaluation's order; a
+  healthy task that never failed has no wait). The broken pair fails at about 0 and blocks
+  nothing; its own ladder climbs as configured at its lease end (at the shipped values only the
+  return-home rung, no application restart) and opens the instance's ten-minute cool-down window.
+  The healthy task is dispatched as soon as that ladder gives the instance back (about 2) and is
+  let in, which sets the broken pair's count in a row back to none and ends its interval, but not
+  its wait for the window its failure met the ladder in: it fails again at about 11, then about
+  ten minutes a round (22, 33, …), one climb each, the healthy task running between (one that
+  stays due). Each of those failures came after a run was let in and counts against it: it is set
+  aside for its window at about 11 under a threshold of 1, at about 22 under the recommended 2,
+  and a person is told (`instance_entry_task_set_aside_reported`). A second broken pair that fails
+  while nothing was let in since the first one's failure blocks the instance ((a), "One failure
+  holds its pair" below).
 - *After a long outage* (fix round 5, cases (a) and (b); times as the turn order of fix rounds 7
   and 8 gives them). Every pair of the instance waits the maximum from the outage's last block's end (minute 0
   here), the broken one first in the evaluation's order. At 30 it fails again, its next wait
@@ -542,15 +568,19 @@ brings the game home each time (a pair whose own entry is broken), runs short:
   ten: the healthy pair runs at about 65 to 97 by the order of their latest failures (fix round 6:
   about 1100).
 - *A broken pair with nothing else due.* Nothing is ever let in, so nothing counts against it and
-  it is never set aside, whatever the threshold. It fails at about 0, 3, 14, 26, 40 and 58 minutes
-  (each wait from its block's end, each later climb held by the stretch's pace and the ten-minute
-  cool-down window), then its wait is thirty minutes and one more for each further failure in a
-  row (fix round 5, ruling 3 (i)): at about 90, 123, 157, …, about thirty-five failures in a day's
-  window (fifty before fix round 5). Each costs the instance one short run that is given back, one
-  block and one climb of the stretch from the application restart (the game stopped and started
-  and its startup package run; the emulator restarted at most once in the stretch, "When"), and the
-  stretch's attention tells a person after `attention_after_ms`. A known bound, not changed (the
-  coordinator's ruling 7 of fix round 5; register §1.494).
+  it is never set aside, whatever the threshold; no other pair fails, so it blocks nothing, no
+  stretch begins and the application is never restarted for it. Each failure's own ladder climbs
+  as configured at its lease end (at the shipped values only the return-home rung) and opens the
+  ten-minute cool-down window, which the pair waits for as well as its interval. It fails at about
+  0, 11, 22, 33 and 44 minutes (the window, longer than the intervals of one, two, four and eight
+  minutes, sets the wait), then at about 61 and 92 (sixteen and thirty minutes), then its wait is
+  thirty minutes and one more for each further failure in a row (fix round 5, ruling 3 (i)): at
+  about 124, 157, …, about thirty-five failures in a day's window. Each costs the instance one
+  short run that is given back and one climb at the return-home rung. A person is told once, by
+  `instance_entry_task_failing_awaiting_person` ("A pair failing alone" below), at its first
+  failure an hour or more after the first: at about 61 minutes, or at about 92 when the one before
+  came just under the hour. Before the ruling each failure blocked the instance and climbed from
+  the application restart (about 0, 3, 14, 26, 40, 58, 90, …).
 - *Every task failing at its entry for hours* (a condition nothing mends). No scheduled run gets
   in, so no failure counts against any pair and nobody is set aside, whatever the threshold. Each
   pair waits after each block's end (one minute doubling to thirty, then one more each, by its own
@@ -563,8 +593,36 @@ brings the game home each time (a pair whose own entry is broken), runs short:
   scheduled run gets in, every other pair's wait ends and they run at once, in the evaluation's
   order.
 
-**The block.** The settlement of a failure at the entry, a condition, then blocks the instance,
-under the policy outcome gate the evaluation reads the blocks under: from then
+**One failure holds its pair, not the instance** (the owner's ruling of 12-08, E1 to E6, since
+0.12.144). One task's failure at its entry is weak evidence against its instance, and a block (with
+a climb from the application restart when nothing was let in since the previous one) a heavy
+consequence: the most valuable due task, its own entry broken, blocked its instance, failed again
+as soon as the block ended and blocked it again, for hours. So a failure at the entry blocks the
+instance only when, at its settlement, (a) another task's pair of the instance failed at its entry
+no more than `scheduling.unavailable_probe.attention_after_ms` before it (that pair's latest
+failure's observation time to this one's) and no run was let in on the instance since that
+failure (any run, as a series counts them, "A pair failing alone" below: a scheduled run let in, a
+store update task's run whose main package started, a client's or the Lab's run that succeeded;
+the pairs above say it, nothing is added), (b) the failure's own recovery ended without
+recovering, or (c) the instance is blocked already, which the failure renews. The threshold is the
+one that says how long a condition lasts before a person is told: two tasks that cannot get in
+within it, with nothing let in between, are a condition of the instance; another task's failure
+older than that, or one a run got in after, says nothing of it (fix round 1 of the ruling: before
+it, (a) read the scheduled runs alone and had no bound in time, so on an instance with few tasks
+one failure long ago made every later failure of another task block it). Any other one counts in
+its pair alone and waits (above); its ladder climbs as a
+failed run's does at its lease end, and when that ladder, or the recovery the cool-down kept for
+it, then ends `exhausted`, at the update dialog, at a page for a person or by its worker while the
+instance is not blocked and no scheduled run was let in since, (b) sets the block then, from that
+failure, as the settlement would have with that end (its stretch, its next climb,
+`instance_entry_blocked_recovery_failed`). A code `exclude_codes` names climbs nothing then: the
+block's own trigger is staged for the settlement and let go there, as below (E4). Nobody judges
+whose fault a failure is, and a recovery that recovers is no evidence against the task. The lease
+end is unchanged: in a stretch (a block ended, nothing let in since) a lone failure's ladder is
+still the stretch's paced climb, held for the settlement and let go when it blocks nothing.
+
+**The block.** The settlement of a failure at the entry that blocks the instance (above) blocks
+it under the policy outcome gate the evaluation reads the blocks under: from then
 on every candidate of the instance (owed reruns, immediate reruns, remedy requests and the fact
 refresh included) waits with `instance_entry_blocked` ([scheduling-blackout.md](scheduling-blackout.md),
 "Order of the deferrals", position 4b), but a store update package's task, which passes as it
@@ -660,10 +718,12 @@ client's or the Lab's run are not scheduled candidates: the block never holds th
   trigger, the item the class's matching gives with the exclusions not read, `pack_logic` with the
   shipped triggers) and keeps it for the run's settlement, which takes it as the block's held
   recovery, due at once (or at the stretch's paced time), or lets it go when the run did not fail
-  at its entry. A recovery held for a run whose settlement is still to come is kept by that run, so
-  no other run's (a manual run's) ladder displaces it, and none is kept for a run that settles
-  nothing (a direct run). `exclude_codes` keeps excluding a code from starting a ladder at its lease
-  end: an excluded code failing after the main package started starts no ladder at all.
+  at its entry or its failure blocked nothing (the owner's ruling of 12-08, E4: a lone failure
+  does not climb past the exclusion). A recovery held for a run whose settlement is still to come
+  is kept by that run, so no other run's (a manual run's) ladder displaces it, and none is kept
+  for a run that settles nothing (a direct run). `exclude_codes` keeps excluding a code from
+  starting a ladder at its lease end: an excluded code failing after the main package started
+  starts no ladder at all.
 - *Held, then taken up.* A ladder its cool-down suppressed is held with the block and admitted when
   the cool-down ends, as without the cool-down, by the lease sweep's step after the unavailable
   instances' probes (Workflow #489 AVAIL-1's mechanism, a new request, causation, holder and claim
@@ -726,7 +786,9 @@ client's or the Lab's run are not scheduled candidates: the block never holds th
   contained, no panic; the error's own record under the same links says which, and the block does
   exactly what it does after `worker_panicked` (the climb not counted in the stretch, a held
   recovery let go, nothing climbing again in that block). A scheduled run's own recovery that ended
-  so before the run's settlement does the same with the block that settlement sets; a ladder of
+  so before the run's settlement does the same with the block that settlement sets (the owner's
+  ruling of 12-08, E2 (b): that settlement blocks the instance for it), and one that ends so after
+  a settlement that blocked nothing sets the block then and does the same with it; a ladder of
   another trigger does not make the block warn. No configuration key is added.
 - *The emulator's restarts.* A climb that reaches the `emulator_restart` rung stops and starts the
   emulator through the control owner on its key; it neither adds to nor clears the emulator watch's
@@ -752,6 +814,15 @@ client's or the Lab's run are not scheduled candidates: the block never holds th
 - *Both.* One code, one cause: `instance_entry_blocked_recovery_failed` at most once per block and
   `instance_entry_blocked_awaiting_person` at most once per stretch, each when its own condition
   first holds, so a block may raise both, in the order their conditions came.
+- *A pair failing alone* (the owner's ruling of 12-08, E5). A pair's failures at the entry in a row
+  with no run let in on the instance since the first (a scheduled run let in, or a success there of
+  any run: a store update task's, a client's or the Lab's) form a series. The first failure of the
+  series that blocks nothing and settles `attention_after_ms` or more after the series' first tells
+  a person once per series: `instance_entry_task_failing_awaiting_person` (the same kind of
+  record; `instance_id`, `task_id`, `decision_id`, `failure_code` and `observed_at_unix_ms` of that
+  failure, `count` the series' failures, `elapsed_ms` since its first, `limit_ms`). A run let in
+  ends the series. Nothing else follows: no block, and the task is tried at its intervals as
+  before. Memory only, as the pair.
 
 **Status.** No member of the status is added (a v0.12.75 reader refuses a status with a member it
 does not know). The not-running row of `ScheduleExplanation` carries it: its `why` is

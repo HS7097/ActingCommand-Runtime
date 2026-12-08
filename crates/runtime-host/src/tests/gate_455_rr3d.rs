@@ -784,8 +784,9 @@ fn produced_unknown(evaluation: &PolicyEvaluation) -> bool {
 // h4, ruling 1 on the consumed side (the work order's test 1). The task, read at 1400, is
 // dispatched handed `run_cap` 3. Its run fails at its entry: its record is a condition whose
 // identity carries the entry mark, and the next evaluation reads the pool (no `fact_stale`, no
-// `trigger_unknown`, no reserve hold for want of a reading); it dispatches nothing, the instance
-// being blocked by that failure. The same run failing after its main package started leaves the
+// `trigger_unknown`, no reserve hold for want of a reading); it dispatches nothing, the task's pair
+// waiting after that failure (since the owner's ruling of 12-08 one failure at the entry holds its
+// pair, not the instance). The same run failing after its main package started leaves the
 // pool unread, as before this slice: the next evaluation reads it unknown and dispatches nothing.
 #[test]
 fn rr3d_h4_a_capped_run_that_failed_at_its_entry_leaves_its_consumed_pool_read() {
@@ -825,8 +826,9 @@ fn rr3d_h4_a_capped_run_that_failed_at_its_entry_leaves_its_consumed_pool_read()
 // from grade 0 to 2, the needs are 3000 of the pool, which holds 1400: the task, producing 2000 a
 // run, is dispatched handed `gap_remaining` 1600 and no `run_cap` (one turn closes it). Its run
 // fails at its entry: the next evaluation reads the pool (no `fact_stale`) and the goal on it is
-// applied, its gap 1600 as before the run; nothing is dispatched to the blocked instance. The same
-// run failing after its main package started leaves the pool unread, as before this slice.
+// applied, its gap 1600 as before the run; nothing is dispatched, the task's pair waiting after
+// that failure. The same run failing after its main package started leaves the pool unread, as
+// before this slice.
 #[test]
 fn rr3d_h5_a_run_that_failed_at_its_entry_leaves_the_pool_it_was_told_to_close_read() {
     for settle in [Settle::AtEntry, Settle::PastEntry] {

@@ -153,8 +153,10 @@ impl HostShared {
     /// now. Fix round 2: read in the order each begins as a kept recovery is taken up (the kept
     /// recovery, read as kept while the lease sweep admits it; then its ladder's claim, which holds
     /// or waits for the instance; then the window that ladder opens when it gets the key), so a
-    /// read that finds none of them was not made while one handed over to the next.
-    fn ladder_instance_gate(
+    /// read that finds none of them was not made while one handed over to the next. Workflow #490
+    /// ENTRY-A, the owner's ruling of 12-08 (E3): an entry pair's wait for the ladder reads it too
+    /// (`entry_block_gates_with_ladders`).
+    pub(super) fn ladder_instance_gate(
         &self,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<LadderInstanceGate> {

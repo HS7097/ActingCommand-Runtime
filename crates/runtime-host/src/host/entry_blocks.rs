@@ -12,10 +12,25 @@
 //!
 //! - **The block.** The live settlement settles a failure at the entry (a code of class
 //!   `pack_logic_mismatch` only) as a condition of the run's instance (its record's identity
-//!   marked `i…`, `policy_control::entry_blocked`) and blocks the instance here, under the policy
-//!   outcome gate; the evaluation reads the blocks under the same gate (`entry_block_gates`) and
-//!   defers every candidate of a blocked instance but a store update task's (position 4b,
-//!   `crate::entry_block`).
+//!   marked `i…`, `policy_control::entry_blocked`) and, under the policy outcome gate, counts it
+//!   in its pair; the evaluation reads the blocks and the pairs under the same gate
+//!   (`entry_block_gates`) and defers every candidate of a blocked instance but a store update
+//!   task's (position 4b, `crate::entry_block`).
+//! - **One failure holds its pair, not the instance** (the owner's ruling of 12-08, E1 to E5). A
+//!   failure at the entry blocks the instance only when (a) another pair of the instance failed at
+//!   its entry within `scheduling.unavailable_probe.attention_after_ms` before it and no run was
+//!   let in on the instance since that failure (`EntryPair::observed_at_unix_ms` and its series'
+//!   `EntrySeries::let_in`, the counts kept; the ruling's fix round 1), (b) the failure's own
+//!   recovery ended without recovering (before its settlement, or after it: its ladder ended
+//!   `exhausted`, at the update dialog, at a page for a person or by its worker, which sets the
+//!   block then, `EntryBlocks::take_unblocked_owner`), or (c) the instance is blocked already.
+//!   Any other one holds its pair alone: its wait, and at least the cool-down window its failure
+//!   met the ladder in (E3, `EntryPair::ladder_until_unix_ms`, read again at each evaluation as
+//!   #503 LADDER-HOLD's pair is); the configured exclusions keep its ladder from starting (E4: the
+//!   block's own trigger is a block's). A pair whose failures in a row, with no
+//!   run let in on the instance, last `scheduling.unavailable_probe.attention_after_ms` from the
+//!   first, none of them blocking, tells a person once per such run
+//!   (`instance_entry_task_failing_awaiting_person`, E5); nothing else changes then.
 //! - **Its end.** A recovery ladder of the instance that ends `recovered` or `environment_ready`,
 //!   a run on the instance that succeeds (`append_contained_task_terminal`), a resume that lifts the
 //!   instance's pause or the global one, a restart (memory only), a blackout that covers the
@@ -194,6 +209,65 @@ struct EntryPair {
     /// the pair aside until `window_end`.
     threshold: u16,
     set_aside: bool,
+    /// The owner's ruling of 12-08 (E2 (b)): while its latest failure blocked nothing, that
+    /// failure's own recovery, whose end without recovering blocks the instance then.
+    own: Option<OwnRecovery>,
+    /// E3: the end of the cool-down window its latest failure met the ladder in, while that
+    /// failure blocked nothing (`0`: none, or its wait for the ladder has ended for good,
+    /// `entry_block_gates_with_ladders`); a scheduled run let in does not end it.
+    ladder_until_unix_ms: u64,
+    /// E5: its failures at the entry in a row with no run let in on the instance since the first.
+    series: EntrySeries,
+}
+
+/// The owner's ruling of 12-08 (E2 (b)): the own recovery of a pair's latest failure at the entry,
+/// which blocked nothing.
+#[derive(Debug, Clone, Copy)]
+struct OwnRecovery {
+    /// Its trigger's correlation: the failed run's, which a ladder admitted again from a hold
+    /// keeps.
+    correlation: CorrelationId,
+    /// It ran the rung that restarts the emulator: the stretch of the block its end sets notes
+    /// it (fix round 4, ruling 4).
+    emulator: bool,
+}
+
+/// The owner's ruling of 12-08 (E5): a pair's failures at the entry in a row while no run was let
+/// in on its instance (any run: `EntryBlocks::let_in`).
+#[derive(Debug, Clone, Copy)]
+struct EntrySeries {
+    /// The first one's settlement.
+    since_unix_ms: u64,
+    /// The runs let in on the instance when the first one settled, so also when the latest did (a
+    /// series goes on only while it is the same): E2 (a) reads it (`blocks_at_entry`).
+    let_in: u64,
+    /// How many.
+    failures: u32,
+    /// A person was told (`instance_entry_task_failing_awaiting_person`), once per series.
+    told: bool,
+}
+
+/// What a failure at the entry brings to the block it sets or renews (`EntryBlocks::set_block`).
+struct BlockCause {
+    /// The gate the evaluation reads: the failure's run, code and settlement.
+    gate: EntryBlockGate,
+    /// The failed run's correlation: its own recoveries are the block's.
+    correlation: Option<CorrelationId>,
+    /// A recovery held for the run, which the block takes.
+    cooled: Option<HeldEntryRecovery>,
+    /// The run's own recovery that ended without recovering, which acts with the block at once.
+    failed: Option<FailedEntryRecovery>,
+    /// The run's own recovery ran the rung that restarts the emulator.
+    emulator: bool,
+}
+
+/// One of a block's own recoveries ended without recovering, and the block is set or renewed by
+/// it: what `instance_entry_blocked_recovery_failed` tells, once per block.
+struct RecoveryFailedTold {
+    gate: EntryBlockGate,
+    end: EntryRecoveryEnd,
+    rule: Option<String>,
+    next: Option<u64>,
 }
 
 /// Test only: what the next settlement is armed to be.
@@ -573,6 +647,22 @@ impl EntryBlocks {
             });
         let set_aside = window_end > 0 && against >= u32::from(threshold);
         let interval_ms = pair_interval_ms(config, in_a_row);
+        // The owner's ruling of 12-08 (E5): the series goes on while no run was let in on the
+        // instance since its first failure, whatever its packages and window; else this one
+        // begins one.
+        let let_in = count(&self.let_in, key.0);
+        let series = match self.pairs.get(&key) {
+            Some(previous) if previous.series.let_in == let_in => EntrySeries {
+                failures: previous.series.failures.saturating_add(1),
+                ..previous.series
+            },
+            _ => EntrySeries {
+                since_unix_ms: data.observed_at_unix_ms,
+                let_in,
+                failures: 1,
+                told: false,
+            },
+        };
         let pair = EntryPair {
             packages,
             window_end,
@@ -586,9 +676,189 @@ impl EntryBlocks {
             against,
             threshold,
             set_aside,
+            // Set afresh by each failure: kept only while it blocks nothing
+            // ([`Self::blocked_nothing`]).
+            own: None,
+            ladder_until_unix_ms: 0,
+            series,
         };
         self.pairs.insert(key, pair.clone());
         (set_aside && !was_set_aside).then_some(pair)
+    }
+
+    /// The owner's ruling of 12-08 (E2): whether a failure at the entry of `task_id`'s pair on
+    /// `instance_id`, settled now and observed at `observed_at_unix_ms`, blocks the instance: (c)
+    /// the instance is blocked already, which the failure renews; (a) another pair of the instance
+    /// failed at its entry no more than `attention_after_ms` before it (that pair's latest
+    /// failure, `EntryPair::observed_at_unix_ms`) and no run was let in on the instance since that
+    /// failure (any run, as the pair's series counts them: the series kept the instance's count of
+    /// runs let in, `EntrySeries::let_in`, as it is now; the ruling's fix round 1, which replaces
+    /// the count of scheduled runs alone, kept for ever); (b) the run `run_id`'s own recovery ended
+    /// without recovering before this settlement.
+    fn blocks_at_entry(
+        &self,
+        instance_id: InstanceId,
+        task_id: &str,
+        run_id: Option<RunId>,
+        observed_at_unix_ms: u64,
+        attention_after_ms: u64,
+    ) -> bool {
+        let let_in = count(&self.let_in, instance_id);
+        self.blocked.contains_key(&instance_id)
+            || self.pairs.iter().any(|((pair_instance, pair_task), pair)| {
+                *pair_instance == instance_id
+                    && pair_task != task_id
+                    && pair.series.let_in == let_in
+                    && observed_at_unix_ms.saturating_sub(pair.observed_at_unix_ms)
+                        <= attention_after_ms
+            })
+            || run_id.is_some_and(|run_id| self.unrecovered.contains_key(&run_id))
+    }
+
+    /// The owner's ruling of 12-08 (E1, E3, E5): the failure at the entry of the pair `key`, which
+    /// [`Self::pair_failed`] counted just now, blocks nothing. The pair keeps that failure's own
+    /// recovery, `own` (E2 (b)), and waits for the end of the cool-down window the failure met the
+    /// ladder in, `ladder_until_unix_ms` (`0`: none; E3), in place of any earlier failure's.
+    /// Returns the pair and how long its series has lasted when a person is to be told now (E5):
+    /// its failures in a row with no run let in on the instance lasted `attention_after_ms` from
+    /// the first, and no person was told in the series yet.
+    fn blocked_nothing(
+        &mut self,
+        key: &(InstanceId, String),
+        own: Option<OwnRecovery>,
+        ladder_until_unix_ms: u64,
+        attention_after_ms: u64,
+    ) -> Option<(EntryPair, u64)> {
+        let pair = self.pairs.get_mut(key)?;
+        pair.own = own;
+        pair.ladder_until_unix_ms = ladder_until_unix_ms;
+        let elapsed_ms = pair
+            .observed_at_unix_ms
+            .saturating_sub(pair.series.since_unix_ms);
+        if pair.series.told || elapsed_ms < attention_after_ms {
+            return None;
+        }
+        pair.series.told = true;
+        Some((pair.clone(), elapsed_ms))
+    }
+
+    /// The owner's ruling of 12-08 (E2 (b)): the pair of `instance_id` whose latest failure at the
+    /// entry blocked nothing and whose own recovery's trigger is `correlation`, while no scheduled
+    /// run was let in on the instance since (its count in a row not set back to none). The pair
+    /// gives that recovery up to the block its end sets; returned are the gate that block reads
+    /// (the failure's run, code and settlement) and whether the recovery ran the rung that
+    /// restarts the emulator.
+    fn take_unblocked_owner(
+        &mut self,
+        instance_id: InstanceId,
+        correlation: CorrelationId,
+    ) -> Option<(EntryBlockGate, bool)> {
+        self.pairs
+            .iter_mut()
+            .find_map(|((pair_instance, task_id), pair)| {
+                let in_a_row = pair.in_a_row;
+                let own = pair.own.filter(|own| {
+                    *pair_instance == instance_id && own.correlation == correlation && in_a_row > 0
+                })?;
+                pair.own = None;
+                Some((
+                    EntryBlockGate {
+                        task_id: task_id.clone(),
+                        decision_id: pair.decision_id.clone(),
+                        failure_code: pair.failure_code.clone(),
+                        since_unix_ms: pair.observed_at_unix_ms,
+                    },
+                    own.emulator,
+                ))
+            })
+    }
+
+    /// Sets the block of `instance_id` at `now_unix_ms`, or renews the one that stands, with
+    /// `cause` (a failure at the entry that blocks it, `HostShared::block_instance_entry`, or the
+    /// failure whose own recovery ended without recovering, E2 (b)): a new block starts the
+    /// instance's stretch when none runs, counts there a climb of the run's own recovery that
+    /// ended with no stretch to count it in (fix round 3, ruling 3), and climbs from the
+    /// application restart when nothing was let in since the previous block ended; the run's own
+    /// recovery that ran the emulator's rung is noted in the stretch (fix round 4, ruling 4); a
+    /// recovery held for the run is the block's, and the run's own recovery that ended without
+    /// recovering acts with the block at once (`config` paces its next climb). Returns what a
+    /// person is told, once per block, and the recoveries let go or replaced.
+    fn set_block(
+        &mut self,
+        instance_id: InstanceId,
+        cause: BlockCause,
+        now_unix_ms: u64,
+        config: UnavailableProbeConfig,
+    ) -> (Option<RecoveryFailedTold>, [Option<HeldEntryRecovery>; 2]) {
+        let BlockCause {
+            gate,
+            correlation,
+            cooled,
+            failed,
+            emulator,
+        } = cause;
+        let restarts = self.restart_due(instance_id);
+        let stretch = self
+            .stretches
+            .entry(instance_id)
+            .or_insert_with(|| Stretch::new(now_unix_ms));
+        if emulator {
+            stretch.emulator_restarted = true;
+        }
+        let uncounted = cooled.as_ref().and_then(|held| held.climbed).or_else(|| {
+            failed
+                .as_ref()
+                .filter(|failed| !failed.counted && !worker_ended(failed.end))
+                .map(|failed| failed.ended_at_unix_ms)
+        });
+        if let Some(at) = uncounted {
+            self.climb_ended(instance_id, at);
+        }
+        let refused = cooled.as_ref().and_then(|held| held.refused);
+        let replaced = {
+            let block = self
+                .blocked
+                .entry(instance_id)
+                .or_insert_with(|| EntryBlock {
+                    gate: gate.clone(),
+                    recovery_failed: false,
+                    setters: BTreeSet::new(),
+                    held: None,
+                    recoveries: BTreeSet::new(),
+                    restarts,
+                    panicked: false,
+                    refusals: u32::from(refused.is_some()),
+                    refused,
+                });
+            block.gate = gate.clone();
+            // Fix round 6 (ruling 3): this pair's failure set (or renewed) the block.
+            block.setters.insert(gate.task_id.clone());
+            if let Some(correlation) = correlation {
+                block.recoveries.insert(correlation);
+            }
+            cooled.and_then(|held| block.hold(held))
+        };
+        let Some(failed) = failed else {
+            return (None, [replaced, None]);
+        };
+        let (next, let_go) = self.recovery_ended(
+            instance_id,
+            failed.end,
+            &failed.ladder,
+            failed.ended_at_unix_ms,
+            config,
+        );
+        let first = self
+            .blocked
+            .get_mut(&instance_id)
+            .is_some_and(|block| !std::mem::replace(&mut block.recovery_failed, true));
+        let told = first.then(|| RecoveryFailedTold {
+            gate,
+            end: failed.end,
+            rule: failed.ladder.rule().map(str::to_owned),
+            next,
+        });
+        (told, [replaced, let_go])
     }
 
     /// Fix round 3 (ruling 3): whether the end of `ladder`'s climb counts in its instance's
@@ -787,15 +1057,18 @@ impl HostShared {
     /// ruling 5: a store update task's success lets none in for the pairs and starts every pair of
     /// the instance from nothing). A failure at the entry, which the settlement settled as a
     /// condition of the instance (fix round 4, ruling 1: always), counts in its pair
-    /// ([`EntryBlocks::pair_failed`]; a person is told when it sets the pair aside) and blocks the
-    /// instance; any other settlement of the pair's run starts the pair from nothing (a configured
-    /// condition of `scheduling.rerun` blocks nothing). Fix round 4 (ruling 6): a recovery held for
-    /// a run whose settlement does not block the instance is let go with its record. #503
-    /// LADDER-HOLD: but for one the cool-down suppressed of a run that did not succeed, which the
-    /// instance keeps (a later one replacing the earlier, recorded as dropped) until the lease
-    /// sweep takes it up at the window's end. Returns the end of the cool-down window the run's
-    /// failure started a ladder in or was suppressed by, which its lease end noted
-    /// ([`Self::note_laddered_run`]), for the run's pair.
+    /// ([`EntryBlocks::pair_failed`]; a person is told when it sets the pair aside); the owner's
+    /// ruling of 12-08 (E2): it blocks the instance only as [`EntryBlocks::blocks_at_entry`] says,
+    /// and any other holds its pair alone ([`EntryBlocks::blocked_nothing`]: its own recovery kept
+    /// for E2 (b), its wait for the ladder, E3, and the person told of a long series, E5). Any
+    /// other settlement of the pair's run starts the pair from nothing (a configured condition of
+    /// `scheduling.rerun` blocks nothing). Fix round 4 (ruling 6): a recovery held for a run whose
+    /// settlement does not block the instance is let go with its record. #503 LADDER-HOLD: but
+    /// for one the cool-down suppressed of a run that did not succeed, which the instance keeps (a
+    /// later one replacing the earlier, recorded as dropped) until the lease sweep takes it up at
+    /// the window's end. Returns the end of the cool-down window the run's failure started a
+    /// ladder in or was suppressed by, which its lease end noted ([`Self::note_laddered_run`]),
+    /// for the run's pair.
     pub(super) fn settle_entry(
         &self,
         data: &PolicyExecutionEventData,
@@ -824,11 +1097,33 @@ impl HostShared {
         let run = context.map(|context| (context.run_id(), context.correlation_id()));
         let instance = self.settled_instance(data, context)?;
         let config = self.unavailable_probe_config()?;
-        let (set_aside, dropped, laddered) = {
+        // The owner's ruling of 12-08 (E3): the cool-down window in force on the instance, which
+        // the pair of a failure at the entry that blocks nothing waits for at least, as #503
+        // LADDER-HOLD's pair does (a store update task's is not held, as there).
+        let window_in_force = match (instance, blocked_by) {
+            (Some(instance_id), Some(_)) if !rule.store_task => {
+                self.cooldown_window_until(instance_id)?
+            }
+            _ => 0,
+        };
+        let (set_aside, dropped, laddered, failing, blocks_instance) = {
             let mut guard = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
             let blocks = &mut *guard;
             let mut dropped = None;
             let mut laddered = None;
+            let mut emulator = false;
+            // E2: whether the failure at the entry blocks its instance (an alias no instance has
+            // is left to `block_instance_entry`, as before the ruling).
+            let blocks_instance = blocked_by.is_some()
+                && instance.is_none_or(|instance_id| {
+                    blocks.blocks_at_entry(
+                        instance_id,
+                        &data.task_id,
+                        run.map(|(run_id, _)| run_id),
+                        data.observed_at_unix_ms,
+                        config.attention_after_ms,
+                    )
+                });
             if let Some((run_id, _)) = run {
                 blocks.settling.remove(&run_id);
                 laddered = blocks.laddered.remove(&run_id);
@@ -836,8 +1131,9 @@ impl HostShared {
                 // block's only when this settlement blocks the instance (`block_instance_entry`);
                 // any other lets it go, the held one recorded as dropped (fix round 4, ruling 6).
                 // #503 LADDER-HOLD: one the cool-down suppressed of a run that did not succeed is
-                // kept with the instance instead; the one it replaces is recorded as dropped.
-                if blocked_by.is_none() {
+                // kept with the instance instead; the one it replaces is recorded as dropped. E2
+                // (b): the run's own recovery that ran the emulator's rung is kept with its pair.
+                if !blocks_instance {
                     dropped = match blocks.cooled.remove(&run_id) {
                         Some(held) if held.cooled && !succeeded => {
                             blocks.cooled_down.insert(held.ladder.instance_id(), held)
@@ -845,9 +1141,10 @@ impl HostShared {
                         other => other,
                     };
                     blocks.unrecovered.remove(&run_id);
-                    blocks.emulator_runs.remove(&run_id);
+                    emulator = blocks.emulator_runs.remove(&run_id);
                 }
             }
+            let mut failing = None;
             let set_aside = match instance {
                 Some(instance_id) => {
                     if rule.store_task {
@@ -872,14 +1169,31 @@ impl HostShared {
                     }
                     let key = (instance_id, data.task_id.clone());
                     match blocked_by {
-                        Some(((_, window_end), failure)) => blocks.pair_failed(
-                            key,
-                            data,
-                            failure,
-                            window_end,
-                            rule.threshold,
-                            config,
-                        ),
+                        Some(((_, window_end), failure)) => {
+                            let set_aside = blocks.pair_failed(
+                                key.clone(),
+                                data,
+                                failure,
+                                window_end,
+                                rule.threshold,
+                                config,
+                            );
+                            if !blocks_instance {
+                                let ladder_until_unix_ms = laddered
+                                    .filter(|_| !rule.store_task)
+                                    .map_or(0, |until| until.max(window_in_force));
+                                failing = blocks.blocked_nothing(
+                                    &key,
+                                    run.map(|(_, correlation)| OwnRecovery {
+                                        correlation,
+                                        emulator,
+                                    }),
+                                    ladder_until_unix_ms,
+                                    config.attention_after_ms,
+                                );
+                            }
+                            set_aside
+                        }
                         None => {
                             blocks.pairs.remove(&key);
                             None
@@ -888,13 +1202,22 @@ impl HostShared {
                 }
                 None => None,
             };
-            (set_aside, dropped, laddered)
+            (set_aside, dropped, laddered, failing, blocks_instance)
         };
         self.record_dropped_entry_recoveries([dropped])?;
         if let (Some(instance_id), Some(pair)) = (instance, set_aside) {
             self.record_entry_set_aside(instance_id, &data.task_id, &pair)?;
         }
-        let Some(((marks, _), failure)) = blocked_by else {
+        if let (Some(instance_id), Some((pair, elapsed_ms))) = (instance, failing) {
+            self.record_entry_task_failing(
+                instance_id,
+                &data.task_id,
+                &pair,
+                elapsed_ms,
+                config.attention_after_ms,
+            )?;
+        }
+        let Some(((marks, _), failure)) = blocked_by.filter(|_| blocks_instance) else {
             return Ok(laddered);
         };
         self.block_instance_entry(
@@ -978,78 +1301,28 @@ impl HostShared {
                 drop(guard);
                 return self.record_dropped_entry_recoveries([cooled]);
             }
-            let restarts = blocks.restart_due(instance_id);
-            let stretch = blocks
-                .stretches
-                .entry(instance_id)
-                .or_insert_with(|| Stretch::new(now_unix_ms));
-            if emulator {
-                stretch.emulator_restarted = true;
-            }
-            let uncounted = cooled.as_ref().and_then(|held| held.climbed).or_else(|| {
-                failed
-                    .as_ref()
-                    .filter(|failed| !failed.counted && !worker_ended(failed.end))
-                    .map(|failed| failed.ended_at_unix_ms)
-            });
-            if let Some(at) = uncounted {
-                blocks.climb_ended(instance_id, at);
-            }
-            let refused = cooled.as_ref().and_then(|held| held.refused);
-            let replaced = {
-                let block = blocks
-                    .blocked
-                    .entry(instance_id)
-                    .or_insert_with(|| EntryBlock {
-                        gate: gate.clone(),
-                        recovery_failed: false,
-                        setters: BTreeSet::new(),
-                        held: None,
-                        recoveries: BTreeSet::new(),
-                        restarts,
-                        panicked: false,
-                        refusals: u32::from(refused.is_some()),
-                        refused,
-                    });
-                block.gate = gate.clone();
-                // Fix round 6 (ruling 3): this pair's failure set (or renewed) the block.
-                block.setters.insert(data.task_id.clone());
-                if let Some((_, correlation)) = run {
-                    block.recoveries.insert(correlation);
-                }
-                cooled.and_then(|held| block.hold(held))
-            };
-            match failed {
-                Some(failed) => {
-                    let (next, let_go) = blocks.recovery_ended(
-                        instance_id,
-                        failed.end,
-                        &failed.ladder,
-                        failed.ended_at_unix_ms,
-                        config,
-                    );
-                    let first = blocks
-                        .blocked
-                        .get_mut(&instance_id)
-                        .is_some_and(|block| !std::mem::replace(&mut block.recovery_failed, true));
-                    let told = first.then(|| {
-                        (
-                            gate,
-                            failed.end,
-                            failed.ladder.rule().map(str::to_owned),
-                            next,
-                        )
-                    });
-                    (told, [replaced, let_go])
-                }
-                None => (None, [replaced, None]),
-            }
+            blocks.set_block(
+                instance_id,
+                BlockCause {
+                    gate,
+                    correlation: run.map(|(_, correlation)| correlation),
+                    cooled,
+                    failed,
+                    emulator,
+                },
+                now_unix_ms,
+                config,
+            )
         };
         self.record_dropped_entry_recoveries(dropped)?;
         match told {
-            Some((gate, end, rule, next)) => {
-                self.record_entry_recovery_failed(instance_id, &gate, end, rule.as_deref(), next)
-            }
+            Some(told) => self.record_entry_recovery_failed(
+                instance_id,
+                &told.gate,
+                told.end,
+                told.rule.as_deref(),
+                told.next,
+            ),
             None => Ok(()),
         }
     }
@@ -1146,7 +1419,9 @@ impl HostShared {
     /// emulator. When it is one of the ladders of its instance's stretch (a scheduled run's own,
     /// or one of a block's own recoveries), the stretch notes it, and its later climbs skip that
     /// rung; a scheduled run's own that climbs before its settlement set the stretch's first block
-    /// is noted for that settlement (by the run).
+    /// is noted for that settlement (by the run). The owner's ruling of 12-08 (E2 (b)): the own
+    /// recovery of a failure at the entry that blocked nothing, climbing with no stretch, is noted
+    /// with its pair, for the block its end may set.
     pub(super) fn note_entry_emulator_restart(
         &self,
         ladder: &PendingRecoveryLadder,
@@ -1162,6 +1437,16 @@ impl HostShared {
             && blocks.settling.contains_key(&run_id)
         {
             blocks.emulator_runs.insert(run_id);
+        } else {
+            let correlation = ladder.correlation();
+            for ((pair_instance, _), pair) in &mut blocks.pairs {
+                if *pair_instance == instance_id
+                    && let Some(own) = pair.own.as_mut()
+                    && own.correlation == correlation
+                {
+                    own.emulator = true;
+                }
+            }
         }
         Ok(())
     }
@@ -1233,7 +1518,10 @@ impl HostShared {
     /// (`EntryBlocks::recovery_ended`); after the update dialog nothing climbs again in the stretch
     /// (ruling 4); after a panicked or failed worker nothing climbs again in the block. A scheduled
     /// run's own recovery that ended so before the run's settlement does the same with the block
-    /// that settlement sets. Any other ladder's end tells a block nothing.
+    /// that settlement sets. The owner's ruling of 12-08 (E2 (b)): one that ended so after the
+    /// settlement of a failure at the entry that blocked nothing, on an instance not blocked, sets
+    /// the block then, as that settlement would have with it ([`EntryBlocks::set_block`]), and the
+    /// stretch goes on from there. Any other ladder's end tells a block nothing.
     pub(super) fn note_entry_recovery_failed(
         &self,
         ladder: &PendingRecoveryLadder,
@@ -1254,31 +1542,50 @@ impl HostShared {
                 .blocked
                 .get(&instance_id)
                 .is_some_and(|block| block.recoveries.contains(&correlation));
-            if !own {
+            if own {
+                let (next, dropped) =
+                    blocks.recovery_ended(instance_id, end, ladder, ended_at_unix_ms, config);
+                let told = blocks.blocked.get_mut(&instance_id).and_then(|block| {
+                    let first = !std::mem::replace(&mut block.recovery_failed, true);
+                    first.then(|| (block.gate.clone(), next))
+                });
+                (told, [dropped, None])
+            } else {
+                let failed = FailedEntryRecovery {
+                    end,
+                    ladder: ladder.clone(),
+                    ended_at_unix_ms,
+                    counted,
+                };
                 if let Some(run_id) = ladder.task_run()
                     && blocks.settling.contains_key(&run_id)
                 {
-                    blocks.unrecovered.insert(
-                        run_id,
-                        FailedEntryRecovery {
-                            end,
-                            ladder: ladder.clone(),
-                            ended_at_unix_ms,
-                            counted,
-                        },
-                    );
+                    blocks.unrecovered.insert(run_id, failed);
+                    return Ok(());
                 }
-                return Ok(());
+                if blocks.blocked.contains_key(&instance_id) {
+                    return Ok(());
+                }
+                let Some((gate, emulator)) = blocks.take_unblocked_owner(instance_id, correlation)
+                else {
+                    return Ok(());
+                };
+                let (told, dropped) = blocks.set_block(
+                    instance_id,
+                    BlockCause {
+                        gate,
+                        correlation: Some(correlation),
+                        cooled: None,
+                        failed: Some(failed),
+                        emulator,
+                    },
+                    ended_at_unix_ms,
+                    config,
+                );
+                (told.map(|told| (told.gate, told.next)), dropped)
             }
-            let (next, dropped) =
-                blocks.recovery_ended(instance_id, end, ladder, ended_at_unix_ms, config);
-            let told = blocks.blocked.get_mut(&instance_id).and_then(|block| {
-                let first = !std::mem::replace(&mut block.recovery_failed, true);
-                first.then(|| (block.gate.clone(), next))
-            });
-            (told, dropped)
         };
-        self.record_dropped_entry_recoveries([dropped])?;
+        self.record_dropped_entry_recoveries(dropped)?;
         match told {
             Some((gate, next)) => {
                 self.record_entry_recovery_failed(instance_id, &gate, end, ladder.rule(), next)
@@ -1818,6 +2125,7 @@ impl HostShared {
                                 until_unix_ms: pair.until_unix_ms,
                                 window_end_unix_ms: pair.window_end,
                                 set_aside: pair.set_aside.then_some((pair.against, pair.threshold)),
+                                ladder_until_unix_ms: pair.ladder_until_unix_ms,
                             },
                         )
                     })
@@ -1846,6 +2154,54 @@ impl HostShared {
         Ok(EntryBlockGates::new(blocked, pairs))
     }
 
+    /// The owner's ruling of 12-08 (E3), as #503 LADDER-HOLD's pairs are read
+    /// (`failure_pacing_gates`): [`Self::entry_block_gates`] with each instance a pair of which
+    /// waits for the ladder, read now where the lease sweep reads it (`ladder_instance_gate`: its
+    /// window in force, the recovery the cool-down suppressed that it keeps, a ladder holding or
+    /// waiting for it). Each such wait that nothing holds any more at the host clock's time ends
+    /// for good here, so a window a later ladder opens holds the pair no more. The evaluation
+    /// reads these, under the gate a settlement counts the pairs under; the idle check reads the
+    /// blocks alone.
+    pub(super) fn entry_block_gates_with_ladders(&self) -> RuntimeHostResult<EntryBlockGates> {
+        let laddered = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?
+            .pairs
+            .iter()
+            .filter(|(_, pair)| pair.ladder_until_unix_ms > 0)
+            .map(|((instance_id, _), _)| *instance_id)
+            .collect::<BTreeSet<_>>();
+        if laddered.is_empty() {
+            return self.entry_block_gates();
+        }
+        let mut ladder_instances = BTreeMap::new();
+        for instance_id in laddered {
+            ladder_instances.insert(instance_id, self.ladder_instance_gate(instance_id)?);
+        }
+        let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        {
+            let mut blocks = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
+            for ((instance_id, _), pair) in &mut blocks.pairs {
+                if let Some(instance) = ladder_instances.get(instance_id)
+                    && instance
+                        .hold(pair.ladder_until_unix_ms, now_unix_ms)
+                        .is_none()
+                {
+                    pair.ladder_until_unix_ms = 0;
+                }
+            }
+        }
+        let gates = self.entry_block_gates()?;
+        let instances = lock(&self.registered_instances, HostLocation::InstanceEntryBlock)?;
+        let ladder_instances = ladder_instances
+            .into_iter()
+            .filter_map(|(instance_id, gate)| {
+                instances
+                    .get(&instance_id)
+                    .map(|instance| (instance.instance_alias.clone(), gate))
+            })
+            .collect::<BTreeMap<_, _>>();
+        Ok(gates.with_ladder_instances(ladder_instances))
+    }
+
     /// Fix round 4 (ruling 3): `instance_entry_task_set_aside_reported` of the task `task_id` on
     /// `instance_id`, whose failure at the entry, `pair`'s latest, set it aside until the end of
     /// its activity window: a person is told once, by a warning record under the instance.
@@ -1864,6 +2220,36 @@ impl HostShared {
             .count(pair.against)
             .limit_count(pair.threshold)
             .window_end_unix_ms(pair.window_end);
+        let outcome = match pair.failure_code.registered() {
+            Some(code) => outcome.failure_code(code),
+            None => outcome,
+        };
+        self.record_entry_block_warning(instance_id, outcome)
+    }
+
+    /// The owner's ruling of 12-08 (E5): `instance_entry_task_failing_awaiting_person` of the task
+    /// `task_id` on `instance_id`, whose failures at the entry in a row with no run let in on the
+    /// instance (`pair`'s series, its latest failure's values) have lasted `elapsed_ms` from the
+    /// first, which reached `limit_ms` (`attention_after_ms`), the latest blocking nothing: a
+    /// person is told once per series, by a warning record under the instance handed to the
+    /// daemon's log, as `instance_entry_blocked_awaiting_person` tells one. Nothing else follows.
+    fn record_entry_task_failing(
+        &self,
+        instance_id: InstanceId,
+        task_id: &str,
+        pair: &EntryPair,
+        elapsed_ms: u64,
+        limit_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        let outcome = Outcome::new(HostCode::InstanceEntryTaskFailingAwaitingPerson)
+            .operation(HostLocation::InstanceEntryBlock)
+            .instance_id(identifier_text(&instance_id))
+            .task_id(task_id)
+            .decision_id(pair.decision_id.as_str())
+            .observed_at_unix_ms(pair.observed_at_unix_ms)
+            .count(pair.series.failures)
+            .elapsed_ms(elapsed_ms)
+            .limit_ms(limit_ms);
         let outcome = match pair.failure_code.registered() {
             Some(code) => outcome.failure_code(code),
             None => outcome,
@@ -2026,6 +2412,10 @@ impl HostShared {
     /// one failure against it under a threshold of 1, set aside until a day after the Runtime
     /// clock's time now (fix round 7: CI on fix round 6's head; the end of time it had was no
     /// integer an outcome takes, which refuses one above `i64::MAX`). It replaces the pair's own.
+    /// Its latest failure came after the instance last let a run in (the owner's ruling of 12-08:
+    /// a failure at the entry of another task's pair there within `attention_after_ms` of it then
+    /// blocks the instance, E2 (a)), and it begins its series there (E5); `latest_unix_ms` `0`
+    /// seeds it at the Runtime clock's time now.
     #[cfg(test)]
     pub(super) fn seed_entry_pair_for_test(
         &self,
@@ -2036,8 +2426,14 @@ impl HostShared {
         const SEEDED_WINDOW_MS: u64 = 86_400_000;
         let config = self.unavailable_probe_config()?;
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let latest_unix_ms = if latest_unix_ms == 0 {
+            now_unix_ms
+        } else {
+            latest_unix_ms
+        };
         let mut blocks = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
         let entered = count(&blocks.entered, instance_id);
+        let let_in = count(&blocks.let_in, instance_id);
         blocks.pairs.insert(
             (instance_id, task_id.to_owned()),
             EntryPair {
@@ -2059,6 +2455,14 @@ impl HostShared {
                 against: u32::from(set_aside),
                 threshold: 1,
                 set_aside,
+                own: None,
+                ladder_until_unix_ms: 0,
+                series: EntrySeries {
+                    since_unix_ms: latest_unix_ms,
+                    let_in,
+                    failures: in_a_row,
+                    told: false,
+                },
             },
         );
         Ok(())
