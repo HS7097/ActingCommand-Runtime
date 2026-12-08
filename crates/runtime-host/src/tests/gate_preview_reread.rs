@@ -12,6 +12,7 @@
 //!   stopped root whose pointer holds the first generation while its ledger projects the second
 //!   (the older pointer `releases.rs` puts back for the start) is answered
 //!   `catalog_active_source_mismatch`, as before.
+//!
 //! Made-up catalogs of the fixture; no device, no sleep.
 
 use super::*;
