@@ -469,9 +469,10 @@ recorded, which names the record. The answer:
   - a read the client refuses is answered as that with `request_id` and `next`;
   - a run that has not ended yet (`not_found`, `admitted`, `running`) is `trial_end_unread`
     (`request_id`, `run_state`) with `next`: read it again later;
-  - a run interrupted by a later Runtime start or takeover without a terminal
-    (`interrupted_unterminated`) is `trial_run_interrupted` (`request_id`) without `next`: it has no
-    end to record, and this command sends nothing that would give it one;
+  - a run interrupted by a later Runtime start or takeover, or whose lease was released or
+    expired (RUN-LEASE-END), without a terminal (`interrupted_unterminated`) is
+    `trial_run_interrupted` (`request_id`) without `next`: it has no end to record, and this
+    command sends nothing that would give it one;
   - a run whose read names a terminal (`succeeded`, `failed`, `cancelled`) whose record the second
     read, by the request at the terminal's sequence, did not find is `trial_terminal_unrecorded`
     (`request_id`, `run_state`) without `next`: look at the run's facts in the ledger first.

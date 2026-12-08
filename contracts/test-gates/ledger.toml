@@ -1067,3 +1067,14 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_392_rev22::rev22_the_in_memory_indexes_page_carries_an_effect_intents_sampling_when_asked",
 ]
 incident = ["#392"]
+
+# RUN-LEASE-END (O1; contracts/ledger-store.md, "Frame classes", Settled, and "Frame cleaner", Running): a run of the current owner epoch without a terminal whose lease ended is no open run: the lease of its first and of its last record that link one each has a lease.released or lease.expired in the epoch, whatever its effect; the run-to-lease link is the run's own link rows (ledger_links by run). On a real formal root with the case fixture of gate_ln7.rs, one instance: a run whose lease was granted, with one frame and no capture summary or terminal, then three run-less frames of the instance captured after it as a similar burst, read two days later. Its lease released by a record of the run's own links (t1) or expired by one that links the lease and not the run (t2): statement W names no open run, the first and last later frames are Default and removed at their 1-day age and the middle one is an interior Duplicate removed at once. Its lease still held (t3): W names the run with its instance and first frame time and the later frames are running. Its terminal committed with its lease held (t4): W names no open run and the later frames settle as in t1, as before. In every case the full view (the reference of ledger-maintenance verify --frame-query) gives each later frame the query's class and action.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t1_a_run_whose_lease_was_released_without_a_terminal_holds_no_later_frame",
+    "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t2_a_run_whose_lease_expired_without_a_terminal_holds_no_later_frame",
+    "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t3_a_run_whose_lease_is_still_held_holds_its_instances_later_frames",
+    "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t4_a_run_with_its_terminal_and_its_lease_held_holds_nothing_as_before",
+]
+incident = ["RUN-LEASE-END"]

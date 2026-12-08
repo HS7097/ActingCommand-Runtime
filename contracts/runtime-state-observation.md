@@ -102,7 +102,10 @@ timed read stays incomplete.
 A stored terminal has priority. Without one, a maintenance-only run in the current
 epoch is `running`; a later `runtime.started` or `runtime.takeover` makes it
 `interrupted_unterminated`. An actual main admission retains its admitted/running
-states. The internal first-fact sequence drives interruption classification;
+states. RUN-LEASE-END: without a terminal, a release or an expiry of the run's lease (the
+lease terminal its status reads) makes any run `interrupted_unterminated` too, admitted or
+not; a run whose lease is still held keeps its state. The internal first-fact sequence
+drives interruption classification;
 `admitted_sequence` and `restarted_after_admission` describe only the actual main
 admission. Main package metadata remains absent until recorded, and maintenance
 packages belong only to `recovery_package_labels`. Workflow #336 PKG-S2 (option 丙): a run

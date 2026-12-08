@@ -9092,7 +9092,7 @@
           "description": "The run was cancelled."
         },
         "interrupted_unterminated": {
-          "description": "A Runtime start or takeover came after the run's facts without a terminal; uncertain."
+          "description": "A Runtime start or takeover came after the run's facts, or the run's lease was released or expired, without a terminal; uncertain."
         }
       }
     },

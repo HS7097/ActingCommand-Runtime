@@ -1016,8 +1016,12 @@ persisted structure.
   (`ERROR_WINDOW_MS`), and the frames the point's event names.
 - **Settled.** The frame's entry is closed, the frame is at least 60 s old, and no run
   on its instance whose first frame is at most 30 s after it is still without a
-  terminal while its epoch goes on. A Lab debug-package run (`task.requested` with the
-  action `runtime.debug_package`) commits no `TerminalCommitted`: its `task.completed`,
+  terminal while its epoch and its lease go on. RUN-LEASE-END: a run's lease has ended
+  once the lease of its first and of its last record that link one each has a
+  `lease.released` or `lease.expired` in the run's epoch, whatever its effect; a run
+  without a lease link holds until its terminal or its epoch's end. A Lab debug-package
+  run (`task.requested` with the action `runtime.debug_package`) commits no
+  `TerminalCommitted`: its `task.completed`,
   `task.failed` or `task.cancelled` is its terminal, and it never holds back the frames of
   its instance. A run closes by its terminal, its capture summary
   and a later `Performed` release of its lease (its own, or a run-less one), or by the
@@ -1076,7 +1080,8 @@ writer keeps no frame facts and answers no frame view.
   (`ledger_io`) or a failed statement (operation `query_frame_retention`) is that round's
   error and not fatal: the next pass starts after the interval.
 - **The statements** (§1.2). W, once per pass: the open runs of the current owner epoch
-  (their instance and first frame time). L, per chunk of at most
+  (their instance and first frame time; RUN-LEASE-END: without a terminal and with their
+  lease not ended, "Settled" above). L, per chunk of at most
   `ledger_observer.frame_query_chunk_frames` (256) live frames due for examination, every
   chunk at the pass start's time, the time W answered at (review F1: a later chunk's time
   would settle a frame captured in the 30 s before the pass start while a run that began
@@ -1145,6 +1150,10 @@ writer keeps no frame facts and answers no frame view.
   frames and the frames of its instance captured after it; the pass's line names how many
   runs are open and the oldest of them, so a run that never ends is seen. (An open run
   holds the frames of its instance captured from 30 s before its first frame on.)
+  RUN-LEASE-END: a run without a terminal whose lease ended ("Settled" above) is not
+  open: it holds no frame of its instance, and no pass's line counts it, so such a run
+  holds them at most as long as its lease lives; its own frames still wait for their
+  entry to close.
 - **The pace** (§1.5). Each answer carries its statement's SQLite virtual-machine steps
   (the unit is steps, not rows). A statement starts no earlier than the one before plus
   its steps at `ledger_observer.frame_query_steps_per_second` (500 000), read after each
