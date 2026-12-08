@@ -495,23 +495,35 @@ status member holds them.
   recovery, a resume and a blackout end the block but leave the counts as they are (the wait then
   runs from that end, above).
 
-**The worst cases** (fix round 4, ruling 3; fix round 5, ruling 3). Shipped values
-(`first_interval_ms` 60 000, `factor` 2, `max_interval_ms` 1 800 000,
-`recovery_ladder.cooldown_secs` 600), climbs that end within about two minutes and a recovery that
-brings the game home each time (a pair whose own entry is broken), runs short. They walk failures
-that block the instance; since the owner's ruling of 12-08 ("One failure holds its pair" below) a
-failure no other pair's failure preceded and whose own recovery recovered blocks nothing: a lone
-broken pair is tried again at its interval and the instance's cool-down window, its climbs as
-configured, the instance's other tasks dispatched meanwhile.
+**The worst cases** (fix round 4, ruling 3; fix round 5, ruling 3; the owner's ruling of 12-08 and
+its fix round 1). Shipped values (`first_interval_ms` 60 000, `factor` 2, `max_interval_ms`
+1 800 000, `attention_after_ms` 3 600 000, `recovery_ladder.cooldown_secs` 600), climbs that end
+within about two minutes and a recovery that brings the game home each time (a pair whose own
+entry is broken), runs of about a minute. Since the owner's ruling of 12-08 ("One failure holds
+its pair" below) a failure at the entry blocks the instance only after another task's failure
+there within the hour with nothing let in since, or when its own recovery did not recover: the
+two cases of a lone broken pair (with a healthy task due, with nothing else due) block nothing,
+and the others walk failures that block the instance (an outage's: several tasks failing within
+the hour with nothing let in). Two exceptions. In a stretch (a block ended and nothing was let in
+since) a lone pair's failure blocks nothing, but the stretch's paced climb its lease end prepared
+is let go at its settlement, so that run climbs nothing (a known limit). A pair whose activity
+window the policy does not know is never set aside (as before the ruling), so where a case below
+sets a pair aside such a pair goes on failing at its wait, and with a healthy task let in between
+its failures nobody is told of it.
 
-- *A broken pair with a healthy task due* (two broken pairs ahead of the healthy one; a healthy
-  task that never failed has no wait). The first broken pair fails at about 0; its block ends at
-  about 2 and it waits its minute, the second broken pair fails at about 2 and its block's climb,
-  held by the cool-down window, ends at about 12; the healthy task runs then and is let in, which
-  ends both waits: the first pair fails at about 13, the first against it (a threshold of 1 sets
-  it aside there), and the second at about 23 after the next climb (set aside there under 1).
-  With the recommended `on_failure` (threshold 2) they are set aside at about 33 and 43, the
-  healthy task running at every block's end. As fix round 4 (case (c) of fix round 5).
+- *A broken pair with a healthy task due* (a broken pair first in the evaluation's order; a
+  healthy task that never failed has no wait). The broken pair fails at about 0 and blocks
+  nothing; its own ladder climbs as configured at its lease end (at the shipped values only the
+  return-home rung, no application restart) and opens the instance's ten-minute cool-down window.
+  The healthy task is dispatched as soon as that ladder gives the instance back (about 2) and is
+  let in, which sets the broken pair's count in a row back to none and ends its interval, but not
+  its wait for the window its failure met the ladder in: it fails again at about 11, then about
+  ten minutes a round (22, 33, …), one climb each, the healthy task running between (one that
+  stays due). Each of those failures came after a run was let in and counts against it: it is set
+  aside for its window at about 11 under a threshold of 1, at about 22 under the recommended 2,
+  and a person is told (`instance_entry_task_set_aside_reported`). A second broken pair that fails
+  while nothing was let in since the first one's failure blocks the instance ((a), "One failure
+  holds its pair" below).
 - *After a long outage* (fix round 5, cases (a) and (b); times as the turn order of fix rounds 7
   and 8 gives them). Every pair of the instance waits the maximum from the outage's last block's end (minute 0
   here), the broken one first in the evaluation's order. At 30 it fails again, its next wait
@@ -551,15 +563,19 @@ configured, the instance's other tasks dispatched meanwhile.
   ten: the healthy pair runs at about 65 to 97 by the order of their latest failures (fix round 6:
   about 1100).
 - *A broken pair with nothing else due.* Nothing is ever let in, so nothing counts against it and
-  it is never set aside, whatever the threshold. It fails at about 0, 3, 14, 26, 40 and 58 minutes
-  (each wait from its block's end, each later climb held by the stretch's pace and the ten-minute
-  cool-down window), then its wait is thirty minutes and one more for each further failure in a
-  row (fix round 5, ruling 3 (i)): at about 90, 123, 157, …, about thirty-five failures in a day's
-  window (fifty before fix round 5). Each costs the instance one short run that is given back, one
-  block and one climb of the stretch from the application restart (the game stopped and started
-  and its startup package run; the emulator restarted at most once in the stretch, "When"), and the
-  stretch's attention tells a person after `attention_after_ms`. A known bound, not changed (the
-  coordinator's ruling 7 of fix round 5; register §1.494).
+  it is never set aside, whatever the threshold; no other pair fails, so it blocks nothing, no
+  stretch begins and the application is never restarted for it. Each failure's own ladder climbs
+  as configured at its lease end (at the shipped values only the return-home rung) and opens the
+  ten-minute cool-down window, which the pair waits for as well as its interval. It fails at about
+  0, 11, 22, 33 and 44 minutes (the window, longer than the intervals of one, two, four and eight
+  minutes, sets the wait), then at about 61 and 92 (sixteen and thirty minutes), then its wait is
+  thirty minutes and one more for each further failure in a row (fix round 5, ruling 3 (i)): at
+  about 124, 157, …, about thirty-five failures in a day's window. Each costs the instance one
+  short run that is given back and one climb at the return-home rung. A person is told once, by
+  `instance_entry_task_failing_awaiting_person` ("A pair failing alone" below), at its first
+  failure an hour or more after the first: at about 61 minutes, or at about 92 when the one before
+  came just under the hour. Before the ruling each failure blocked the instance and climbed from
+  the application restart (about 0, 3, 14, 26, 40, 58, 90, …).
 - *Every task failing at its entry for hours* (a condition nothing mends). No scheduled run gets
   in, so no failure counts against any pair and nobody is set aside, whatever the threshold. Each
   pair waits after each block's end (one minute doubling to thirty, then one more each, by its own
@@ -577,10 +593,19 @@ configured, the instance's other tasks dispatched meanwhile.
 a climb from the application restart when nothing was let in since the previous one) a heavy
 consequence: the most valuable due task, its own entry broken, blocked its instance, failed again
 as soon as the block ended and blocked it again, for hours. So a failure at the entry blocks the
-instance only when, at its settlement, (a) another pair of the instance failed at its entry since
-a scheduled run was last let in there (the pairs' counts above say it; nothing is added), (b) the
-failure's own recovery ended without recovering, or (c) the instance is blocked already, which the
-failure renews. Any other one counts in its pair alone and waits (above); its ladder climbs as a
+instance only when, at its settlement, (a) another task's pair of the instance failed at its entry
+no more than `scheduling.unavailable_probe.attention_after_ms` before it (that pair's latest
+failure's observation time to this one's) and no run was let in on the instance since that
+failure (any run, as a series counts them, "A pair failing alone" below: a scheduled run let in, a
+store update task's run whose main package started, a client's or the Lab's run that succeeded;
+the pairs above say it, nothing is added), (b) the failure's own recovery ended without
+recovering, or (c) the instance is blocked already, which the failure renews. The threshold is the
+one that says how long a condition lasts before a person is told: two tasks that cannot get in
+within it, with nothing let in between, are a condition of the instance; another task's failure
+older than that, or one a run got in after, says nothing of it (fix round 1 of the ruling: before
+it, (a) read the scheduled runs alone and had no bound in time, so on an instance with few tasks
+one failure long ago made every later failure of another task block it). Any other one counts in
+its pair alone and waits (above); its ladder climbs as a
 failed run's does at its lease end, and when that ladder, or the recovery the cool-down kept for
 it, then ends `exhausted`, at the update dialog, at a page for a person or by its worker while the
 instance is not blocked and no scheduled run was let in since, (b) sets the block then, from that

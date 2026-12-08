@@ -176,18 +176,21 @@
 //! go.
 //!
 //! The owner's ruling of 12-08 (E1 to E7): one failure at the entry holds its pair alone; the
-//! instance is blocked only when another pair failed at its entry since a scheduled run was last
-//! let in there (E2 (a)), when the failure's own recovery did not recover (E2 (b), at the
-//! settlement or at that recovery's end) or when it is blocked already. The tests whose subject
-//! is the block itself (its end, its recoveries, its stretch, the turn order at its end) seed
-//! another pair's failure before each failure that is to block ([`witness`], E2 (a)), so they run
-//! as before; T1, T2 and the replay of T1, T3 and T4 assert the new behaviour (no block at one
-//! failure; the replay's block set by its exhausted ladder); R5 (a) and K4 run unchanged, their
-//! block set by E2 (b). New: one failure holds its pair and another task runs (E1); a second
-//! pair's failure blocks, not after a run let in (E2 (a)); a recovery that did not recover sets
-//! the block at its end (E2 (b)); the pair waits for the window its failure met the ladder in (E3);
-//! an excluded code alone climbs no ladder (E4); a long series tells a person once per series
-//! (E5); alone, the task is tried again at its interval, blocking and restarting nothing (E7).
+//! instance is blocked only when another pair failed at its entry within
+//! `scheduling.unavailable_probe.attention_after_ms` before it and no run was let in there since
+//! (E2 (a); the ruling's fix round 1: any run, and no longer for ever), when the failure's own
+//! recovery did not recover (E2 (b), at the settlement or at that recovery's end) or when it is
+//! blocked already. The tests whose subject is the block itself (its end, its recoveries, its
+//! stretch, the turn order at its end) seed another pair's failure, at the Runtime clock's time,
+//! before each failure that is to block ([`witness`], E2 (a)), so they run as before; T1, T2 and
+//! the replay of T1, T3 and T4 assert the new behaviour (no block at one failure; the replay's
+//! block set by its exhausted ladder); R5 (a) and K4 run unchanged, their block set by E2 (b).
+//! New: one failure holds its pair and another task runs (E1); a second pair's failure blocks, not
+//! after a run let in (E2 (a)), not past the threshold (E2 (a), late) and not after a client's run
+//! that succeeded (E2 (a), a client's run); a recovery that did not recover sets the block at its
+//! end (E2 (b)); the pair waits for the window its failure met the ladder in (E3); an excluded
+//! code alone climbs no ladder (E4); a long series tells a person once per series (E5); alone, the
+//! task is tried again at its interval, blocking and restarting nothing (E7).
 
 use super::gate_369_s6c::{instance_scope, pause, resume};
 use super::gate_373_nav3a::{
@@ -769,17 +772,15 @@ fn set_aside_reports(host: &RuntimeHost) -> Vec<Outcome> {
 const WITNESS: &str = "fixture.witness";
 
 /// The owner's ruling of 12-08 (E2 (a)): [`WITNESS`]'s pair seeded as one whose failure at the
-/// entry came after the instance last let a scheduled run in, set aside (so the turn order at a
-/// block's end gives it no place): the next failure at the entry of a task there blocks the
-/// instance, as every one did before that ruling. Seeded again before each failure that is to
-/// block, as a run let in since would leave it behind.
+/// entry came now, at the Runtime clock's time, after the instance last let a run in, set aside
+/// (so the turn order at a block's end gives it no place): the next failure at the entry of a task
+/// there blocks the instance, as every one did before that ruling, while it comes within
+/// `attention_after_ms` of the seed (the ruling's fix round 1: a fixed time would be left behind
+/// once a test's clock moved past it). Seeded again before each failure that is to block, as a run
+/// let in since, or the clock, would leave it behind.
 fn witness(host: &RuntimeHost) {
-    host.seed_entry_pair_for_test(
-        POLICY_INSTANCE_ALIAS,
-        WITNESS,
-        (1, POLICY_NOW_UNIX_MS, 0, true),
-    )
-    .expect("seed another pair's failure at the entry");
+    host.seed_entry_pair_for_test(POLICY_INSTANCE_ALIAS, WITNESS, (1, 0, 0, true))
+        .expect("seed another pair's failure at the entry");
 }
 
 /// The owner's ruling of 12-08: [`settle_at_entry_after`] of a failure that blocks the instance,
@@ -6683,6 +6684,156 @@ fn entry_e2_a_another_pairs_failure_with_nothing_let_in_since_blocks_the_instanc
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
+}
+
+/// E2 (a), late (the ruling's fix round 1, the review's M1; the settlement hook, three tasks,
+/// `escalation_threshold` 3, `scheduling.unavailable_probe`'s first and longest interval two hours,
+/// so `TASK` still waits when `BROKEN` runs, and the shipped `attention_after_ms`, an hour):
+/// `TASK` fails at its entry and blocks nothing, and nothing is let in after it. `BROKEN` is
+/// dispatched and fails at its entry `attention_after_ms` after `TASK`'s failure: another pair's
+/// failure within the threshold with nothing let in since, so the instance is blocked, by
+/// `BROKEN`'s run. A millisecond later (on another root) it blocks nothing: `TASK`'s failure is
+/// too old to say anything of the instance, and `BROKEN`'s pair alone waits its interval.
+#[test]
+fn entry_e2_a_late_another_pairs_failure_past_the_attention_threshold_blocks_nothing() {
+    for (late_ms, blocks) in [(0_u64, true), (1, false)] {
+        let root = TempDir::new().expect("tempdir");
+        let (host, clock) = start(
+            &root,
+            instance_id(),
+            POLICY_NOW_UNIX_MS,
+            paced_between(PACED_MS, PACED_MS, json!({})).manifest,
+        );
+        host.activate_policy_catalog(&three_tasks(3))
+            .expect("activate the catalog");
+        let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
+        assert_eq!(first.task_id, TASK);
+        let settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+        assert_eq!(
+            host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+                .expect("the instance's block"),
+            None,
+            "the first pair's failure blocks nothing"
+        );
+        let window_end = failure_of(&settled)
+            .condition
+            .expect("a condition")
+            .expires_at_unix_ms;
+        let at = settled.observed_at_unix_ms + ATTENTION_AFTER_MS - ENTRY_RUN_MS + late_ms;
+        assert!(
+            at < window_end && at < settled.observed_at_unix_ms + PACED_MS,
+            "TASK still waits, in its window"
+        );
+        let broken = admit_at(&host, &clock, at, 101);
+        assert_eq!(broken.task_id, BROKEN, "the task waits, the next one goes");
+        let broken_settled = settle_at_entry_after(&host, &clock, &broken, ENTRY_RUN_MS);
+        assert_eq!(
+            broken_settled.observed_at_unix_ms - settled.observed_at_unix_ms,
+            ATTENTION_AFTER_MS + late_ms,
+            "how long after TASK's failure"
+        );
+        if blocks {
+            assert_eq!(
+                blocked_by(&host).decision_id,
+                broken.decision_id,
+                "within the threshold, nothing let in since: blocked"
+            );
+        } else {
+            assert_eq!(
+                host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+                    .expect("the instance's block"),
+                None,
+                "past the threshold: nothing blocked"
+            );
+            assert_eq!(
+                pair(&host, BROKEN),
+                Some((1, 0, broken_settled.observed_at_unix_ms + PACED_MS, false)),
+                "its pair alone waits"
+            );
+        }
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close the host");
+    }
+}
+
+/// E2 (a), a client's run (the ruling's fix round 1, the review's K3; the live path on a fake
+/// device, manual clock, E7's scene): the task fails at its entry, blocks nothing, and its own
+/// ladder recovers at the return-home rung. Ten minutes before the task's next occurrence another
+/// pair fails at its entry (seeded, [`witness`]); then a client's run leaves `away` for `menu` and
+/// succeeds, or (the control) nothing runs. At the occurrence the task's run fails at its entry
+/// again, the instance's cool-down window holding its ladder. After the client's run it blocks
+/// nothing (a run was let in after the other pair's failure, which then says nothing of the
+/// instance) and the instance keeps the suppressed recovery; with nothing run between, the other
+/// pair's failure ten minutes before blocks the instance, by that run, the block holding the
+/// recovery. Either way the client's run counts nothing against the task.
+#[test]
+fn entry_e2_a_client_a_clients_run_after_another_pairs_failure_leaves_nothing_blocked() {
+    for client_run in [true, false] {
+        let replay = replay(&route(RETURN_HOME, "away", "menu", BACK_STEPS, None), true);
+        let shown: Shown = Arc::new(std::sync::Mutex::new((0, vec![AWAY, MENU])));
+        let seen = Arc::clone(&shown);
+        *replay.state.pixel_script.lock().expect("pixel script") =
+            Some(Arc::new(move |_: usize, inputs: usize| {
+                let guard = seen.lock().expect("the shown screens");
+                let (from, screens) = &*guard;
+                let at = inputs.saturating_sub(*from).min(screens.len() - 1);
+                vec![(0, screens[at])]
+            }));
+        replay.fail_at_entry();
+        assert_settled_at_entry(&replay.execution());
+        assert!(!replay.blocked(), "one failure at the entry blocks nothing");
+        wait_for_ladders_finished(&replay.host, 1);
+        assert!(!replay.blocked(), "its recovery recovered");
+
+        advance_manual_clock_to(
+            replay.manual_clock(),
+            NEXT_DISPATCH_UNIX_MS - 10 * MINUTE_MS,
+        );
+        witness(&replay.host);
+        if client_run {
+            show(&replay, &shown, vec![AWAY, MENU]);
+            let receipt = manual_run(&replay.host, replay.root.path());
+            assert!(succeeded(&receipt), "{receipt:?}");
+        }
+        let second = admit_scheduled_at(
+            &replay.host,
+            replay.manual_clock(),
+            &replay.request,
+            NEXT_DISPATCH_UNIX_MS,
+            301,
+        );
+        let window_end = NEXT_DISPATCH_UNIX_MS + COOLDOWN_LEFT_MS;
+        open_window(&replay, window_end);
+        show(&replay, &shown, vec![AWAY, MENU]);
+        replay.fail_at_entry_of(&second);
+        assert_settled_at_entry(&replay.execution_of(second.decision_id()));
+        if client_run {
+            assert!(
+                !replay.blocked(),
+                "a client's run let in after the other pair's failure: nothing blocked"
+            );
+            assert_eq!(
+                kept(&replay),
+                Some(window_end),
+                "the instance keeps its recovery"
+            );
+        } else {
+            let (gate, _, held) = replay.block();
+            assert_eq!(
+                gate.decision_id,
+                second.decision_id(),
+                "nothing let in since the other pair's failure: blocked"
+            );
+            assert_eq!(held, Some(window_end), "the block holds its recovery");
+        }
+        assert_eq!(
+            pair(&replay.host, TASK)
+                .map(|(in_a_row, against, _, set_aside)| (in_a_row, against, set_aside)),
+            Some((2, 0, false)),
+            "{client_run}: its second in a row, nothing against it"
+        );
+        replay.close();
+    }
 }
 
 /// E2 (b) (the live path on a fake device, manual clock; the instance's `pack_logic` item starts

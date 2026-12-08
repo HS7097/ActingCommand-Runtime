@@ -343,8 +343,9 @@ above;
 register §1.494; [policy-suspension.md](policy-suspension.md), "A failure at the entry"): a
 scheduled run there failed at its entry (`task_id`, `decision_id`, its failure `failure_code`, a
 code of class `pack_logic_mismatch`, since `observed_at_unix_ms`) and blocked it (since 0.12.144,
-the owner's ruling of 12-08: only after another task's failure at the entry there since a run was
-last let in, when its own recovery did not recover, or while it was blocked already; "One failure
+the owner's ruling of 12-08: only when another task failed at its entry there within
+`scheduling.unavailable_probe.attention_after_ms` before it and no run was let in since that
+failure, when its own recovery did not recover, or while it was blocked already; "One failure
 holds its pair, not the instance"), and no recovery or run of the
 instance has succeeded since, no resume lifted a pause of it, no blackout covered it at the lease
 sweep's tick and no fence took it, and the Runtime did not restart. Every candidate of the instance waits, an owed rerun, an immediate rerun, a remedy

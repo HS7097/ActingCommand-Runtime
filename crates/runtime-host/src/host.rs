@@ -5698,9 +5698,9 @@ impl RuntimeHost {
 
     /// Workflow #490 ENTRY-A fix round 6 (rulings 3 and 4): the pair of `task_id` on
     /// `instance_alias` seeded as `in_a_row` failures at the entry in a row in an unknown window,
-    /// the latest observed at `latest_unix_ms` (fix round 7), waiting until `until_unix_ms`, and
-    /// with `set_aside` set aside for a day (`(in_a_row, latest_unix_ms, until_unix_ms,
-    /// set_aside)`).
+    /// the latest observed at `latest_unix_ms` (fix round 7; `0`: the Runtime clock's time now),
+    /// waiting until `until_unix_ms`, and with `set_aside` set aside for a day (`(in_a_row,
+    /// latest_unix_ms, until_unix_ms, set_aside)`).
     #[cfg(test)]
     pub(crate) fn seed_entry_pair_for_test(
         &self,

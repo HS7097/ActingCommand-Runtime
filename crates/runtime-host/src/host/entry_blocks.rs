@@ -18,14 +18,16 @@
 //!   task's (position 4b, `crate::entry_block`).
 //! - **One failure holds its pair, not the instance** (the owner's ruling of 12-08, E1 to E5). A
 //!   failure at the entry blocks the instance only when (a) another pair of the instance failed at
-//!   its entry since the instance last let a scheduled run in (`EntryPair::entered`, the count
-//!   kept), (b) the failure's own recovery ended without recovering (before its settlement, or
-//!   after it: its ladder ended `exhausted`, at the update dialog, at a page for a person or by its
-//!   worker, which sets the block then, `EntryBlocks::take_unblocked_owner`), or (c) the instance
-//!   is blocked already. Any other one holds its pair alone: its wait, and at least the cool-down
-//!   window its failure met the ladder in (E3, `EntryPair::ladder_until_unix_ms`, read again at
-//!   each evaluation as #503 LADDER-HOLD's pair is); the configured exclusions keep its ladder from
-//!   starting (E4: the block's own trigger is a block's). A pair whose failures in a row, with no
+//!   its entry within `scheduling.unavailable_probe.attention_after_ms` before it and no run was
+//!   let in on the instance since that failure (`EntryPair::observed_at_unix_ms` and its series'
+//!   `EntrySeries::let_in`, the counts kept; the ruling's fix round 1), (b) the failure's own
+//!   recovery ended without recovering (before its settlement, or after it: its ladder ended
+//!   `exhausted`, at the update dialog, at a page for a person or by its worker, which sets the
+//!   block then, `EntryBlocks::take_unblocked_owner`), or (c) the instance is blocked already.
+//!   Any other one holds its pair alone: its wait, and at least the cool-down window its failure
+//!   met the ladder in (E3, `EntryPair::ladder_until_unix_ms`, read again at each evaluation as
+//!   #503 LADDER-HOLD's pair is); the configured exclusions keep its ladder from starting (E4: the
+//!   block's own trigger is a block's). A pair whose failures in a row, with no
 //!   run let in on the instance, last `scheduling.unavailable_probe.attention_after_ms` from the
 //!   first, none of them blocking, tells a person once per such run
 //!   (`instance_entry_task_failing_awaiting_person`, E5); nothing else changes then.
@@ -236,7 +238,8 @@ struct OwnRecovery {
 struct EntrySeries {
     /// The first one's settlement.
     since_unix_ms: u64,
-    /// The runs let in on the instance when the first one settled.
+    /// The runs let in on the instance when the first one settled, so also when the latest did (a
+    /// series goes on only while it is the same): E2 (a) reads it (`blocks_at_entry`).
     let_in: u64,
     /// How many.
     failures: u32,
@@ -684,21 +687,30 @@ impl EntryBlocks {
     }
 
     /// The owner's ruling of 12-08 (E2): whether a failure at the entry of `task_id`'s pair on
-    /// `instance_id`, settled now, blocks the instance: (c) the instance is blocked already, which
-    /// the failure renews; (a) another pair of the instance failed at its entry since the instance
-    /// last let a scheduled run in (its latest failure kept the instance's count of scheduled runs
-    /// let in, `EntryPair::entered`, as it is now); (b) the run `run_id`'s own recovery ended
+    /// `instance_id`, settled now and observed at `observed_at_unix_ms`, blocks the instance: (c)
+    /// the instance is blocked already, which the failure renews; (a) another pair of the instance
+    /// failed at its entry no more than `attention_after_ms` before it (that pair's latest
+    /// failure, `EntryPair::observed_at_unix_ms`) and no run was let in on the instance since that
+    /// failure (any run, as the pair's series counts them: the series kept the instance's count of
+    /// runs let in, `EntrySeries::let_in`, as it is now; the ruling's fix round 1, which replaces
+    /// the count of scheduled runs alone, kept for ever); (b) the run `run_id`'s own recovery ended
     /// without recovering before this settlement.
     fn blocks_at_entry(
         &self,
         instance_id: InstanceId,
         task_id: &str,
         run_id: Option<RunId>,
+        observed_at_unix_ms: u64,
+        attention_after_ms: u64,
     ) -> bool {
-        let entered = count(&self.entered, instance_id);
+        let let_in = count(&self.let_in, instance_id);
         self.blocked.contains_key(&instance_id)
             || self.pairs.iter().any(|((pair_instance, pair_task), pair)| {
-                *pair_instance == instance_id && pair_task != task_id && pair.entered == entered
+                *pair_instance == instance_id
+                    && pair_task != task_id
+                    && pair.series.let_in == let_in
+                    && observed_at_unix_ms.saturating_sub(pair.observed_at_unix_ms)
+                        <= attention_after_ms
             })
             || run_id.is_some_and(|run_id| self.unrecovered.contains_key(&run_id))
     }
@@ -1108,6 +1120,8 @@ impl HostShared {
                         instance_id,
                         &data.task_id,
                         run.map(|(run_id, _)| run_id),
+                        data.observed_at_unix_ms,
+                        config.attention_after_ms,
                     )
                 });
             if let Some((run_id, _)) = run {
@@ -2399,8 +2413,9 @@ impl HostShared {
     /// clock's time now (fix round 7: CI on fix round 6's head; the end of time it had was no
     /// integer an outcome takes, which refuses one above `i64::MAX`). It replaces the pair's own.
     /// Its latest failure came after the instance last let a run in (the owner's ruling of 12-08:
-    /// a failure at the entry of another task's pair there then blocks the instance, E2 (a)), and
-    /// it begins its series there (E5).
+    /// a failure at the entry of another task's pair there within `attention_after_ms` of it then
+    /// blocks the instance, E2 (a)), and it begins its series there (E5); `latest_unix_ms` `0`
+    /// seeds it at the Runtime clock's time now.
     #[cfg(test)]
     pub(super) fn seed_entry_pair_for_test(
         &self,
@@ -2411,6 +2426,11 @@ impl HostShared {
         const SEEDED_WINDOW_MS: u64 = 86_400_000;
         let config = self.unavailable_probe_config()?;
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let latest_unix_ms = if latest_unix_ms == 0 {
+            now_unix_ms
+        } else {
+            latest_unix_ms
+        };
         let mut blocks = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
         let entered = count(&blocks.entered, instance_id);
         let let_in = count(&blocks.let_in, instance_id);
