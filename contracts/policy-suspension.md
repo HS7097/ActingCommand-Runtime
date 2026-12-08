@@ -509,7 +509,12 @@ since) a lone pair's failure blocks nothing, but the stretch's paced climb its l
 is let go at its settlement, so that run climbs nothing (a known limit). A pair whose activity
 window the policy does not know is never set aside (as before the ruling), so where a case below
 sets a pair aside such a pair goes on failing at its wait, and with a healthy task let in between
-its failures nobody is told of it.
+its failures nobody is told of it. The three cases that follow an outage (*After a long outage*,
+*A new broken pair ahead of healthy pairs the outage left with long waits*, *Broken pairs at
+different counts ahead of a healthy pair*) stand as fix rounds 5 to 8 computed them, every
+failure at the entry blocking the instance: they were not walked again under the ruling of 12-08,
+under which a broken pair's failure after a run was let in blocks nothing, so their times past
+the first run let in are the old rule's.
 
 - *A broken pair with a healthy task due* (a broken pair first in the evaluation's order; a
   healthy task that never failed has no wait). The broken pair fails at about 0 and blocks
