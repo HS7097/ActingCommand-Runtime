@@ -10286,7 +10286,9 @@ impl HostShared {
                 // gate's or a handset start gate's refusal, among others) commits its terminal as
                 // a direct run does, with the failure's own outcome, whenever
                 // `policy_run_boundary_terminal` admits it; every other such run ends as before,
-                // with no terminal, and its settlement releases its lease.
+                // with no terminal: its own lease end below releases a lease still current, and
+                // only a lease already gone gets its release from the run's settlement
+                // (`ensure_scheduled_policy_lease_released`).
                 let boundary_terminal = scheduled
                     && task_failure.is_none()
                     && self.policy_run_boundary_terminal(
@@ -10312,6 +10314,31 @@ impl HostShared {
                                 .clone()
                                 .with_related_failure("cleanup", &refusal);
                             None
+                        }
+                        // A policy run whose failure carries no task failure evidence writes no
+                        // terminal when its capture summary failed for another cause than a
+                        // capacity refusal, neither poisoning nor fatal: its own failure stays the
+                        // primary one, with the summary's failure as its `cleanup` link (as a
+                        // capacity refusal is kept above), and it ends with no terminal, as such a
+                        // run ended before 0.12.147. Every other run returns the summary's
+                        // failure, as before.
+                        Err(summary_failure)
+                            if boundary_terminal
+                                && !summary_failure.poison_runtime
+                                && !summary_failure.error.is_fatal() =>
+                        {
+                            *failure.error = failure
+                                .error
+                                .as_ref()
+                                .clone()
+                                .with_related_failure("cleanup", &summary_failure.error);
+                            return Err(self.cleanup_composite_failure_with_run_links(
+                                request,
+                                token,
+                                connection_id,
+                                run_links,
+                                failure,
+                            ));
                         }
                         Err(summary_failure) => {
                             return Err(self.cleanup_composite_failure_with_run_links(
@@ -12388,7 +12415,11 @@ impl HostShared {
     /// check (`connection_for_token`, as `append_contained_task_terminal` reads it), the run in its
     /// end phase under that lease and no shutdown asked, so the terminal's own check cannot find
     /// the lease gone outside an end phase. A run whose lease is gone, or whose lease cannot be
-    /// read so, writes no terminal, as before; its settlement releases the lease.
+    /// read so, writes no terminal, as before: its own lease end releases a lease still current,
+    /// and only a lease already gone gets its release from the run's settlement. One this admits
+    /// still writes none when its capture summary cannot be written for another cause than a
+    /// capacity refusal, neither poisoning nor fatal (the caller keeps that failure as the run's
+    /// `cleanup` link).
     fn policy_run_boundary_terminal(
         &self,
         control: &ContainedRunControl,

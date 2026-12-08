@@ -7,24 +7,35 @@
 // - 1: the foreground gate refuses the run's first tap (`application_not_foreground`). The run's one
 //   `task.failed` carries the gate's code; its lease is released once, by the run's end, and handed
 //   to no ladder; its settlement records the gate's code with the class `recoverable`, as a run
-//   without a terminal was settled; and with a task-stage trigger item that names the code, no
-//   ladder starts and none is suppressed (a ladder hold is noted only beside one of the two): the
-//   terminal is no ladder trigger.
+//   without a terminal was settled: a failure identity whose base is the gate's code, the effective
+//   class `recoverable`, and the first retry one backoff later, as the fixture's `on_failure`
+//   gives it; and with a task-stage trigger item that names the code, no ladder starts and none is
+//   suppressed (a ladder hold is noted only beside one of the two): the terminal is no ladder
+//   trigger.
 // - 3: a bound handset's start gate finds a keyguard that waits for a person (`device_locked`, of
 //   the ladder class `planned_stop`). The run's one `task.failed` carries it at warning, a row of the
 //   run's page in the Errors view; the run has no recovery group, so the view counts no failure of
-//   it; its settlement records the code with the class `recoverable`.
+//   it; its settlement records the code with the class `recoverable`; the routine summary counts it
+//   as an interruption, not a failure.
+// - 5: the terminal is no second failure toward a burst. With `stability_burst` at two failures
+//   within ten minutes, on a manual Runtime clock: one run the gate refused registers no burst and
+//   starts no ladder, its terminal written; a second one a minute later (past the fixture rule's
+//   retry backoff) registers it, one ladder at the stage `stability_warnings` whose burst runs from
+//   the first run's failure to the second's, with the gate's code.
 // The other two rows are `instance_workers`' (2: a run whose lease lapsed first still has no
 // terminal and the Runtime goes on; 4: a restart settles such a terminal as a failure and starts no
-// ladder). Every alias, id, serial and package is neutral; nothing sleeps but a bounded wait for
-// the start to let go of the instance.
+// ladder). Every alias, id, serial and package is neutral; nothing sleeps but bounded waits for the
+// start to let go of the instance and for the sweep to admit a burst.
 
 use super::gate_387_d1c::ladder_manifest;
 use super::gate_398_rd1b::{bound, resolved_handset};
-use super::instance_workers::{admit_ladder_run, all_events, ladder_setup, phases, wait_until};
+use super::instance_workers::{
+    admit_ladder_run, all_events, ladder_setup, phases, wait_until, wait_until_or,
+};
 use super::*;
 use actingcommand_contract::{
-    LeasePayload, LedgerView, RuntimeConfigManifest, RuntimeLifecyclePhase,
+    LeasePayload, LedgerView, PolicyFailureRecord, RecoveryTriggerMatch, RecoveryTriggerStage,
+    RoutineSummaryGranularity, RuntimeConfigManifest, RuntimeLifecyclePhase,
 };
 use actingcommand_device::codes::DeviceStateCode;
 use actingcommand_runtime_config::{
@@ -43,6 +54,13 @@ const GATE_RULE: &str = "gate_code_at_task";
 const SERIAL: &str = "TESTSERIAL0612";
 /// The device-state sampler's interval and its facts' TTL: an hour, so the sampler stays quiet.
 const QUIET_MS: u64 = 3_600_000;
+/// Row 5's direction-one item, two failures of one instance within ten minutes.
+const BURST_RULE: &str = "stability_burst";
+const BURST_COUNT: u32 = 2;
+const BURST_WINDOW_MS: u64 = 600_000;
+/// Row 5: how far the Runtime clock moves on between the two runs: past the fixture rule's retry
+/// backoff (30 s), well inside the burst's window.
+const BETWEEN_RUNS_MS: u64 = 60_000;
 
 /// One failed scheduled run: its host (still open), the code it ended with, its run and its
 /// lease, and the root the host runs on (dropped after the host).
@@ -84,9 +102,24 @@ fn fail_scheduled_run(
     }
 }
 
-/// Row 1's run: the instance's first frame is the package's home, and the device reports another
-/// application in front at every read, so the gate refuses the run's first tap. The configuration
-/// names the gate's code in a task-stage trigger item.
+/// The fake device's state for rows 1 and 5: the instance's first frame is the package's home.
+fn home_first() -> Arc<FakeState> {
+    let state = Arc::new(FakeState::default());
+    state.physical_task_geometry.store(true, Ordering::Release);
+    state
+}
+
+/// From now on the device reports another application in front at every read, so the gate
+/// refuses a run's first tap.
+fn put_another_application_in_front(state: &FakeState) {
+    *state.foreground_script.lock().expect("foreground script") =
+        Some(Arc::new(|_: usize, _: usize| {
+            Some(OTHER_APPLICATION.to_owned())
+        }));
+}
+
+/// Row 1's run: the device reports another application in front, so the gate refuses the run's
+/// first tap. The configuration names the gate's code in a task-stage trigger item.
 fn refused_by_the_foreground_gate() -> Failed {
     let root = TempDir::new().expect("tempdir");
     let (host_config, request) = ladder_setup(root.path());
@@ -95,12 +128,8 @@ fn refused_by_the_foreground_gate() -> Failed {
         .with_config_manifest(ladder_manifest(json!({"triggers": [
             {"id": GATE_RULE, "stages": ["task"], "codes": [NOT_FOREGROUND]}
         ]})));
-    let state = Arc::new(FakeState::default());
-    state.physical_task_geometry.store(true, Ordering::Release);
-    *state.foreground_script.lock().expect("foreground script") =
-        Some(Arc::new(|_: usize, _: usize| {
-            Some(OTHER_APPLICATION.to_owned())
-        }));
+    let state = home_first();
+    put_another_application_in_front(&state);
     let host = RuntimeHost::start(
         host_config,
         Arc::new(FakeProvider::one(
@@ -244,30 +273,102 @@ fn ladder_records(events: &[PersistedEvent]) -> Vec<RuntimeLifecyclePhase> {
         .collect()
 }
 
-/// The code and the original class of the run's one settlement, a failure.
-fn settled_failure(events: &[PersistedEvent], run_id: RunId) -> (String, PolicyFailureClass) {
+/// The run's one settlement, a failure: when it was observed and what it records.
+pub(super) fn settlement_of(
+    events: &[PersistedEvent],
+    run_id: RunId,
+) -> (u64, PolicyFailureRecord) {
     let settled = events
         .iter()
         .filter(|event| event.links().run_id() == Some(&run_id))
         .filter_map(|event| match event.payload() {
             EventPayload::Policy(PolicyPayload::ExecutionRecorded(payload)) => {
-                Some(payload.policy_result())
+                Some((payload.observed_at_unix_ms(), payload.policy_result()))
             }
             _ => None,
         })
         .collect::<Vec<_>>();
-    let [PolicyExecutionOutcome::Failed { failure }] = settled.as_slice() else {
+    let [(observed_at_unix_ms, PolicyExecutionOutcome::Failed { failure })] = settled.as_slice()
+    else {
         panic!("one failed settlement of the run: {settled:?}");
     };
+    (*observed_at_unix_ms, failure.clone())
+}
+
+/// The code and the original class of the run's one settlement, a failure.
+fn settled_failure(events: &[PersistedEvent], run_id: RunId) -> (String, PolicyFailureClass) {
+    let (_, failure) = settlement_of(events, run_id);
     (
         failure.outcome.code().as_str().to_owned(),
         failure.original_class,
     )
 }
 
+/// What the fixture catalog's failure rule (`policy_sources`' `on_failure`) gives the first
+/// recoverable failure of its task settled at `observed_at_unix_ms`: its first retry, one backoff
+/// later (`retry_backoff_ms` times 1), while its `retry_limit` allows one. The disposition, the
+/// retry attempt and the retry time.
+pub(super) fn first_retry_by_the_rule(
+    observed_at_unix_ms: u64,
+) -> (PolicyFailureDisposition, u16, Option<u64>) {
+    let tasks: serde_json::Value =
+        serde_json::from_slice(&policy_sources(1).tasks.bytes).expect("fixture tasks");
+    let on_failure = &tasks["tasks"][0]["on_failure"];
+    assert!(
+        on_failure["retry_limit"]
+            .as_u64()
+            .expect("the rule's retry limit")
+            >= 1,
+        "{on_failure}"
+    );
+    let backoff_ms = on_failure["retry_backoff_ms"]
+        .as_u64()
+        .expect("the rule's retry backoff");
+    (
+        PolicyFailureDisposition::RetryScheduled,
+        1,
+        Some(observed_at_unix_ms + backoff_ms),
+    )
+}
+
+/// The base segment of the failure identity `failure` records.
+fn identity_base(failure: &PolicyFailureRecord) -> Option<String> {
+    failure
+        .failure_identity
+        .as_deref()
+        .and_then(crate::failure_identity::FailureIdentity::parse)
+        .map(|identity| identity.base)
+}
+
+/// The day's routine summary of the instance: its successes, failures and interruptions, summed
+/// over its buckets and tasks.
+fn routine_totals(client: &mut TestClient) -> (u32, usize, u32) {
+    let request = client.request(RuntimeOperation::RoutineSummary {
+        instance: Some(POLICY_INSTANCE_ALIAS.to_owned()),
+        granularity: RoutineSummaryGranularity::Day,
+        since_revision: None,
+    });
+    let receipt = client.send(&request);
+    let Some(RuntimeResult::RoutineSummary { summary }) = receipt.result() else {
+        panic!("a routine summary: {receipt:?}");
+    };
+    let tasks = summary
+        .instances
+        .iter()
+        .flat_map(|instance| instance.buckets.iter())
+        .flat_map(|bucket| bucket.tasks.iter())
+        .collect::<Vec<_>>();
+    (
+        tasks.iter().map(|task| task.successes).sum(),
+        tasks.iter().map(|task| task.failures.len()).sum(),
+        tasks.iter().map(|task| task.interruptions).sum(),
+    )
+}
+
 // Row 1: a scheduled run the foreground gate refused commits its terminal with the gate's code, its
-// lease ends as a failed run's, it settles as before, and its terminal starts no ladder although a
-// task-stage item names the code.
+// lease ends as a failed run's, it settles as before (the gate's code, the class `recoverable`, a
+// failure identity of the gate's code, the fixture rule's first retry), and its terminal starts no
+// ladder although a task-stage item names the code.
 #[test]
 fn sched_terminal_1_a_foreground_gate_refusal_commits_its_terminal_and_starts_no_ladder() {
     let run = refused_by_the_foreground_gate();
@@ -291,6 +392,19 @@ fn sched_terminal_1_a_foreground_gate_refusal_commits_its_terminal_and_starts_no
         (NOT_FOREGROUND.to_owned(), PolicyFailureClass::Recoverable),
         "the code and the class a run without a terminal was settled with"
     );
+    let (observed_at_unix_ms, failure) = settlement_of(&events, run.run_id);
+    assert_eq!(
+        identity_base(&failure).as_deref(),
+        Some(NOT_FOREGROUND),
+        "the failure identity's base: {:?}",
+        failure.failure_identity
+    );
+    assert_eq!(failure.effective_class, PolicyFailureClass::Recoverable);
+    let (disposition, retry_attempt, retry_at_unix_ms) =
+        first_retry_by_the_rule(observed_at_unix_ms);
+    assert_eq!(failure.disposition, disposition);
+    assert_eq!(failure.retry_attempt, retry_attempt);
+    assert_eq!(failure.retry_at_unix_ms, retry_at_unix_ms);
     let ladders = ladder_records(&events);
     assert!(ladders.is_empty(), "no ladder: {ladders:?}");
     assert!(run.host.fatal_error().expect("runtime health").is_none());
@@ -298,8 +412,8 @@ fn sched_terminal_1_a_foreground_gate_refusal_commits_its_terminal_and_starts_no
 }
 
 // Row 3: a scheduled run a handset's start gate held (`device_locked`, `planned_stop`) commits its
-// terminal at warning, the Errors view lists it and groups no failure of the run, and it settles as
-// before.
+// terminal at warning, the Errors view lists it and groups no failure of the run, it settles as
+// before, and the routine summary counts it as an interruption, no failure.
 #[test]
 fn sched_terminal_3_a_handset_start_gate_hold_commits_its_terminal_and_is_no_failure_of_its_run() {
     let locked = DeviceStateCode::DeviceLocked.as_str();
@@ -342,6 +456,170 @@ fn sched_terminal_3_a_handset_start_gate_hold_commits_its_terminal_and_is_no_fai
         .find(|row| row.event_id == *terminal.event_id())
         .expect("the terminal is a row of the run's page");
     assert!(row.views.contains(&LedgerView::Errors), "{:?}", row.views);
+    // The routine summary counts the run, by its terminal's code of the class `planned_stop`, as
+    // an interruption, not a failure.
+    assert_eq!(
+        routine_totals(&mut client),
+        (0, 0, 1),
+        "(successes, failures, interruptions)"
+    );
     assert!(run.host.fatal_error().expect("runtime health").is_none());
+    drop(client);
     run.host.close().expect("close host");
+}
+
+/// Row 5's catalog: the fixture catalog's task due at every evaluation (a local interval clock of
+/// 1 ms) and every activity profile's interval 1 ms, so a second dispatch follows the first one's
+/// retry backoff; its failure rule (`on_failure`) is the fixture's.
+fn every_evaluation_sources() -> CatalogSources {
+    let mut sources = policy_sources(1);
+    let mut tasks: serde_json::Value =
+        serde_json::from_slice(&sources.tasks.bytes).expect("fixture tasks");
+    tasks["tasks"][0]["trigger"] = json!({
+        "kind": "clock",
+        "schedule": {"kind": "interval", "clock_source": {"kind": "local"},
+                     "every_ms": 1, "anchor_ms": 0}
+    });
+    sources.tasks.bytes = serde_json::to_vec_pretty(&tasks).expect("task bytes");
+    let mut activity: serde_json::Value =
+        serde_json::from_slice(&sources.activity.bytes).expect("fixture activity");
+    for profile in activity["profiles"]
+        .as_array_mut()
+        .expect("the activity profiles")
+    {
+        profile["minimum_interval_ms"] = json!(1);
+        profile["maximum_interval_ms"] = json!(1);
+    }
+    sources.activity.bytes = serde_json::to_vec_pretty(&activity).expect("activity bytes");
+    sources
+}
+
+/// Row 5: evaluates the catalog at the Runtime clock's reading, admits the dispatch once nothing
+/// holds or waits for the instance, and runs it; the foreground gate refuses its first tap. The run
+/// and the reading it was evaluated and admitted at.
+fn refused_run_now(
+    host: &RuntimeHost,
+    clock: &ManualRuntimeClock,
+    request: &ContainedTaskRequest,
+    seed: u64,
+) -> (RunId, u64) {
+    wait_until("nothing to hold or wait for the instance", || {
+        let (holder, queued) = host
+            .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("instance claims");
+        holder.is_none() && queued.is_empty()
+    });
+    let at = clock.sample().expect("the Runtime clock").unix_ms;
+    let sample_capacity = host.capacity_sampler_for_test().expect("capacity owner");
+    sample_capacity().expect("a capacity sample");
+    let (_, intent, reasons) =
+        evaluated_policy_dispatch_at(host, PolicyTrigger::FactsChanged, at, seed);
+    record_policy_approval(host, &intent);
+    sample_capacity().expect("a capacity sample");
+    let PolicyDispatchAdmission::Granted { context } = host
+        .admit_scheduled_policy_dispatch(&intent, &reasons, &policy_context(host, &intent), request)
+        .expect("policy admission")
+    else {
+        panic!("a granted dispatch at {at}");
+    };
+    let error = host
+        .run_scheduled_contained_task(&context, request)
+        .expect_err("the scheduled run fails");
+    assert!(!error.is_fatal(), "{}", error.code());
+    assert_eq!(error.code(), NOT_FOREGROUND);
+    (context.run_id(), at)
+}
+
+// Row 5: the terminal is no second failure toward a burst. `stability_burst` counts two failures
+// of the instance within ten minutes. The first run the gate refused writes its terminal and the
+// gate's own record, one failure: no burst, no ladder. The second, a minute later, registers the
+// burst: one ladder, started at the stage `stability_warnings` by the item, with the gate's code,
+// its burst from the first run's failure to the second's.
+#[test]
+fn sched_terminal_5_a_gate_refused_run_counts_once_toward_a_burst() {
+    let root = TempDir::new().expect("tempdir");
+    let (host_config, request) = ladder_setup(root.path());
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let host_config = host_config
+        .with_startup_packages(BTreeMap::new())
+        .with_runtime_clock(clock.clone())
+        .with_config_manifest(ladder_manifest(json!({"triggers": [{
+            "id": BURST_RULE,
+            "stages": ["stability_warnings"],
+            "classes": ["stability_warning", "environment_fault"],
+            "count": BURST_COUNT,
+            "window_ms": BURST_WINDOW_MS
+        }]})));
+    let state = home_first();
+    let host = RuntimeHost::start(
+        host_config,
+        Arc::new(FakeProvider::one(
+            POLICY_INSTANCE_ALIAS,
+            instance_id(),
+            Arc::clone(&state),
+        )),
+    )
+    .expect("runtime host");
+    host.activate_policy_catalog(&every_evaluation_sources())
+        .expect("activate the catalog");
+    // Another application in front only once the start let go of the instance, so nothing but the
+    // two runs meets it.
+    wait_until("the start to let go of the instance", || {
+        let (holder, queued) = host
+            .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("instance claims");
+        holder.is_none() && queued.is_empty()
+    });
+    put_another_application_in_front(&state);
+
+    let (first, first_at) = refused_run_now(&host, &clock, &request, 7);
+    let events = all_events(&host);
+    assert_eq!(code_of(terminal_of(&events, first)), Some(NOT_FOREGROUND));
+    let ladders = ladder_records(&events);
+    assert!(ladders.is_empty(), "one run starts no ladder: {ladders:?}");
+    let (holder, queued) = host
+        .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
+        .expect("instance claims");
+    assert_ne!(holder, Some(ClaimKind::Ladder));
+    assert!(!queued.contains(&ClaimKind::Ladder), "{queued:?}");
+
+    clock.advance(BETWEEN_RUNS_MS);
+    let (second, second_at) = refused_run_now(&host, &clock, &request, 8);
+    wait_until_or(
+        "the burst's ladder",
+        || !ladder_records(&all_events(&host)).is_empty(),
+        || format!("ladders: {:?}", ladder_records(&all_events(&host))),
+    );
+    let events = all_events(&host);
+    assert_eq!(code_of(terminal_of(&events, second)), Some(NOT_FOREGROUND));
+    let ladders = ladder_records(&events)
+        .into_iter()
+        .filter(|phase| !matches!(phase, RuntimeLifecyclePhase::RecoveryLadderFinished { .. }))
+        .collect::<Vec<_>>();
+    let [RuntimeLifecyclePhase::RecoveryLadderStarted { trigger, .. }] = ladders.as_slice() else {
+        panic!("one ladder, started: {ladders:?}");
+    };
+    assert_eq!(trigger.stage, RecoveryTriggerStage::StabilityWarnings);
+    assert_eq!(trigger.rule.as_deref(), Some(BURST_RULE));
+    assert_eq!(trigger.failure_code.as_str(), NOT_FOREGROUND);
+    let Some(RecoveryTriggerMatch::WarningBurst {
+        count,
+        window_ms,
+        first_unix_ms,
+        last_unix_ms,
+    }) = trigger.matched.clone()
+    else {
+        panic!("a warning burst: {trigger:?}");
+    };
+    assert_eq!((count, window_ms), (BURST_COUNT, BURST_WINDOW_MS));
+    assert!(
+        (first_at..second_at).contains(&first_unix_ms),
+        "the burst's first failure is the first run's: {first_unix_ms} in [{first_at}, {second_at})"
+    );
+    assert!(
+        last_unix_ms >= second_at,
+        "the burst's last failure is the second run's: {last_unix_ms} >= {second_at}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
 }

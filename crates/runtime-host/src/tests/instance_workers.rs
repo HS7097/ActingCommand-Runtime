@@ -23,6 +23,9 @@ const STARTUP_ALIAS: &str = "startup.instance";
 /// run's first tap, the run committed its terminal and its lease was released; the process ends
 /// before `policy.execution_recorded`.
 const GATE_REFUSED_POINT: &str = "gate_refused_before_policy_execution";
+/// The foreground gate's code, which the row's run ends with and its child's task-stage trigger
+/// item names.
+const GATE_REFUSED_CODE: &str = "application_not_foreground";
 
 pub(super) fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + WAIT;
@@ -2070,6 +2073,18 @@ fn ladder_hand_off_crash_child_process() {
             .expect("instance identifier");
     let (host_config, request) = ladder_setup(&root);
     let point = std::env::var("ACTINGCOMMAND_POLICY_CRASH_POINT").unwrap_or_default();
+    // The coordinator's ruling of 12-09, row 4 (`GATE_REFUSED_POINT`): a task-stage trigger item
+    // names the gate's code, so the run's lease end would hand its key to a ladder were its
+    // terminal a ladder trigger.
+    let host_config = if point == GATE_REFUSED_POINT {
+        host_config.with_config_manifest(super::gate_387_d1c::ladder_manifest(
+            serde_json::json!({"triggers": [
+                {"id": "gate_code_at_task", "stages": ["task"], "codes": [GATE_REFUSED_CODE]}
+            ]}),
+        ))
+    } else {
+        host_config
+    };
     // The #670 test (e), the final review's M-1 and M-2 tests and tests (f) and (g): the
     // child's clock is driven by hand, so the run's lease can expire.
     let lapse_point = match point.as_str() {
@@ -3378,12 +3393,16 @@ fn a_run_with_no_terminal_is_settled_as_interrupted_from_its_run_linked_release(
 /// The coordinator's ruling of 12-09, row 4 (`contracts/policy-suspension.md`, "A failure without
 /// task evidence"): a scheduled run whose first tap the foreground gate refused commits its
 /// terminal (`task.failed`, `application_not_foreground`) and its lease is released; the daemon ends
-/// before `policy.execution_recorded`. The restart writes no further release and settles the run
-/// once from its terminal: a failure of the gate's code and of the class `recoverable`, not an
-/// interrupted settlement; no ladder starts or is suppressed, before the restart or after it.
+/// before `policy.execution_recorded`. The child's configuration names the gate's code in a
+/// task-stage trigger item, and the run's lease end hands its key to no ladder. The restart writes
+/// no further release and settles the run once from its terminal: a failure of the gate's code,
+/// not an interrupted settlement, of the class `recoverable` (original and effective), with the
+/// fixture rule's first retry one backoff after the terminal (a settlement from a terminal at the
+/// start records no failure identity, as every such settlement); no ladder starts or is
+/// suppressed, before the restart or after it.
 #[test]
 fn a_gate_refused_run_is_settled_from_its_terminal_after_a_restart_and_starts_no_ladder() {
-    const GATE_CODE: &str = "application_not_foreground";
+    const GATE_CODE: &str = GATE_REFUSED_CODE;
     let (root, registered) = crash_root();
     let (mut child, marker) = spawn_ladder_crash_child_with(
         root.path(),
@@ -3442,6 +3461,16 @@ fn a_gate_refused_run_is_settled_from_its_terminal_after_a_restart_and_starts_no
         0,
         "{shape}"
     );
+    // The task-stage item names the gate's code: a terminal that were a ladder trigger would have
+    // handed the run's key to a ladder at its lease end, before the checkpoint.
+    assert!(
+        !prefix.iter().any(|event| matches!(
+            event.payload(),
+            EventPayload::Lease(LeasePayload::Transferred(transfer))
+                if transfer.from_lease_id() == lease_id
+        )),
+        "the run's lease end handed its key to no ladder:\n{shape}"
+    );
 
     let host = restart_ladder_host_at(root.path(), registered, POLICY_RESTART_UNIX_MS);
     let events = all_events(&host);
@@ -3455,6 +3484,14 @@ fn a_gate_refused_run_is_settled_from_its_terminal_after_a_restart_and_starts_no
         Some(GATE_CODE),
         "settled from the run's terminal, not as interrupted"
     );
+    let (observed_at_unix_ms, failure) = super::gate_sched_terminal::settlement_of(&events, run_id);
+    assert_eq!(failure.outcome.code().as_str(), GATE_CODE);
+    assert_eq!(failure.effective_class, PolicyFailureClass::Recoverable);
+    let (disposition, retry_attempt, retry_at_unix_ms) =
+        super::gate_sched_terminal::first_retry_by_the_rule(observed_at_unix_ms);
+    assert_eq!(failure.disposition, disposition);
+    assert_eq!(failure.retry_attempt, retry_attempt);
+    assert_eq!(failure.retry_at_unix_ms, retry_at_unix_ms);
     let classes = events
         .iter()
         .filter(|event| event.links().run_id() == Some(&run_id))

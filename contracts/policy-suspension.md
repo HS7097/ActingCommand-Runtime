@@ -162,21 +162,35 @@ evidence) commits its terminal, `task.failed` with that failure's own outcome, b
 direct run's failure commits it with; until 0.12.146 it ended with no terminal. Its settlement reads
 that terminal and records what it recorded without one: the same code, the class `recoverable`,
 the same failure identity (a terminal is no row the identity reads, "Scope and step"), so the same
-backoff and `retry_limit`; the settlement's `runtime.failed` is the lifecycle record of a failure
-whose terminal carries it. The terminal is no ladder trigger: the run's lease end starts no ladder
+backoff and `retry_limit`. The settlement no longer writes a `runtime.failed` diagnostic of its own
+for it: the terminal is this failure's record, and each of its causes not recorded yet gets one
+lifecycle failure record. The terminal is no ladder trigger: the run's lease end starts no ladder
 at the task stage and notes no ladder hold (#503 LADDER-HOLD), whatever `recovery_ladder.triggers`
 lists; direction ① counts the run's failure once, as before
 ([emulator-control.md](emulator-control.md)). No terminal is written, as before, for a failure that
 poisons, a fatal one, a capacity refusal, one that left resources unconfirmed, a stop's, or one
-whose terminal would settle with another class; nor once the run's lease is no longer current by
-the terminal's own check (a lease refusal, a lease the sweep expired) or the run is not in its end
-phase under it: its settlement releases the lease. A run the host starts itself (a startup package,
-a rung, a switch's startup run) is unchanged, and so is a run whose capture summary could not be
-written for another cause than a capacity refusal: it ends with that failure and no terminal.
+whose terminal would settle with another class; nor while the Runtime shuts down; nor once the
+run's lease is no longer current by the terminal's own check (a lease refusal, a lease the sweep
+expired) or the run is not in its end phase under it. Such a run's own lease end releases a lease
+still current, and only a lease already gone gets its release from its settlement. A run the host
+starts itself (a startup package, a rung, a switch's startup run) is unchanged. A run whose capture
+summary could not be written for another cause than a capacity refusal, neither poisoning nor
+fatal, writes no terminal either: its own failure stays the primary one, with the summary's failure
+as its `cleanup` link (as a capacity refusal is kept), and it settles with its own code as it did
+before 0.12.147; a summary failure that poisons or is fatal ends the run as before.
 `run show` and `runs` read such a run `failed` with its code, no longer `interrupted_unterminated`;
 a restart that finds it unsettled settles it once from its terminal, as a failure of its code, the
 rerun rules deciding it as any settled failure, no longer as `policy_settlement_interrupted`; its
 frames are pinned and kept as every failed run's are.
+
+What reads such a run differently since 0.12.147: the routine summary and the daily summary count
+it, as they count every run with a terminal, a failure under its code or an interruption when its
+code's ladder class is `planned_stop` ([runtime-interface.md](runtime-interface.md), the row
+`RoutineSummary`); an agent wake rule of the kind `run_failed` that lists its code wakes for it, a
+scheduled run's as a direct run's ([agent-wake.md](agent-wake.md)); and a Lab diagnosis
+(`actingctl diagnose`, `ac_diagnose`) counts no settlement diagnostic of it in `failures_grouped`,
+one record fewer, while its `runs` row reads `failed` with its code
+([runtime-state-observation.md](runtime-state-observation.md)).
 
 ### Scope and step
 
