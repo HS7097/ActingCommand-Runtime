@@ -1345,7 +1345,15 @@ fn release_hold(
                 Map::new(),
             ));
         };
-        hold::release_own(runtime, &loaded.state_root, command, &reason, &owned)
+        // C3 (the coordinator's ruling of 12-08 on the Lab's gaps): a placement's release, its
+        // items placed and checked, waits for its busy instances within `install.hot.idle_wait_ms`;
+        // one still owed then fails the step, which stays started for `op resume`
+        // (`super::place::release_waiting`).
+        if operation.journal().kind == OperationKind::PackPlace {
+            super::place::release_waiting(operation, n, loaded, &reason, &owned)?
+        } else {
+            hold::release_own(runtime, &loaded.state_root, command, &reason, &owned)
+        }
     } else {
         hold::release(runtime, &loaded.state_root, command, &reason).map(|resumed| {
             hold::OwnRelease {

@@ -1525,6 +1525,19 @@ the rescue face:
   `place`'s failed checks), with `kept: true`, `next` naming the ways out below (and `undo` where it
   applies). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
   `runtime_not_running`, its hold kept: `kept: true`, `next` with `up` when none runs.
+- **A placement's release owed** (C3, the coordinator's ruling of 12-08 on the Lab's gaps). Once
+  `place` has placed its items and its checks passed, its step `release_hold` hands back each
+  instance its hold paused one at a time: an instance whose status shows a lease or a queued
+  request is not asked until it shows neither, and one whose resume the Runtime refuses (a run holds
+  it, `lease_queue_expired` after the Runtime's own wait) is asked again, reading the status every
+  500 ms within `install.hot.idle_wait_ms`. An instance still owed then leaves the operation
+  unfinished, never refused and never `runtime_not_running`: `install_operation_interrupted`, caused
+  by `instances_not_idle` (`hold_reason`, `aliases` and `count` the instances owed, the last refusal
+  below it); the step stays `started` with `unreleased` in its evidence (`op status --operation`
+  shows it), the answer's step `place` names what was placed, checked and handed back, `hold`
+  `kept: true` and `next` `resume` (`op resume <operation>`), which runs the release again. While it
+  is unfinished the watchdog stands aside, as for every unfinished placement. With no Runtime
+  answering the release refuses `runtime_not_running` as before, its hold kept.
 - **A hand-back the Runtime answers by holding the instance again** (Workflow #453 S3, since
   0.12.60; register §1.365; the coordinator's ruling 4 on board #453). From 0.12.60 the Runtime
   answers the resume of an instance whose entry declares `start_paused` and that its start left

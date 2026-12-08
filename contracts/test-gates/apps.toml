@@ -3691,3 +3691,13 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_lab_gaps_b::lab_gaps_b2_a_variant_the_package_holds_no_image_under_fails_member_invalid",
 ]
 incident = ["LAB-GAPS-B"]
+
+# C3 (the coordinator's ruling of 12-08 on the Lab's gaps, C3a to C3c; contracts/install-cli.md, "A placement's release owed"), the rescue module's place on fixture.rs's fake host, fake Runtime and fake clock, a run taking an instance's lease at the first resume asked of it (the status then shows the lease, and a resume is refused lease_queue_expired after the Runtime's 3 s wait of its reconnect's turn): a run that lets the instance go within install.hot.idle_wait_ms: the release asks it once (refused), hands the other instance back, waits while the lease shows and asks again: done, hold kept false, both resumed, the operation ended (t1); a run that holds it past the wait: install_operation_interrupted of install_pack_place, never install_command_refused at the top nor runtime_not_running, caused by install_command_refused instances_not_idle with aliases the instance and hold_reason the hold, lease_queue_expired below it; the step place says placed (three items), checks (none failed) and release (unreleased the instance), hold kept true, next resume op resume of the operation; the instance stays paused; current.json names the operation, its release_hold started with unreleased the instance, op status reads unfinished and that step; once the run let go, op resume hands the pause back and ends the operation done (t2); a refusal before any write (one instance's pause refused twice) ends as before: runtime_stop_failed, the other instance handed back at once (hold kept false), the game root unchanged, every pack_item planned, nothing unfinished (t3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_a_busy_instance_freed_within_the_wait_is_released",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_an_instance_busy_past_the_wait_leaves_the_release_owed_for_op_resume",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_a_refusal_before_any_write_still_hands_the_hold_back",
+]
+incident = ["LAB-GAPS C3"]

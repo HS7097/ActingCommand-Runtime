@@ -237,6 +237,10 @@ mod gate_463_s318;
 // the placed root composes.
 #[cfg(test)]
 mod gate_453_s5b;
+// Test-only: C3 (the coordinator's ruling of 12-08 on the Lab's gaps), the release of a placement's
+// own hold waits for a busy instance and, past its wait, leaves the release owed for `op resume`.
+#[cfg(test)]
+mod gate_place_unpause;
 // Test-only: Workflow #429 RB-1, the plan refuses a target that does not name a subsystem the
 // schedules a start of it would read require.
 #[cfg(test)]
