@@ -592,6 +592,10 @@ impl HostShared {
                 // the instance it resumed (of every instance for the global scope).
                 self.end_entry_blocks_at_resume(scope)
                     .map_err(RequestFailure::poison_without_terminal)?;
+                // SWITCH-ALERT (0.12.147): and the series of failed switches of that instance
+                // (of every instance for the global scope).
+                self.end_switch_failing_at_resume(scope)
+                    .map_err(RequestFailure::poison_without_terminal)?;
                 Ok(resumed)
             }
             // Workflow #317 sc3 (d): a manual reconnect and self-check of a physical instance.

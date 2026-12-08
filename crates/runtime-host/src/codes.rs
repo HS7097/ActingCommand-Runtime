@@ -1939,6 +1939,15 @@ actingcommand_contract::outcome_codes! {
         /// the package the step concerned; the step's failure is its cause).
         ApplicationSwitchFailed => "application_switch_failed": error / none,
         // ---- Workflow #437 MAPP-2a: end
+        // ---- SWITCH-ALERT (`contracts/device-group.md`, "A switch that keeps failing"): begin
+        /// Warning (since 0.12.147). The switch before a run of an instance has failed `count`
+        /// times in a row (`application_switch_failed`, each step's own code of no class
+        /// `planned_stop`) with nothing ending the series, for
+        /// `scheduling.unavailable_probe.attention_after_ms` (`elapsed_ms` from the first,
+        /// `limit_ms`): a person is told once per series (keys `instance_id`, and
+        /// `application_switch_step` and `failure_code` of the latest).
+        InstanceSwitchFailingAwaitingPerson => "instance_switch_failing_awaiting_person": warning / none,
+        // ---- SWITCH-ALERT: end
         // ---- Workflow #437 G1 (`contracts/device-group.md`, "A failure stays where it belongs"): begin
         /// Error. A request of a member of a device group of several that asks for the device (a
         /// client's lease, a Lab operation, a direct run, an input or application command, a
