@@ -1195,6 +1195,14 @@ pub(super) struct FakeRuntime {
     /// default).
     pub(super) instance_ids: RefCell<BTreeMap<String, String>>,
     pub(super) kept_pause_rows: RefCell<Vec<String>>,
+    /// C3 (the coordinator's ruling of 12-08 on the Lab's gaps): by alias, how long (fake ms) a run
+    /// holds the instance's lease from the first resume asked of it (a run that took the instance
+    /// between a placement's checks and its release; none by default), and by alias the fake time
+    /// until which a lease is held. While one is, the status shows `lease_active`, and a resume is
+    /// refused `lease_queue_expired` once the Runtime's wait of its reconnect's turn passed
+    /// (`CONNECTION_PREPARATION_CLAIM_WAIT_MS` on the fake clock), as the Runtime refuses it.
+    pub(super) leased_at_resume: RefCell<BTreeMap<String, u64>>,
+    pub(super) leased_until: RefCell<BTreeMap<String, u64>>,
 }
 
 /// Workflow #513 B1-2: what an apply judged as the Runtime judges it leaves undone, for the checks
@@ -1304,6 +1312,8 @@ impl FakeRuntime {
             unwatches_added: Cell::new(false),
             instance_ids: RefCell::new(BTreeMap::new()),
             kept_pause_rows: RefCell::new(Vec::new()),
+            leased_at_resume: RefCell::new(BTreeMap::new()),
+            leased_until: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -1450,6 +1460,14 @@ impl FakeRuntime {
             .is_some_and(|until| self.clock.get() < *until)
     }
 
+    /// C3: whether a run holds the lease of `alias` now, on the fake clock.
+    fn leased(&self, alias: &str) -> bool {
+        self.leased_until
+            .borrow()
+            .get(alias)
+            .is_some_and(|until| self.clock.get() < *until)
+    }
+
     /// The `StartReport` answer of the running Runtime: every registered instance bound, the
     /// tagged state loaded, an open well within its deadline, nothing dropped or dispatched,
     /// with the members of its build's patch.
@@ -1505,6 +1523,16 @@ fn refused() -> Outcome {
         .timeout_ms(std::time::Duration::from_millis(60_000))
 }
 
+/// C3: the Runtime's refusal of a resume whose reconnect did not get the instance's lease within
+/// its wait, as the module's client receives it.
+fn lease_queue_expired() -> Outcome {
+    Outcome::new(actingcommand_contract::codes::SharedCode::LeaseQueueExpired).timeout_ms(
+        std::time::Duration::from_millis(
+            actingcommand_contract::CONNECTION_PREPARATION_CLAIM_WAIT_MS,
+        ),
+    )
+}
+
 /// #480 PG-2c fix round 2 (item 2): the failure the module's own client takes from a pause of
 /// `alias` that a Runtime answered Completed before the instance was quiet, as it answers a
 /// person's pause (the result of a paused instance and `scheduling_pause_standing`, `paused`,
@@ -1540,6 +1568,9 @@ impl RuntimeLink for FakeRuntime {
         for instance in &mut instances {
             if self.queued(&instance.alias) {
                 instance.queued_requests = 1;
+            }
+            if self.leased(&instance.alias) {
+                instance.lease_active = true;
             }
         }
         let global = self
@@ -1689,6 +1720,22 @@ impl RuntimeLink for FakeRuntime {
     ) -> Result<Resumed, Outcome> {
         if !self.running.get() || self.owner.borrow().epoch != owner_epoch {
             return Err(refused());
+        }
+        // C3: a run takes the instance's lease at the first resume asked of it; while a lease is
+        // held the reconnect's turn does not come within the Runtime's wait.
+        if let Some(lease_ms) = self.leased_at_resume.borrow_mut().remove(alias) {
+            self.leased_until
+                .borrow_mut()
+                .insert(alias.to_owned(), self.clock.get() + lease_ms);
+        }
+        if self.leased(alias) {
+            self.clock.set(
+                self.clock.get() + actingcommand_contract::CONNECTION_PREPARATION_CLAIM_WAIT_MS,
+            );
+            self.calls
+                .borrow_mut()
+                .push(format!("resume {alias} refused"));
+            return Err(lease_queue_expired());
         }
         self.calls.borrow_mut().push(format!("resume {alias}"));
         let mut instances = self.instances.borrow_mut();
