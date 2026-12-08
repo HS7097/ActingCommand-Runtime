@@ -607,7 +607,7 @@ fn sched_terminal_5_a_gate_refused_run_counts_once_toward_a_burst() {
         window_ms,
         first_unix_ms,
         last_unix_ms,
-    }) = trigger.matched.clone()
+    }) = trigger.matched
     else {
         panic!("a warning burst: {trigger:?}");
     };
