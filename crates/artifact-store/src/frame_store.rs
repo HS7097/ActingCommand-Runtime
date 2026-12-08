@@ -2604,6 +2604,115 @@ mod tests {
         assert!(store.entries.iter().all(|entry| entry.retained));
     }
 
+    /// FRAME-PNG (the coordinator's ruling of 12-08, P4): a frame the store encodes itself (raw
+    /// pixels, no PNG of their own) is written to its artifact file, and that file, read back
+    /// verified and decoded as a PNG frame is decoded, gives the frame's size and every pixel.
+    /// The frame (ramps) compresses, so the file's rows are filtered and the read undoes it.
+    #[test]
+    fn frame_png_t1_a_written_frame_reads_back_pixel_for_pixel() {
+        const WIDTH: u32 = 320;
+        const HEIGHT: u32 = 180;
+        let pixels: Vec<u8> = (0..HEIGHT)
+            .flat_map(|y| (0..WIDTH).flat_map(move |x| [x as u8, y as u8, (x ^ y) as u8, 255]))
+            .collect();
+        let temp = TempDir::new().expect("temp");
+        let mut store = roomy_store(temp.path());
+        let written = written_frame_file(&mut store, raw_frame(WIDTH, HEIGHT, pixels.clone()));
+
+        let raw = u64::from(HEIGHT) * (1 + u64::from(WIDTH) * 4);
+        assert!(
+            (written.len() as u64) < raw,
+            "the frame was compressed: {} bytes written of {raw} raw",
+            written.len()
+        );
+        let read = Frame::from_png(written, CaptureBackendName::NemuIpc).expect("the file decodes");
+        assert_eq!((read.width, read.height), (WIDTH, HEIGHT));
+        assert_eq!(read.pixel_format, PixelFormat::Rgba8);
+        assert!(read.pixels == pixels, "every pixel reads back as captured");
+    }
+
+    /// FRAME-PNG (P4): a 1280 x 720 frame of two flat halves is written in under a tenth of its
+    /// rows' raw bytes (a filter byte and 5,120 sample bytes a row), which a PNG of stored
+    /// deflate blocks always exceeds.
+    #[test]
+    fn frame_png_t2_a_frame_of_two_flat_halves_is_written_under_a_tenth_of_its_raw_size() {
+        const WIDTH: u32 = 1280;
+        const HEIGHT: u32 = 720;
+        let pixels: Vec<u8> = (0..HEIGHT)
+            .flat_map(|y| {
+                let colour: [u8; 4] = if y < HEIGHT / 2 {
+                    [40, 90, 160, 255]
+                } else {
+                    [200, 120, 30, 255]
+                };
+                (0..WIDTH).flat_map(move |_| colour)
+            })
+            .collect();
+        let temp = TempDir::new().expect("temp");
+        let mut store = roomy_store(temp.path());
+        let written = written_frame_file(&mut store, raw_frame(WIDTH, HEIGHT, pixels));
+
+        let raw = u64::from(HEIGHT) * (1 + u64::from(WIDTH) * 4);
+        assert!(
+            (written.len() as u64) * 10 < raw,
+            "{} bytes written of {raw} raw",
+            written.len()
+        );
+    }
+
+    /// A store whose budget (1 GiB of a 4 GiB sample) admits a 1280 x 720 RGBA frame's codec
+    /// workspace, about 50 MB, far below its first tier.
+    fn roomy_store(path: &Path) -> FrameStore {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let config = FrameStoreConfig {
+            max_mem_bytes: Some(GIB),
+            os_reserve_bytes: 0,
+            ..Default::default()
+        }
+        .with_memory_sample(MemorySample {
+            total_bytes: 4 * GIB,
+            available_bytes: 4 * GIB,
+        });
+        FrameStore::new(path.join("temp"), config).expect("store")
+    }
+
+    /// A frame of raw RGBA pixels with no PNG of its own, so the store encodes it.
+    fn raw_frame(width: u32, height: u32, pixels: Vec<u8>) -> Frame {
+        Frame::from_pixels(
+            width,
+            height,
+            pixels,
+            PixelFormat::Rgba8,
+            CaptureBackendName::NemuIpc,
+        )
+        .expect("frame")
+    }
+
+    /// Adds `frame` to `store` as its first frame, publishes it to the store's artifact files as
+    /// the Tier2 flush does and reads that file back verified: the written file's bytes.
+    fn written_frame_file(store: &mut FrameStore, frame: Frame) -> Vec<u8> {
+        assert!(frame.original_png.is_none(), "the store encodes the frame");
+        store
+            .add_frame(
+                FrameStoreFrameInput {
+                    frame_index: 1,
+                    file_name: "frame1.png".to_string(),
+                    label: "initial".to_string(),
+                    recognition_state: matched("fixture01/home"),
+                    pinned_reason: None,
+                    frame,
+                },
+                &mut |_candidate| panic!("a frame below every tier is not persisted on admission"),
+            )
+            .expect("add frame");
+        persist_resident_frames(store);
+        assert_eq!(store.entries[0].storage_state, FrameStorageState::Artifact);
+        store.entries[0]
+            .original_png()
+            .expect("the written file, read back verified")
+            .into_owned()
+    }
+
     fn dedup_windows(store: &mut FrameStore) -> usize {
         store
             .drain_events()

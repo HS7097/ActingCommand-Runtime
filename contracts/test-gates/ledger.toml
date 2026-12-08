@@ -1067,3 +1067,12 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_392_rev22::rev22_the_in_memory_indexes_page_carries_an_effect_intents_sampling_when_asked",
 ]
 incident = ["#392"]
+
+# FRAME-PNG (the coordinator's ruling of 12-08, P; contracts/capacity-admission.md, the paragraph of the codec workspace): a frame the store encodes itself is written with real deflate, the codec's fast level with the `Up` filter, instead of stored blocks; its pixels and its readers are unchanged. Through the frame store, a frame of raw RGBA pixels published to its artifact file as the Tier2 flush does: that file, read back verified and decoded as a PNG frame is decoded, gives the frame's size and every pixel, on a ramp frame that compresses, so its rows are filtered (t1); a 1280 x 720 frame of two flat halves is written in under a tenth of its rows' raw bytes (t2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-artifact-store::lib::frame_store::tests::frame_png_t1_a_written_frame_reads_back_pixel_for_pixel",
+    "actingcommand-artifact-store::lib::frame_store::tests::frame_png_t2_a_frame_of_two_flat_halves_is_written_under_a_tenth_of_its_raw_size",
+]
+incident = ["FRAME-PNG"]
