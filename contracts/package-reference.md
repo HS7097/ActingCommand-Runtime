@@ -520,8 +520,10 @@ the root (Workflow #463 V1: no table since); each problem of a refused file is o
 `standard_pack_root_invalid` warning, last, in file order, and the root is checked as without the
 file ([standard-pack-goals.md](standard-pack-goals.md), "Who reads it"). Workflow #463 V1 (since
 0.12.61, register §1.378): before it, the root check of the variables the packages' control
-declarations declare, each problem one `standard_pack_root_invalid` warning naming the package's
-`control.json` ([package-variables.md](package-variables.md), "The root check"). It only
+declarations declare, each problem one `standard_pack_root_invalid` naming the package's
+`control.json` and (since 0.12.145) its `package_id`; since 0.12.145 (D1) the check refuses the
+root with them (a non-zero exit, `details.issues` every one), until 0.12.144 each was a warning
+([package-variables.md](package-variables.md), "Shared names and the root check"). It only
 reads. Every package of the registry is admitted, once, by its directory, with or
 without the navigation files (Workflow #411 A25): a package a root file names first for its
 part, every other package of the registry after them. Its answer is `{status: "checked", root,

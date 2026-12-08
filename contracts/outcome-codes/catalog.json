@@ -10003,6 +10003,9 @@
         },
         "prune_unprobed": {
           "description": "The step prune that ends an update that succeeded removed and set aside nothing because the running processes could not be read (contracts/install-cli.md, \"What an update keeps\"): count of the items it left, the probe's failure is the caused_by link. Entries whose folder is gone are dropped all the same. A note under install_command_done of install_update_apply; the next update tries again. (#503 INST-KEEP, since 0.12.133)"
+        },
+        "check_not_evaluated": {
+          "description": "The Lab's rescue module's place --check ran the checks after a placement over a bundle in place and some of its rows are not_evaluated (contracts/install-cli.md, \"place --check\"): game, count of those rows, names their ids. They prove nothing either way; each row's values say why (the Runtime stopped, the catalog not read, check-config without a digest, no actinglab.exe in tools\\). A note under the command's top, done or post_check_failed; nothing is written. (C2 fix round 1, since 0.12.145)"
         }
       }
     },

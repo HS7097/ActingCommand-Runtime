@@ -656,8 +656,10 @@ fn issue(
 }
 
 /// The refusal of `issues` (never empty): `standard_pack_root_invalid`, its developer message
-/// naming each issue, `details.outcome` the first and `details.issues` every one.
-fn refused(message: &str, issues: &[Outcome]) -> LabError {
+/// naming each issue, `details.outcome` the first and `details.issues` every one. D1 (the
+/// coordinator's ruling of 12-08 on the Lab's gaps): also `standard-pack check`'s refusal of the
+/// root check of variables.
+pub(crate) fn refused(message: &str, issues: &[Outcome]) -> LabError {
     let code = SharedCode::StandardPackRootInvalid;
     let lines = issues
         .iter()

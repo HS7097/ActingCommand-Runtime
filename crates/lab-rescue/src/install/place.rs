@@ -117,6 +117,22 @@
 //! - **A failed check** (fix 1, as Workflow #454 closes the post-start checks), with a Runtime or
 //!   without one, closes its `post_check` step `done` with what it read (`game`, `checks`,
 //!   `failed`) in the write that ends the operation.
+//! - **check-config beside an activation** (C1, the coordinator's ruling of 12-08 on the Lab's
+//!   gaps, second slice, as its fix round 1 settled it): the check-config the row `composition`
+//!   runs for its expected digest reads the ledger and then the State's active pointer without
+//!   the daemon's lock; a generation the Runtime activates between the two reads is read again
+//!   in that check-config's own preview, which answers the new generation. The row knows no code
+//!   of the Runtime's for it: an answer without a digest is judged as any other
+//!   ([`composed_row`], [`undigested_row`]).
+//! - **Only the checks** (C2, the same ruling; `place --check`, `crate::rescue`): the plan of a
+//!   bundle that changes nothing, then the three checks of a placement over the game root as it is
+//!   ([`check_in_place`]): no journal, no hold, no write.
+//! - **The variables of the packs** (D2, the same ruling): the plan holds the variables the zip's
+//!   packs declare to each other and to its `goals.json` by the contract crate's judgement of a
+//!   root's variables ([`check_variables_judged`]): `variable_conflict` and
+//!   `variable_out_of_limits` refuse the placement before anything is held or written;
+//!   `variable_cap_range` is the post check's (`standard-pack check`), whose reading of caps lives
+//!   in the execution kernel.
 //!
 //! Nothing is deleted: every replaced item is kept beside its place, and `undo` puts them back.
 
@@ -138,7 +154,8 @@ use actingcommand_contract::{
     BundleIndex, BundleMaintenance, BundleRevisionNeed, CATALOG_GENERATIONS_DIRECTORY,
     CATALOG_STORE_PATH, CatalogScheduleFacts, InterruptThen, LOADING_PREFIX, LoadingTarget,
     MAX_NOTICE_FILE_BYTES, MaintenanceUse, NavigationRole, NoticeBound, NoticeEntry, NoticeIssue,
-    RESERVED_TABLES_DIRECTORY, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
+    PackageVariable, ProvidedCapability, RESERVED_TABLES_DIRECTORY, RootGoalDocument,
+    RootPackageVariables, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
     STANDARD_PACK_COMPOSITION_RECORD_FILE, STANDARD_PACK_COMPOSITION_RECORD_SCHEMA,
     STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
     STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_DIRECTORY, STANDARD_PACK_LOADING_FILE,
@@ -147,10 +164,11 @@ use actingcommand_contract::{
     StandardPackProblem, StandardPackRegistry, StandardPackRoot, StandardPackRootBytes,
     StandardPackRootIssue, StandardPackSchedule, check_notice_listing, check_notice_pack_ids,
     check_notice_size, check_notice_text, classify_standard_pack_packages,
-    control_declares_variables, notice_relative_path, package_edge_holds,
-    parse_standard_pack_catalog_with, parse_standard_pack_loading, parse_standard_pack_schedule,
-    read_standard_pack_root, standard_pack_maintenance_packages,
-    standard_pack_prerequisite_packages, validate_standard_pack_schedule_references,
+    control_declares_variables, judge_root_variables, notice_relative_path, package_edge_holds,
+    parse_package_variables, parse_standard_pack_catalog_with, parse_standard_pack_goals,
+    parse_standard_pack_loading, parse_standard_pack_schedule, read_standard_pack_root,
+    standard_pack_maintenance_packages, standard_pack_prerequisite_packages,
+    validate_standard_pack_schedule_references,
 };
 use actingcommand_policy::{standard_pack_uncertain_stops, standard_pack_undeclared_outcomes};
 use serde::{Deserialize, Serialize};
@@ -1015,6 +1033,88 @@ fn check_variables_declared<'a>(
     Ok(())
 }
 
+/// D2 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice): the variables the packs
+/// of the bundle `zip` of `game` declare, held to each other and to the zip's `goals.json`
+/// (`goals`, its bytes when the zip carries it) by the contract crate's one judgement of a game
+/// root's variables ([`judge_root_variables`], which `standard-pack check` and the Runtime's
+/// scheduler workbench call), before anything is held or written. Its first problem refuses the
+/// placement: `pack_invalid` caused by `standard_pack_root_invalid` with `path` the pack's
+/// `control.json` below the zip, the problem (`variable_conflict` or `variable_out_of_limits`),
+/// its `json_pointer`, the `game` and the `package_id`. Each pack of the zip's `registry`, in its
+/// order, is read from its `control.json` (its member of `pack_members`) by
+/// [`declared_variables`]; a pack whose declaration does not read counts no variable here (its
+/// admission is the post check's, `standard-pack check`). The fact keys a pack reads its caps from are the execution kernel's
+/// reading, which the rescue module does not link, so no pack counts one here and
+/// `variable_cap_range` is the post check's alone.
+fn check_variables_judged(
+    archive: &mut Archive,
+    zip: &Path,
+    game: &str,
+    registry: &StandardPackRegistry,
+    pack_members: &BTreeMap<String, BTreeMap<String, String>>,
+    goals: Option<&[u8]>,
+) -> Result<(), Outcome> {
+    let mut packages = Vec::new();
+    for package_id in registry.package_ids() {
+        let Some(member) = pack_members
+            .get(package_id)
+            .and_then(|members| members.get(PACK_CONTROL_FILE))
+        else {
+            continue;
+        };
+        let control = archive.read(member)?;
+        if let Some(variables) = declared_variables(&control) {
+            packages.push(RootPackageVariables {
+                package_id: package_id.to_owned(),
+                variables,
+                cap_fact_keys: Vec::new(),
+            });
+        }
+    }
+    if packages.is_empty() {
+        return Ok(());
+    }
+    let read = goals.map(|bytes| parse_standard_pack_goals(bytes, game));
+    let document = match &read {
+        None => RootGoalDocument::Absent,
+        Some(Ok(accepted)) => RootGoalDocument::Accepted(accepted),
+        Some(Err(_)) => RootGoalDocument::Refused,
+    };
+    let judged = judge_root_variables(&packages, document);
+    let Some(found) = judged.checked.issues.first() else {
+        return Ok(());
+    };
+    Err(invalid(zip).caused_by(
+        Outcome::new(SharedCode::StandardPackRootInvalid)
+            .game(game)
+            .path(
+                zip.join(PACKS_DIRECTORY)
+                    .join(&found.package_id)
+                    .join(PACK_CONTROL_FILE),
+            )
+            .standard_pack_problem(found.issue.problem)
+            .json_pointer(found.issue.pointer.clone())
+            .package_id(found.package_id.as_str()),
+    ))
+}
+
+/// D2: the variables a pack's `control.json` (`control`, its bytes, a UTF-8 byte order mark
+/// allowed) declares, read by the contract crate's reader of the member `variables`
+/// ([`parse_package_variables`]) against the capabilities its `provides` declares (none without
+/// it), as admission reads them; `None` when the file is no JSON object, declares no `variables`,
+/// or its `provides` or its `variables` does not read.
+fn declared_variables(control: &[u8]) -> Option<Vec<PackageVariable>> {
+    let document = serde_json::from_slice::<Value>(files::without_bom(control)).ok()?;
+    let declared = document.get("variables")?;
+    let provides = match document.get("provides") {
+        None => Vec::new(),
+        Some(provides) => {
+            serde_json::from_value::<Vec<ProvidedCapability>>(provides.clone()).ok()?
+        }
+    };
+    parse_package_variables(declared, &provides).ok()
+}
+
 /// Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md): the `pack-catalog.json` of the
 /// bundle `zip` of `game` (`catalog`, its bytes), read by the contract crate's reader against the
 /// zip's `registry` and the pools the zip's `schedule.json` (`schedule`, its bytes) declares (none
@@ -1875,6 +1975,17 @@ pub(crate) fn plan(
                 .package_id(pack.package_id.clone())
                 .game(game.clone()));
         }
+    }
+    // D2: the variables the packs declare, held to each other and to the zip's `goals.json`.
+    if let Some(root) = zip_root.as_ref() {
+        check_variables_judged(
+            &mut archive,
+            &zip,
+            &game,
+            &root.registry,
+            &pack_members,
+            bytes_of(STANDARD_PACK_GOALS_FILE),
+        )?;
     }
     let game_root = packs_root(paths, &loaded.config)?.join(&game);
     // A part another run left refuses: nothing here removes it.
@@ -2971,49 +3082,14 @@ pub(crate) fn check_step(
         json!({"items": items.len(), "differ": differ}),
     ));
     // 2. The Tools' `standard-pack check` of the game root.
-    let lab = paths.root.join("tools").join(LAB_PROGRAM);
-    if lab.is_file() {
-        let ran = programs::run(
-            host,
-            &lab,
-            &[
-                "--json",
-                "standard-pack",
-                "check",
-                "--root",
-                intent.game_root.as_str(),
-            ],
-            Deadline::check_config(&loaded.settings),
-        );
-        rows.push(match ran {
-            Ok(ran) if ran.exit_code == Some(0) => {
-                row("standard_pack_check", "pass", json!({"exit": 0}))
-            }
-            Ok(ran) => row(
-                "standard_pack_check",
-                "fail",
-                json!({
-                    "exit": ran.exit_code,
-                    "answer": serde_json::from_slice::<Value>(files::without_bom(&ran.stdout))
-                        .unwrap_or(Value::Null),
-                }),
-            ),
-            Err(failure) => row(
-                "standard_pack_check",
-                "fail",
-                json!({"failure": crate::cli_line::warning(
-                    &failure.onto(super::refusal(command, InstallRefusal::PackInvalid))
-                )}),
-            ),
-        });
-    } else {
-        notes.push(super::caveat(command, InstallCaveat::PackFullCheckSkipped).path(&lab));
-        rows.push(row(
-            "standard_pack_check",
-            "not_evaluated",
-            json!({"path": files::plain(&lab)}),
-        ));
-    }
+    rows.push(standard_pack_check_row(
+        host,
+        &paths,
+        loaded,
+        &intent.game_root,
+        command,
+        notes,
+    ));
     // 3. Workflow #453 S6: an operation begun while no Runtime ran checks the live configuration
     // with the live build's check-config ([`check_config_row`]: its result, and its notes that
     // name the game) and leaves the composition itself not evaluated. Workflow #453 S5b: one begun
@@ -3056,11 +3132,24 @@ pub(crate) fn check_step(
     let mut members = hold_kept(&paths, reason.as_ref(), false);
     members.insert("checks".to_owned(), evidence);
     // Workflow #453 S6: no hold to keep; the items stay placed, and `next` names their `undo`.
-    if cold {
-        members.insert(
-            "next".to_owned(),
-            json!({"undo": ["install", "undo", "--root", paths.plain, "--operation", operation.id()]}),
-        );
+    // The coordinator's ruling of 12-08 on the Lab's gaps, second slice, fix round 1: with a hold
+    // kept, `next` names that `undo` too, beside its `release_hold`: released alone, the instances
+    // would go on over the game root that failed its checks.
+    let undo = json!([
+        "install",
+        "undo",
+        "--root",
+        paths.plain,
+        "--operation",
+        operation.id()
+    ]);
+    match members.get_mut("next") {
+        Some(Value::Object(next)) => {
+            next.insert("undo".to_owned(), undo);
+        }
+        _ => {
+            members.insert("next".to_owned(), json!({ "undo": undo }));
+        }
     }
     Ok(StepEnd::Ends(
         super::refusal(command, InstallRefusal::PostCheckFailed)
@@ -3068,6 +3157,151 @@ pub(crate) fn check_step(
             .game(intent.game),
         members,
     ))
+}
+
+/// The row `standard_pack_check` of the checks after a placement and (C2) of `place --check`: the
+/// Tools' `actinglab.exe --json standard-pack check --root <game_root>`, within
+/// `install.child.check_config_timeout_ms`, passing on its exit code 0 alone and failing with its
+/// exit code and answer, or with the child's failure; without the program in the root's `tools\`,
+/// `not_evaluated` with its path and the caveat `pack_full_check_skipped` in `notes`.
+fn standard_pack_check_row(
+    host: &dyn Host,
+    paths: &Paths,
+    loaded: &Loaded,
+    game_root: &str,
+    command: InstallLocation,
+    notes: &mut Vec<Outcome>,
+) -> Value {
+    let lab = paths.root.join("tools").join(LAB_PROGRAM);
+    if !lab.is_file() {
+        notes.push(super::caveat(command, InstallCaveat::PackFullCheckSkipped).path(&lab));
+        return row(
+            "standard_pack_check",
+            "not_evaluated",
+            json!({"path": files::plain(&lab)}),
+        );
+    }
+    let ran = programs::run(
+        host,
+        &lab,
+        &["--json", "standard-pack", "check", "--root", game_root],
+        Deadline::check_config(&loaded.settings),
+    );
+    match ran {
+        Ok(ran) if ran.exit_code == Some(0) => {
+            row("standard_pack_check", "pass", json!({"exit": 0}))
+        }
+        Ok(ran) => row(
+            "standard_pack_check",
+            "fail",
+            json!({
+                "exit": ran.exit_code,
+                "answer": serde_json::from_slice::<Value>(files::without_bom(&ran.stdout))
+                    .unwrap_or(Value::Null),
+            }),
+        ),
+        Err(failure) => row(
+            "standard_pack_check",
+            "fail",
+            json!({"failure": crate::cli_line::warning(
+                &failure.onto(super::refusal(command, InstallRefusal::PackInvalid))
+            )}),
+        ),
+    }
+}
+
+/// C2 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice): what `place --check`
+/// found of a bundle whose plan changes nothing, its rows as [`check_in_place`] gives them.
+pub(crate) struct InPlace {
+    /// `{game, checks, failed}`, as a `post_check` step records it.
+    pub(crate) evidence: Value,
+    /// How many rows failed.
+    pub(crate) failed: usize,
+    /// The caveats the rows noted (`pack_full_check_skipped`; fix round 1: `check_not_evaluated`
+    /// when a row is `not_evaluated`).
+    pub(crate) notes: Vec<Outcome>,
+}
+
+/// C2: the checks after a placement of the bundle of `placement`, a plan the caller found to change
+/// nothing, run over the game root as it is, with no journal, no hold and no write: `rerun`, which
+/// the plan itself answers (every item unchanged, `differ` empty); `standard_pack_check`
+/// ([`standard_pack_check_row`]); then, with a Runtime `running`, `composition` by
+/// [`composed_row`], the catalog its latest evaluation runs under read now as `catalog_before` (a
+/// read that fails leaves the row `not_evaluated` with the failure), the schedule taken as
+/// unchanged, so no `schedule_changed_rules_unchanged`; without one, as a placement while the
+/// Runtime is stopped checks: `check_config` ([`check_config_row`], the instances the configuration
+/// binds to the game as `bound`) and `composition` `not_evaluated`. Fix round 1: rows
+/// `not_evaluated` are also the caveat `check_not_evaluated` (`game`, `count`, `names` the rows).
+pub(crate) fn check_in_place(
+    host: &dyn Host,
+    paths: &Paths,
+    loaded: &Loaded,
+    placement: &Placement,
+    running: bool,
+) -> InPlace {
+    let mut notes = Vec::new();
+    let game_root = files::plain(&placement.game_root);
+    let mut rows = vec![row(
+        "rerun",
+        "pass",
+        json!({"items": placement.items.len(), "differ": []}),
+    )];
+    rows.push(standard_pack_check_row(
+        host, paths, loaded, &game_root, PLACE, &mut notes,
+    ));
+    if running {
+        rows.push(match host.runtime().catalog_hash(&loaded.state_root) {
+            Ok(catalog_before) => {
+                let intent = CheckIntent {
+                    place: true,
+                    game: placement.game.clone(),
+                    game_root,
+                    schedule_changes: false,
+                    catalog_before,
+                };
+                let checked = live_check_config(host, paths, loaded);
+                composed_row(host, paths, loaded, &intent, PLACE, &checked)
+            }
+            Err(failure) => row(
+                "composition",
+                "not_evaluated",
+                json!({"failure": crate::cli_line::warning(&failure)}),
+            ),
+        });
+    } else {
+        let bound = configured_bound(&loaded.config, &placement.game);
+        let checked = live_check_config(host, paths, loaded);
+        rows.push(check_config_row(&checked, PLACE, &placement.game, &bound));
+        rows.push(row(
+            "composition",
+            "not_evaluated",
+            json!({"runtime": "stopped"}),
+        ));
+    }
+    let ids_of = |result: &str| {
+        rows.iter()
+            .filter(|row| row["result"] == result)
+            .filter_map(|row| row["id"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let failed = ids_of("fail");
+    // C2 fix round 1: rows that prove nothing are said at the top, so a reader of the top alone
+    // does not take them for passed.
+    let unevaluated = ids_of("not_evaluated");
+    if !unevaluated.is_empty() {
+        notes.push(
+            super::caveat(PLACE, InstallCaveat::CheckNotEvaluated)
+                .game(placement.game.clone())
+                .count(unevaluated.len())
+                .names(unevaluated),
+        );
+    }
+    let count = failed.len();
+    InPlace {
+        evidence: json!({"game": placement.game, "checks": rows, "failed": failed}),
+        failed: count,
+        notes,
+    }
 }
 
 /// The row `composition` of the checks after a placement while a Runtime runs: the catalog of the
@@ -3201,7 +3435,9 @@ fn composition_digest(state_root: &Path, catalog_hash: &str) -> Result<Option<St
 /// the hot idle wait, and fails when that wait ends first with the three digests (before the hold,
 /// expected, read). Fix round 1: check-config is run for that digest alone, its result no row of
 /// these checks; a check-config that gives no digest leaves the expected composition unknown
-/// ([`undigested_row`]).
+/// ([`undigested_row`]). C2 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice):
+/// `schedule_changed_rules_unchanged` only when the game's `schedule.json` changed
+/// (`intent.schedule_changes`, always so for a placement's row), never for `place --check`.
 fn composed_row(
     host: &dyn Host,
     paths: &Paths,
@@ -3273,7 +3509,7 @@ fn composed_row(
                 "expected": word,
                 "rules_digest": expected,
             });
-            if unchanged {
+            if unchanged && intent.schedule_changes {
                 values[SCHEDULE_ONLY_MEMBER] = Value::Bool(true);
             }
             break row("composition", "pass", values);

@@ -796,6 +796,10 @@ actingcommand_contract::outcome_vocabulary! {
         PruneItemFailed => "prune_item_failed",
         PruneBuildLinked => "prune_build_linked",
         PruneUnprobed => "prune_unprobed",
+        // C2 fix round 1 (since 0.12.145; contracts/install-cli.md, "`place --check`"): the
+        // rescue module's `place --check` found rows of its checks `not_evaluated` (`game`,
+        // `count`, `names` the rows), which prove nothing. A note of its top.
+        CheckNotEvaluated => "check_not_evaluated",
     }
 }
 

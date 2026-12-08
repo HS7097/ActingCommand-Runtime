@@ -18,11 +18,13 @@
 //!
 //! Workflow #463 V1 (register §1.378; contracts/package-variables.md): `standard-pack check` also
 //! runs the root check of the variables the root's packages declare ([`variable_report`]): each
-//! problem is a `standard_pack_root_invalid` warning naming the package's `control.json`, the root
-//! is checked as before, and the answer lists each variable that applies by its default's origin.
-//! Its fix round 1 judged the packages by the rule of irreversibility over the whole root and
-//! listed a variable of a package that counted as irreversible as not applying, until Workflow
-//! #455 G-SLx (register §1.501), since which such a variable applies as any other.
+//! problem is a `standard_pack_root_invalid` naming the package's `control.json`, and the answer
+//! lists each variable that applies by its default's origin. Its fix round 1 judged the packages
+//! by the rule of irreversibility over the whole root and listed a variable of a package that
+//! counted as irreversible as not applying, until Workflow #455 G-SLx (register §1.501), since
+//! which such a variable applies as any other. D1 (the coordinator's ruling of 12-08 on the Lab's
+//! gaps): the check refuses a root with a problem; until 0.12.144 each problem was a warning and
+//! the root was checked as before.
 //!
 //! Workflow #455 RR1 (register §1.535; contracts/standard-pack-goal-tables.md): the root's
 //! `goal-tables.json` is checked in the same place ([`goal_issues`]): read with the contract
@@ -388,11 +390,13 @@ pub(crate) fn refuse_goals(
 }
 
 /// Workflow #463 V1 (contracts/package-variables.md, "The root check"): what `standard-pack check`
-/// says of the variables the packages of the game root `root` of `game` declare: the warnings,
+/// says of the variables the packages of the game root `root` of `game` declare: the problems,
 /// one `standard_pack_root_invalid` per problem of the contract crate's root check
-/// (`check_root_variables`), each naming the declaring package's `control.json`, in the check's
-/// order; and the provenance listing of the variables that apply, `None` when no package declares
-/// one. `goals` is the root's `goals.json` when it holds one: the names an accepted file uses for
+/// (`check_root_variables`), each naming the declaring package's `control.json` and (since its
+/// fix round 1) `package_id`, in the check's order (D1, the coordinator's ruling of 12-08 on the
+/// Lab's gaps: the check refuses the root with them; until 0.12.144 they were its warnings); and
+/// the provenance listing of the variables that apply, `None` when no package declares one.
+/// `goals` is the root's `goals.json` when it holds one: the names an accepted file uses for
 /// anything but a placement are no variable's (a refused file applies no entry, so it takes none).
 /// Workflow #463 V2 fix round 2: through the contract crate's one judgement of a root's variables
 /// (`judge_root_variables`), which the Runtime's scheduler workbench calls too, with the goal
@@ -429,7 +433,12 @@ pub(crate) fn variable_report(
                 ))
             })?;
         let path = pack_directory(&entry.directory).join(PACKAGE_CONTROL_FILE);
-        warnings.push(root_issue_outcome(game, &path, &found.issue));
+        // The coordinator's ruling of 12-08 on the Lab's gaps, fix round 1: each problem names
+        // the package that declares it, so `standard-pack ready` (S7) puts it on that package's
+        // row and every other package's row on `root_refused` naming it.
+        warnings.push(
+            root_issue_outcome(game, &path, &found.issue).package_id(found.package_id.as_str()),
+        );
     }
     let declares = variables
         .iter()

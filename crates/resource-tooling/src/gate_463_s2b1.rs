@@ -17,11 +17,13 @@
 // - `s2b1_a_refusal_in_the_cases_names_it_and_no_later_stage`: the recording's case fails:
 //   `case_failed` as before, `details.timings` stopped in `cases`, its stages the list up to it,
 //   nothing written;
-// - `s2b1_a_root_check_that_warns_answers_as_the_readiness_function_with_its_own_check`: both
-//   packages declare one variable differently, which the root check warns of at each declaration:
-//   the answer's readiness is the row the readiness function answers with its own root check of the
-//   same game root, the answer's warnings hold the adopted package's whole and count the other's,
-//   and the written set is the pack directory and `schedule.json`;
+// - `s2b1_a_variable_declared_differently_refuses_the_adoption_in_the_root_check` (until D1, the
+//   coordinator's ruling of 12-08 on the Lab's gaps,
+//   `s2b1_a_root_check_that_warns_answers_as_the_readiness_function_with_its_own_check`, which
+//   took the root check's warning of that variable as its warning): both packages declare one
+//   variable differently, which the root check now refuses: the adoption is refused in
+//   `root_check` with its `standard_pack_root_invalid` `variable_conflict`, `details.timings`
+//   stopped there, and nothing is written in the repository;
 // - `s2b1_a_readiness_not_judged_answers_as_the_readiness_function_refuses`: another writer spoils
 //   `bundle.json` as the readiness starts: `readiness_not_judged` carries the refusal the readiness
 //   function answers for that root and the text of it; the same adoption with the readiness judged
@@ -529,15 +531,6 @@ fn stage_names(timings: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The `standard_pack_root_invalid` warnings of `warnings`, each as it serializes.
-fn root_invalid(warnings: &[Outcome]) -> Vec<Value> {
-    warnings
-        .iter()
-        .filter(|warning| warning.code().as_str() == ROOT_INVALID)
-        .map(|warning| serde_json::to_value(warning).expect("the warning serializes"))
-        .collect()
-}
-
 #[test]
 fn s2b1_a_dry_run_and_a_real_run_answer_every_stage_in_order() {
     let fixture = Fixture::new(None);
@@ -634,55 +627,31 @@ fn s2b1_a_refusal_in_the_cases_names_it_and_no_later_stage() {
 }
 
 #[test]
-fn s2b1_a_root_check_that_warns_answers_as_the_readiness_function_with_its_own_check() {
+fn s2b1_a_variable_declared_differently_refuses_the_adoption_in_the_root_check() {
     let fixture = Fixture::new(Some(&json!([switch(false)])));
     let source = package_dir(
         &fixture,
         &package_files(ADOPTED, &provenance(), Some(&json!([switch(true)]))),
     );
-    let answer = adopted(request(&fixture, source, decide(&fixture), false, FIRST));
-
-    // The reference: the readiness function called alone on the same game root, which runs its own
-    // root check of it.
-    let installed = installed_of(&answer);
-    let reference = judge_standard_pack_readiness(&ready_request(&installed))
-        .unwrap_or_else(|error| panic!("the reference readiness: {error}"));
-    let row = reference
-        .packs
-        .iter()
-        .find(|pack| pack.package_id == ADOPTED)
-        .expect("the reference's row of the adopted pack");
+    let machine = Machine::new(AdoptCaseVerdict::Passed, None);
+    let error = standard_pack_adopt(
+        request(&fixture, source, decide(&fixture), false, FIRST),
+        &machine,
+    )
+    .expect_err("D1: the root check refuses the variable the two packages declare differently");
+    assert_eq!(error.code, ROOT_INVALID, "{error}");
+    let details = error.details.clone().unwrap_or(Value::Null);
+    assert_eq!(details["outcome"]["code"], ROOT_INVALID, "{details}");
     assert_eq!(
-        serde_json::to_value(answer.readiness.as_ref().expect("the readiness is judged"))
-            .expect("the readiness serializes"),
-        serde_json::to_value(row).expect("the reference's row serializes")
+        details["outcome"]["values"]["standard_pack_problem"], "variable_conflict",
+        "{details}"
     );
-
-    // The root check warns of the variable at each declaration: the adopted package's warning is in
-    // the answer whole, the other package's counted, as the reference's check gives them.
-    let own = root_invalid(&row.warnings);
-    assert_eq!(own.len(), 1, "{:?}", row.warnings);
-    assert_eq!(root_invalid(&answer.warnings), own, "{:?}", answer.warnings);
-    let others = root_invalid(&reference.warnings).len() - own.len();
-    assert_eq!(others, 1, "{:?}", reference.warnings);
-    assert_eq!(
-        answer
-            .other_packages_warnings
-            .as_ref()
-            .and_then(|counted| counted.counts.get(ROOT_INVALID)),
-        Some(&others),
-        "{:?}",
-        answer.other_packages_warnings
-    );
-
-    // The written set.
-    assert_eq!(answer.written, [ADOPTED_DIRECTORY, "schedule.json"]);
+    let timings = &details["timings"];
+    assert_eq!(timings["stopped_in"], "root_check", "{details}");
+    assert_eq!(stage_names(timings), &STAGES[..9], "{details}");
     assert!(
-        fixture
-            .repo()
-            .join(ADOPTED_DIRECTORY)
-            .join("control.json")
-            .is_file()
+        !fixture.repo().join(ADOPTED_DIRECTORY).exists(),
+        "nothing written: {details}"
     );
 }
 

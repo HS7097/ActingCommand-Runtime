@@ -1729,10 +1729,12 @@ none, and `held` is absent from every other pack's row. S2's own outcome stays
 `warnings` lists the warnings of `standard-pack check` that name it, in the check's order: a
 warning names a pack by its `package_id` value, else by a `path` value that is the pack's
 directory as the registry names it (fix round 2, as the check's refusals are carried) or lies in
-the pack's directory (the root check of the variables names the declaring pack's `control.json`,
-"A variable that does not apply" in [package-variables.md](package-variables.md), and no package
-id). A warning that names no pack (a rule's hint by its `task_id`, a refused `goals.json`) is on
-no pack's row. The answer's `warnings` lists every warning as before, so a pack's warning appears
+the pack's directory (a warning that names a file of the pack and no package id; until 0.12.144
+the root check of the variables was such a warning; since 0.12.145 its problems refuse the root
+and name the declaring package's `package_id`, so S7 is `check_refused` on each declaring pack
+and `root_refused` with `blocking_package_id` on every other, "Shared names and the root check"
+in [package-variables.md](package-variables.md)). A warning that names no pack (a rule's hint by
+its `task_id`, a refused `goals.json`) is on no pack's row. The answer's `warnings` lists every warning as before, so a pack's warning appears
 in both places. A pack no warning names answers no `warnings` member, as a pack without `roles`
 answers none. Every caller of the function answers both members as they are:
 `actinglab standard-pack ready`, the operation table's row `standard-pack ready` (actinglab's own
