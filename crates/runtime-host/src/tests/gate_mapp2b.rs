@@ -40,6 +40,13 @@
 //! cooldown, no ladder). The owner used the emulator by hand and left the application in the
 //! background; every run then met the foreground gate, ended with no terminal and nothing
 //! recovered it.
+//!
+//! SWITCH-LONE fix round 1 (the review's M1, M2, S2 and S4): `switch_lone_5` pins the key renewed
+//! for a startup run that starts the application cold within a run of a fact refresh's deadline,
+//! `switch_lone_6` that a person's direct run of C takes no switch while a scheduled one does,
+//! `switch_lone_7` that a launch and a restart of C never reach the switch; `switch_lone_2` and
+//! `switch_lone_3` also pin the package the switch read, recorded as C's `application.foreground`.
+//! The `mapp2d_*` tests whose switch reads slowly pin the renewal for a member's startup run.
 
 use super::instance_workers::phases;
 use super::*;
@@ -166,6 +173,12 @@ fn sources() -> CatalogSources {
 /// The neutral startup package (an application entry): from any screen its one step restarts
 /// the instance's application, to `home`, which its recognition pack knows by pixel 0.
 fn startup_package(root: &TempDir) -> PathBuf {
+    timed_startup_package(root, 8000)
+}
+
+/// [`startup_package`] with the package's own `timeout_ms` (SWITCH-LONE fix round 1: a startup
+/// run whose application starts cold takes longer than the 8 s the other tests give it).
+fn timed_startup_package(root: &TempDir, timeout_ms: u64) -> PathBuf {
     let space = json!({"width": 16, "height": 9});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
@@ -177,7 +190,7 @@ fn startup_package(root: &TempDir) -> PathBuf {
         "entry_task_id": "task",
         "capture_interval_ms": 10,
         "step_timeout_ms": 600,
-        "timeout_ms": 8000,
+        "timeout_ms": timeout_ms,
         "max_steps": 2
     });
     let task = json!({
@@ -330,8 +343,14 @@ pub(super) struct Bench {
 
 impl Bench {
     fn start(setup: Setup) -> Self {
+        Self::start_with(setup, startup_package)
+    }
+
+    /// [`Self::start`] with the package `package` writes under the fixture's root in place of
+    /// [`startup_package`]'s, every startup package and run request of the fixture.
+    fn start_with(setup: Setup, package: impl FnOnce(&TempDir) -> PathBuf) -> Self {
         let root = TempDir::new().expect("tempdir");
-        let package = startup_package(&root);
+        let package = package(&root);
         let members = [(A, APP_A), (B, APP_B), (C, APP_C), (D, APP_D)];
         let ids = members
             .iter()
@@ -900,6 +919,30 @@ fn startup_scheduled(events: &[PersistedEvent]) -> bool {
     phases(events)
         .iter()
         .any(|(_, phase)| matches!(phase, RuntimeLifecyclePhase::StartupPackageScheduled { .. }))
+}
+
+/// SWITCH-LONE fix round 1 (the review's S2): each `application.foreground` among `events`
+/// recorded for `instance`, in order: its sequence and the package.
+fn foreground_records(events: &[PersistedEvent], instance: InstanceId) -> Vec<(u64, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event.payload() {
+            EventPayload::Runtime(actingcommand_contract::RuntimePayload::FactRecorded(
+                recorded,
+            )) if recorded.record().key == APPLICATION_FOREGROUND_FACT_KEY
+                && matches!(
+                    recorded.record().scope,
+                    RuntimeFactScope::Instance { instance_id } if instance_id == instance
+                ) =>
+            {
+                match &recorded.record().value {
+                    ContractFactValue::String(package) => Some((event.sequence(), package.clone())),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether a member is named `key`, whose value is a time or a place in the ledger: an instant on
@@ -2266,8 +2309,10 @@ fn mapp2b_a_stop_request_in_mid_switch_lets_the_switch_end_and_stops_the_run_at_
 /// The work order's "with real deadlines": B's startup package and B's run both carry the
 /// deadline a configuration gives (1 800 000 ms), and B's run has A in front. B's dispatch is
 /// granted (MAPP-2b's bound refused it) with `D_run + R`, as C's, alone, with the same run. The
-/// switch's front read takes 1 000 000 ms, as a slow device would, so the startup run takes what
-/// is left of the key: its deadline is the granted key's expiry less the reserve. B's run then
+/// switch's front read takes 1 000 000 ms, as a slow device would, so the key has less than the
+/// startup run's lease time left: since SWITCH-LONE fix round 1 (the review's M1) it is renewed
+/// to that time before the startup run, which runs on the renewed key with its whole own deadline
+/// (its deadline that key's expiry less the reserve; before, the granted key's). B's run then
 /// holds a renewed lease that outlasts the granted one, and its deadline is its grant plus its
 /// own response deadline moved on by the switch's time and by nothing else: what an instance
 /// alone's computation gives (C's run on the same host, its grant plus its response deadline)
@@ -2340,14 +2385,27 @@ fn mapp2d_with_real_deadlines_a_member_switches_and_runs_on_its_renewed_lease() 
     );
     let events = bench.events_after(mark);
     let (startup_deadline, startup_key) = admitted(switch_records(&events, bench.id(A)));
-    assert_eq!(
-        startup_key, granted_expiry,
-        "the startup run ran on the granted key"
+    assert!(
+        startup_key > granted_expiry,
+        "SWITCH-LONE fix round 1: the startup run ran on the key renewed for it: \
+         {startup_key} <= {granted_expiry}"
     );
     assert_eq!(
-        startup_deadline,
-        granted_expiry - RESERVE_MS,
-        "the startup run takes what is left of the key"
+        startup_deadline + RESERVE_MS,
+        startup_key,
+        "the startup run has its whole own deadline on the renewed key"
+    );
+    let lease_id = b.lease_token().lease_id();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| {
+                event.event_type() == EventType::LeaseRenewed
+                    && event.links().lease_id() == Some(&lease_id)
+            })
+            .count(),
+        2,
+        "renewed for the startup run, then for B's run"
     );
     let (run_deadline, run_key) = admitted(&bench.run_records(&b));
     assert!(
@@ -2427,19 +2485,21 @@ fn mapp2d_a_member_is_granted_an_instance_alones_lease_and_renews_nothing_withou
     bench.close();
 }
 
-/// The work order's startup run that takes its whole remaining time, and the one for which too
-/// little is left. B's lease is `D_run + R` (600 020 ms), its startup package's deadline `D_s`
-/// (60 000 ms). The switch's front read takes 570 000 ms: what is left of the key is less than
-/// the startup run's own deadline, so its deadline is the key's expiry less the reserve; it
-/// reaches its home, B's lease is renewed after it, and B's run, requested after the renewal,
-/// runs on the renewed lease and settles a success. The read takes 600 000 ms: the key has no
-/// more than the reserve left, too little for the startup run to start at all (its deadline would
-/// not lie after now), so the switch fails at `startup_package`, caused by
-/// `contained_task_deadline_unavailable`, before any stop; the run is settled failed with
-/// `application_switch_failed`, the key is released with no claim left, B's switch cooldown runs,
-/// nothing is renewed and no ladder starts.
+/// The work order's startup run with less than its own deadline left on the key, and the one for
+/// which too little is left. B's lease is `D_run + R` (600 020 ms), its startup package's deadline
+/// `D_s` (60 000 ms). The switch's front read takes 570 000 ms: what is left of the key (30 020 ms)
+/// is less than the startup run's lease time `D_s + R`, so (SWITCH-LONE fix round 1, the review's
+/// M1; before it the startup run took what was left) the run renews its lease to `D_s + R` after
+/// A's stop and before the startup run, which runs on the renewed key with its whole own deadline
+/// (its deadline that key's expiry less the reserve) and reaches its home; B's lease is renewed
+/// again after it, and B's run, requested after that renewal, runs on the renewed lease and
+/// settles a success. The read takes 600 000 ms: the key has no more than the reserve left, too
+/// little for the startup run to start at all (its deadline would not lie after now), so the
+/// switch fails at `startup_package`, caused by `contained_task_deadline_unavailable`, before any
+/// stop; the run is settled failed with `application_switch_failed`, the key is released with no
+/// claim left, B's switch cooldown runs, nothing is renewed and no ladder starts.
 #[test]
-fn mapp2d_the_startup_run_takes_what_is_left_and_too_little_fails_the_switch_at_its_step() {
+fn mapp2d_a_key_short_of_the_startup_run_is_renewed_for_it_and_too_little_fails_the_switch() {
     const LEFT_MS: u64 = 30_000;
     let bench = Bench::standard();
     let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS);
@@ -2452,25 +2512,50 @@ fn mapp2d_the_startup_run_takes_what_is_left_and_too_little_fails_the_switch_at_
     let events = bench.events_after(mark);
     let startup = switch_records(&events, bench.id(A));
     let (startup_deadline, startup_key) = admitted(startup.iter().copied());
-    assert_eq!(startup_key, granted_expiry);
-    assert_eq!(
-        startup_deadline,
-        granted_expiry - RESERVE_MS,
-        "the startup run takes the key's whole remaining time"
+    assert!(
+        startup_key > granted_expiry,
+        "the startup run ran on the key renewed for it: {startup_key} <= {granted_expiry}"
     );
+    assert_eq!(
+        startup_deadline + RESERVE_MS,
+        startup_key,
+        "the startup run has its whole own deadline on the renewed key"
+    );
+    let startup_requested = startup
+        .iter()
+        .find(|event| event.event_type() == EventType::TaskRequested)
+        .map(|event| event.sequence())
+        .expect("B's startup run is requested");
     let startup_completed = startup
         .iter()
         .find(|event| event.event_type() == EventType::TaskCompleted)
         .map(|event| event.sequence())
         .expect("B's startup run reaches its home");
-    let renewed = first_sequence(&events, |event| {
-        event.event_type() == EventType::LeaseRenewed && event.links().lease_id() == Some(&lease_id)
+    let stopped = first_sequence(&events, |event| {
+        event.event_type() == EventType::ApplicationCompleted
+            && event.links().instance_id() == Some(&bench.id(A))
     });
+    let renewals = events
+        .iter()
+        .filter(|event| {
+            event.event_type() == EventType::LeaseRenewed
+                && event.links().lease_id() == Some(&lease_id)
+        })
+        .map(PersistedEvent::sequence)
+        .collect::<Vec<_>>();
     let run = bench.run_records(&context);
     let requested = first_sequence(&run, |event| event.event_type() == EventType::TaskRequested);
+    let [for_startup, for_run] = renewals.as_slice() else {
+        panic!("two renewals of B's lease: {renewals:?}");
+    };
     assert!(
-        startup_completed < renewed && renewed < requested,
-        "renewed after the startup run, before the run: {startup_completed} {renewed} {requested}"
+        stopped < *for_startup && *for_startup < startup_requested,
+        "renewed for the startup run after A's stop and before it: {stopped} {for_startup} \
+         {startup_requested}"
+    );
+    assert!(
+        startup_completed < *for_run && *for_run < requested,
+        "renewed after the startup run, before the run: {startup_completed} {for_run} {requested}"
     );
     let (run_deadline, run_key) = admitted(&run);
     assert!(run_key > granted_expiry, "B's run holds its renewed lease");
@@ -3283,7 +3368,9 @@ fn switch_lone_1_in_front_one_read_and_the_records_of_a_run_without_the_switch()
 /// only command C's device sees), and the run renews its lease after it and before the run's own
 /// records; the run then finds C's home on its first frame and settles a success. The startup
 /// package's scheduling record is C's, under C's run's request; no other device sees a command,
-/// no switch cooldown, no member in front, no ladder.
+/// no switch cooldown, no member in front, no ladder. Fix round 1 (the review's S2): the launcher
+/// the switch read is C's `application.foreground`, recorded once, before the startup package is
+/// scheduled.
 #[test]
 fn switch_lone_2_behind_the_startup_package_runs_first_and_the_run_completes() {
     let bench = Bench::lone_startup();
@@ -3293,6 +3380,23 @@ fn switch_lone_2_behind_the_startup_package_runs_first_and_the_run_completes() {
     let context = bench.grant(&evaluation, TASK_C);
 
     bench.run_and_settle(&context);
+
+    let foreground = foreground_records(&bench.events_after(mark), bench.id(C));
+    assert_eq!(
+        foreground
+            .iter()
+            .map(|(_, package)| package.as_str())
+            .collect::<Vec<_>>(),
+        [LAUNCHER],
+        "the package the switch read, recorded once"
+    );
+    assert_eq!(
+        bench
+            .fact(C, APPLICATION_FOREGROUND_FACT_KEY)
+            .map(|record| record.value),
+        Some(ContractFactValue::String(LAUNCHER.to_owned())),
+        "C's application.foreground"
+    );
 
     assert_eq!(
         bench.actions(C),
@@ -3317,6 +3421,12 @@ fn switch_lone_2_behind_the_startup_package_runs_first_and_the_run_completes() {
         scheduled.links().request_id(),
         requested.links().request_id(),
         "under C's run's request"
+    );
+    assert!(
+        foreground
+            .first()
+            .is_some_and(|(sequence, _)| *sequence < scheduled.sequence()),
+        "the read recorded before the startup package is scheduled: {foreground:?}"
     );
     let renewed = first_sequence(&events, |event| {
         event.event_type() == EventType::LeaseRenewed
@@ -3357,7 +3467,8 @@ fn switch_lone_2_behind_the_startup_package_runs_first_and_the_run_completes() {
 /// `task.requested` of its own), its key is released with no claim of C left, no recovery ladder
 /// starts, and C's switch cooldown runs (the key set to 120 s by the file): at the next
 /// evaluation C's task is not dispatched and waits `dispatch_instance_cooldown` with
-/// `failure_code` `application_switch_failed`, its wake the cooldown's end.
+/// `failure_code` `application_switch_failed`, its wake the cooldown's end. Fix round 1 (the
+/// review's S2): the launcher the switch read is recorded as C's `application.foreground`.
 #[test]
 fn switch_lone_3_a_failed_startup_run_fails_the_switch_cools_down_and_starts_no_ladder() {
     const COOLDOWN_MS: u64 = 120_000;
@@ -3394,6 +3505,14 @@ fn switch_lone_3_a_failed_startup_run_fails_the_switch_cools_down_and_starts_no_
     );
     assert!(startup_scheduled(&events), "C's startup package ran first");
     assert_eq!(
+        foreground_records(&events, bench.id(C))
+            .into_iter()
+            .map(|(_, package)| package)
+            .collect::<Vec<_>>(),
+        [LAUNCHER],
+        "fix round 1 (S2): the ledger keeps what was in front when the startup run failed"
+    );
+    assert_eq!(
         bench.host.instance_claims_for_test(C).expect("claims"),
         (None, Vec::new()),
         "the key is released and no ladder holds or waits for it"
@@ -3427,6 +3546,356 @@ fn switch_lone_3_a_failed_startup_run_fails_the_switch_cools_down_and_starts_no_
         Some(t1 + COOLDOWN_MS),
         "its wake is the cooldown's end"
     );
+    assert!(bench.host.fatal_error().expect("health").is_none());
+    bench.close();
+}
+
+// ---- SWITCH-LONE fix round 1 (the review's M1, M2 and S4; the coordinator's rulings of 12-08).
+
+/// SWITCH-LONE fix round 1 (the review's M1): the first application command that reaches the
+/// fake device takes `start_ms` on the manual Runtime clock, as an application that starts cold on
+/// an emulator does. Nothing else of the fake device changes: its paired open answers that no
+/// paired session is opened (the fake's own backends serve the session, as without it), it
+/// resolves no index and every capture passes.
+struct SlowStart {
+    clock: Arc<ManualRuntimeClock>,
+    start_ms: u64,
+    started: AtomicBool,
+}
+
+impl FakePairedDevice for SlowStart {
+    fn open(
+        &self,
+        _instance_alias: &str,
+        _memory: Option<&actingcommand_device::FrameMemoryBudget>,
+    ) -> DeviceResult<()> {
+        Ok(())
+    }
+
+    fn switch(
+        &self,
+        _instance_alias: &str,
+        _touch: actingcommand_device::TouchBackendChoice,
+        _capture: actingcommand_device::CaptureBackendChoice,
+    ) -> DeviceResult<Option<u32>> {
+        Ok(None)
+    }
+
+    fn resolved_index(&self, _instance_alias: &str) -> Option<u32> {
+        None
+    }
+
+    fn application(&self, _action: ApplicationLifecycleAction) {
+        if !self.started.swap(true, Ordering::AcqRel) {
+            self.clock.advance(self.start_ms);
+        }
+    }
+
+    fn capture(&self) -> DeviceResult<()> {
+        Ok(())
+    }
+}
+
+/// SWITCH-LONE fix round 1, the review's M1 (the coordinator chose (a)): a fact refresh's run
+/// carries the default response deadline, 60 000 ms (its request names its package by location
+/// alone, `RuntimeHost::fact_refresh_request`), so its key holds `60 000 + R`. C, alone, declares a
+/// startup package with the deadline a configuration gives (1 800 000 ms), a launcher is in front,
+/// and C's application takes 90 000 ms to start cold: more than the run's whole key. C's run with a
+/// fact refresh's deadline is granted `60 000 + R`; its switch reads the launcher, renews the key
+/// to the startup run's lease time `D_s + R` before the startup run (the first renewal of the
+/// lease, before the startup package is scheduled), the startup run runs on the renewed key with
+/// its whole own deadline, past the granted key's expiry, starts the application cold and reaches
+/// its home, the run renews its lease again to its own `60 000 + R` (the second renewal, after
+/// the startup run and before the run's request), and the run then finds its home and completes,
+/// settled a success. The switch's time holds the cold start; one command reached C's device (the
+/// startup run's restart); no key expired, no switch cooldown, no ladder. Before the fix the
+/// startup run took what was left of the granted key and failed at its deadline.
+#[test]
+fn switch_lone_5_a_reading_runs_short_key_is_renewed_for_a_cold_start_and_the_run_completes() {
+    const COLD_START_MS: u64 = 90_000;
+    const PACKAGE_TIMEOUT_MS: u64 = 600_000;
+    let bench = Bench::start_with(
+        Setup {
+            startup_deadline_ms: LONGEST_DEADLINE_MS,
+            cooldown_ms: None,
+            lone_startup: true,
+        },
+        |root| timed_startup_package(root, PACKAGE_TIMEOUT_MS),
+    );
+    let reading = ContainedTaskRequest::new(bench.parts.package.to_string_lossy().into_owned())
+        .expect("a request of a fact refresh's shape");
+    let reading_ms = reading.response_deadline_ms();
+    assert_eq!(reading_ms, 60_000, "a fact refresh's deadline");
+    assert!(
+        COLD_START_MS > reading_ms + RESERVE_MS,
+        "the cold start outlasts the run's whole key"
+    );
+    bench.front_until_started(C, LAUNCHER, APP_C);
+    *bench.state(C).paired.lock().expect("fake paired device") = Some(Arc::new(SlowStart {
+        clock: Arc::clone(&bench.parts.clock),
+        start_ms: COLD_START_MS,
+        started: AtomicBool::new(false),
+    }));
+    let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS);
+    let context = bench.grant_with(&evaluation, TASK_C, reading_ms);
+    let lease_id = context.lease_token().lease_id();
+    let granted_expiry = context.lease_token().expires_at_monotonic_ms();
+    assert_eq!(
+        bench.remaining(context.lease_token()),
+        Some(reading_ms + RESERVE_MS),
+        "C's key as granted"
+    );
+    let mark = bench.head();
+
+    let receipt = bench
+        .host
+        .run_scheduled_contained_task(&context, &reading)
+        .unwrap_or_else(|error| panic!("C's run succeeds: {error:?}"));
+    let switch_ms = bench
+        .host
+        .policy_switch_ms_for_test(context.decision_id())
+        .expect("the dispatch clock")
+        .expect("C's switch time");
+    let (execution, _) = bench
+        .host
+        .complete_scheduled_policy_run(&context, &receipt)
+        .expect("C's run settles");
+
+    assert!(
+        matches!(execution.outcome, PolicyExecutionOutcome::Succeeded { .. }),
+        "{:?}",
+        execution.outcome
+    );
+    assert_eq!(
+        bench.actions(C),
+        [ApplicationLifecycleAction::Restart],
+        "the startup run's restart, the one start: C's run, on C's home, sends no command"
+    );
+    assert!(
+        switch_ms >= COLD_START_MS,
+        "the switch holds the startup run's cold start: {switch_ms}"
+    );
+    let events = bench.events_after(mark);
+    let (scheduled, _) = phases(&events)
+        .into_iter()
+        .find(|(_, phase)| matches!(phase, RuntimeLifecyclePhase::StartupPackageScheduled { .. }))
+        .expect("C's startup package is scheduled");
+    let causation = scheduled
+        .links()
+        .causation_id()
+        .copied()
+        .expect("the startup run's causation");
+    let startup = events
+        .iter()
+        .filter(|event| event.links().causation_id() == Some(&causation))
+        .collect::<Vec<_>>();
+    let (startup_deadline, startup_key) = admitted(startup.iter().copied());
+    assert!(
+        startup_deadline > granted_expiry,
+        "the startup run's deadline lies past the granted key's expiry: {startup_deadline} <= \
+         {granted_expiry}"
+    );
+    assert_eq!(
+        startup_deadline + RESERVE_MS,
+        startup_key,
+        "the startup run has its whole own deadline on the renewed key"
+    );
+    let startup_completed = startup
+        .iter()
+        .find(|event| event.event_type() == EventType::TaskCompleted)
+        .map(|event| event.sequence())
+        .expect("C's startup run reaches its home");
+    let renewals = events
+        .iter()
+        .filter(|event| {
+            event.event_type() == EventType::LeaseRenewed
+                && event.links().lease_id() == Some(&lease_id)
+        })
+        .map(PersistedEvent::sequence)
+        .collect::<Vec<_>>();
+    let run = bench.run_records(&context);
+    let requested = first_sequence(&run, |event| event.event_type() == EventType::TaskRequested);
+    let [for_startup, for_run] = renewals.as_slice() else {
+        panic!("two renewals of C's lease: {renewals:?}");
+    };
+    assert!(
+        *for_startup < scheduled.sequence(),
+        "renewed for the startup run before it: {for_startup} {}",
+        scheduled.sequence()
+    );
+    assert!(
+        startup_completed < *for_run && *for_run < requested,
+        "renewed after the startup run, before the run: {startup_completed} {for_run} {requested}"
+    );
+    let (run_deadline, run_key) = admitted(&run);
+    assert!(
+        run_deadline + RESERVE_MS <= run_key,
+        "C's deadline lies inside its renewed key: {run_deadline} {run_key}"
+    );
+    assert!(
+        run.iter()
+            .any(|event| event.event_type() == EventType::TaskCompleted),
+        "C's run completes"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_type() == EventType::LeaseExpired),
+        "no key expired"
+    );
+    assert_eq!(
+        bench
+            .host
+            .switch_cooldown_entries_for_test()
+            .expect("the cooldowns"),
+        0,
+        "no switch cooldown"
+    );
+    assert!(!ladder_started(&events), "no ladder");
+    assert!(bench.host.fatal_error().expect("health").is_none());
+    bench.close();
+}
+
+/// SWITCH-LONE fix round 1, the review's M2 (the coordinator chose "a direct run takes no
+/// switch"): C, alone, declares the startup package and a launcher is in front. A person's direct
+/// run of C (`run start`) takes no switch, as until 0.12.145: no foreground read, no startup
+/// package scheduled, no command on C's device (its task finds C's home on its first frame), the
+/// switch's entry never reached, nothing renewed, no `application.foreground` recorded, no switch
+/// cooldown, and the run completes. On the same fixture, a scheduled run of C then takes the
+/// switch as before: one read, C's startup package scheduled and its restart the one command on
+/// C's device, the switch's entry reached once.
+#[test]
+fn switch_lone_6_a_direct_run_takes_no_switch_and_a_scheduled_run_on_the_same_fixture_does() {
+    let bench = Bench::lone_startup();
+    let reads = bench.count_front_reads(C, LAUNCHER);
+    let holder = IdentifierIssuer::new().expect("identifier issuer");
+    let mark = bench.head();
+
+    let direct = bench.send(
+        RuntimeOperation::run_contained_task(
+            C,
+            holder.mint_holder_id().expect("holder"),
+            bench.request(RUN_DEADLINE_MS),
+        ),
+        146,
+    );
+
+    assert_eq!(direct.state(), RuntimeReceiptState::Completed, "{direct:?}");
+    let events = bench.events_after(mark);
+    assert_eq!(reads.load(Ordering::Acquire), 0, "no foreground read");
+    assert!(
+        bench.actions(C).is_empty(),
+        "no startup run, and C's task, on C's home, sends no command"
+    );
+    assert!(
+        !startup_scheduled(&events),
+        "no startup package is scheduled"
+    );
+    assert_eq!(
+        bench.host.switch_entries_for_test().expect("count"),
+        0,
+        "the switch's entry is never reached"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_type() == EventType::LeaseRenewed),
+        "nothing is renewed"
+    );
+    assert!(
+        foreground_records(&events, bench.id(C)).is_empty(),
+        "no foreground is recorded"
+    );
+    assert_eq!(
+        bench
+            .host
+            .switch_cooldown_entries_for_test()
+            .expect("the cooldowns"),
+        0,
+        "no switch cooldown"
+    );
+
+    let mark = bench.head();
+    let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS + MINUTE_MS);
+    let context = bench.grant(&evaluation, TASK_C);
+    bench.run_and_settle(&context);
+
+    assert_eq!(
+        reads.load(Ordering::Acquire),
+        1,
+        "the scheduled run's one read"
+    );
+    assert_eq!(
+        bench.actions(C),
+        [ApplicationLifecycleAction::Restart],
+        "C's startup run's restart, before C's task"
+    );
+    assert!(
+        startup_scheduled(&bench.events_after(mark)),
+        "C's startup package is scheduled"
+    );
+    assert_eq!(
+        bench.host.switch_entries_for_test().expect("count"),
+        1,
+        "the scheduled run reaches the switch"
+    );
+    for alias in [A, B, D] {
+        assert!(bench.actions(alias).is_empty(), "nothing on {alias}");
+    }
+    assert!(bench.host.fatal_error().expect("health").is_none());
+    bench.close();
+}
+
+/// SWITCH-LONE fix round 1, the review's S4 (a pin the fixture change of the first round lost):
+/// C, alone, declares the startup package and a launcher is in front. A person's
+/// `ApplicationLifecycle` `launch` and `restart` of C never reach the switch (its entry count stays
+/// 0): no foreground read, no startup package scheduled, C's device sees the launch and the
+/// restart and nothing else, and nothing reaches A, B or D.
+#[test]
+fn switch_lone_7_a_launch_of_an_instance_alone_that_declares_a_startup_package_never_switches() {
+    let bench = Bench::lone_startup();
+    let reads = bench.count_front_reads(C, LAUNCHER);
+    let holder = IdentifierIssuer::new().expect("identifier issuer");
+    let mark = bench.head();
+    for (action, connection) in [
+        (ApplicationLifecycleAction::Launch, 147),
+        (ApplicationLifecycleAction::Restart, 148),
+    ] {
+        let receipt = bench.send(
+            RuntimeOperation::ApplicationLifecycle {
+                instance_alias: C.to_owned(),
+                holder_id: *holder.mint_holder_id().expect("holder").transport(),
+                action,
+            },
+            connection,
+        );
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{action:?}: {receipt:?}"
+        );
+    }
+    assert_eq!(
+        bench.host.switch_entries_for_test().expect("count"),
+        0,
+        "the switch's entry count is unchanged"
+    );
+    assert_eq!(reads.load(Ordering::Acquire), 0, "no foreground read");
+    assert_eq!(
+        bench.actions(C),
+        [
+            ApplicationLifecycleAction::Launch,
+            ApplicationLifecycleAction::Restart
+        ],
+        "the person's commands only"
+    );
+    assert!(
+        !startup_scheduled(&bench.events_after(mark)),
+        "no startup package is scheduled"
+    );
+    for alias in [A, B, D] {
+        assert!(bench.actions(alias).is_empty(), "nothing on {alias}");
+    }
     assert!(bench.host.fatal_error().expect("health").is_none());
     bench.close();
 }

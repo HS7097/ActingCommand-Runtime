@@ -342,8 +342,10 @@ impl HostShared {
 
     /// Records `application.foreground` when the observed package differs from the stored
     /// one; an unchanged value appends nothing. Two observations inside one millisecond keep
-    /// the first (`runtime_fact_stale` is not a gate failure).
-    fn record_foreground_application(
+    /// the first (`runtime_fact_stale` is not a gate failure). SWITCH-LONE fix round 1 (the
+    /// review's S2): the switch before a run records the package it read so too, before its
+    /// startup run (`HostShared::switch_application`).
+    pub(super) fn record_foreground_application(
         &self,
         instance_id: InstanceId,
         foreground: &str,

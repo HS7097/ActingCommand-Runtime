@@ -8211,10 +8211,11 @@ impl HostShared {
         // run renews it after the switch's startup run, and from the switch on the run's key is
         // the lease as the scheduler holds it (`HostShared::run_token`): the token the renewal
         // returned, or the granted one when nothing was renewed. Workflow #479 IOS-ENTRY
-        // (0.12.119): an iOS handset alone on its device switches so too, and (SWITCH-LONE,
-        // 0.12.146) any instance alone that declares a startup package
-        // (`HostShared::switches_before_run`).
-        let switches = match self.run_switch_applies(resolved.instance_id()) {
+        // (0.12.119): an iOS handset alone on its device switches so too. SWITCH-LONE fix round 1
+        // (the review's M2; the coordinator's ruling of 12-08): an instance alone that declares a
+        // startup package does not on this path, a person's direct run, as until 0.12.145; it
+        // switches before a scheduled run only (`HostShared::direct_run_switch_applies`).
+        let switches = match self.direct_run_switch_applies(resolved.instance_id()) {
             Ok(switches) => switches,
             Err(error) => {
                 return Err(self.cleanup_composite_failure(
@@ -9339,7 +9340,8 @@ impl HostShared {
         // handset alone on its device switches so too (`HostShared::switches_before_run`): its
         // application not in front, its own startup package brings it there before the run.
         // SWITCH-LONE (0.12.146; the coordinator's ruling of 12-08): so does any instance alone
-        // that declares a startup package, on the same path.
+        // that declares a startup package, on the same path (a fact refresh's run included; a
+        // person's direct run of it does not, fix round 1).
         let switched_token = if self
             .run_switch_applies(token.instance_id())
             .map_err(RequestFailure::poison_without_terminal)?

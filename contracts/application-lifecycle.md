@@ -362,12 +362,15 @@ action's wake ([runtime-config.md](runtime-config.md), "The `idle` section"), th
 before a run of a member of a device group of several or of an iOS handset
 ([device-group.md](device-group.md), "The switch before a run", "An iOS handset alone"), and
 (SWITCH-LONE, since 0.12.146; the coordinator's ruling of 12-08) the switch before a run of any
-instance alone on its device that declares a startup package: before each run the host reads the
-application in front once, and when it is not the instance's own the startup package runs on the
-run's key and the run goes on after it ([device-group.md](device-group.md), "An instance alone that
-declares a startup package"). Seen with 0.12.144: the owner used the emulator by hand and left the
-application in the background, and every scheduled run after that was refused by the foreground
-gate with nothing to bring the application back.
+instance alone on its device that declares a startup package: before each run the policy
+dispatches (a fact refresh's included; a person's direct run takes none) the host reads the
+application in front once, and when it is not the instance's own it records the package read as
+`application.foreground`, runs the startup package on the run's key (renewed first to the startup
+run's own lease time when less is left) and the run goes on after it
+([device-group.md](device-group.md), "An instance alone that declares a startup package"). Seen
+with 0.12.144: the owner used the emulator by hand and left the application in the background,
+and every scheduled run after that was refused by the foreground gate with nothing to bring the
+application back.
 
 The package runs only after ADB is ready: the worker probes the ADB baseline once more
 before admission, and a failed probe is `startup_package_adb_not_ready`
