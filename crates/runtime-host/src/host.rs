@@ -2533,6 +2533,7 @@ impl RuntimeHost {
             direct_run_terminal_release_off_for_test: AtomicBool::new(false),
             start_pause_unapplied: Mutex::new(BTreeSet::new()),
             switch_cooldowns: Mutex::new(BTreeMap::new()),
+            switch_failing: Mutex::new(BTreeMap::new()),
             device_fronts: Mutex::new(BTreeMap::new()),
             recovery_ladders: Mutex::new(BTreeMap::new()),
             ladder_busy_holds: Mutex::new(BTreeMap::new()),
@@ -7988,6 +7989,10 @@ struct HostShared {
     // member of a device group of several whose switch failed, with the Runtime-clock (monotonic)
     // instant its switch cooldown ends. Memory only, never stored: a restart drops it.
     switch_cooldowns: Mutex<BTreeMap<InstanceId, u64>>,
+    // SWITCH-ALERT (`contracts/device-group.md`, "A switch that keeps failing"): each instance
+    // whose switches before a run keep failing, with its series (`switch.rs`). Memory only, never
+    // stored: a restart drops it. A leaf lock.
+    switch_failing: Mutex<BTreeMap<InstanceId, switch::SwitchFailing>>,
     // Workflow #437 ORD-1c (`contracts/device-group.md`, "The member in front"): the member the
     // host holds in front of each device of several, by device key, as the switch's own steps
     // left it (`switch.rs`, `HostShared::note_front`, its one writer). Memory only, never stored: a
@@ -8793,6 +8798,12 @@ fn lease_sweep_loop(shared: Arc<HostShared>) -> RuntimeHostResult<()> {
         // Workflow #490 ENTRY-A: an entry-blocked instance's recovery its ladder's cool-down held
         // back is taken up when the cool-down ends.
         if let Err(error) = shared.take_up_entry_recoveries() {
+            shared.fatal.mark(error.clone().into_fatal())?;
+            return Err(error);
+        }
+        // SWITCH-ALERT (0.12.147): an instance whose switches before a run keep failing is brought
+        // to a person's attention once its series lasted.
+        if let Err(error) = shared.tell_failing_switches() {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);
         }

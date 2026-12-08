@@ -785,6 +785,9 @@ mod gate_479_ios_entry;
 // Workflow #479 IOS-BLACK (since 0.12.135): a startup run's wait goes on across black pictures an
 // iOS handset's capture refuses; a window of them fails it with the wait's own code, their cause.
 mod gate_479_ios_black;
+// SWITCH-ALERT (since 0.12.147): an instance's failed switches before a run in a row tell a person
+// once they have lasted `scheduling.unavailable_probe.attention_after_ms`, once per series.
+mod gate_switch_alert;
 // STORE-FG-2 (0.12.29): a store update package's store tap goes to exactly its allowed store;
 // every other input expects the assigned application.
 mod gate_store_fg2;

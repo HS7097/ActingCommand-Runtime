@@ -612,6 +612,7 @@ impl HostShared {
         lock(&self.stability_counter, at)?.forget_instance(instance_id);
         lock(&self.session_deaths, at)?.remove(&instance_id);
         lock(&self.switch_cooldowns, at)?.remove(&instance_id);
+        lock(&self.switch_failing, at)?.remove(&instance_id);
         lock(&self.device_fronts, at)?.remove(&instance_id);
         lock(&self.start_preparations_held, at)?.remove(&instance_id);
         lock(&self.expired_lease_closes, at)?.retain(|_, owed| {

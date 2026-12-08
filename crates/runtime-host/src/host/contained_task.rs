@@ -12933,6 +12933,12 @@ impl HostShared {
                 .is_some_and(|control| control.is_host_package());
                 self.note_entry_success(token.instance_id(), !host_run)
                     .map_err(RequestFailure::poison_without_terminal)?;
+                // SWITCH-ALERT (0.12.147): a scheduled or a direct run that succeeded ends the
+                // instance's series of failed switches; the host's own runs end none.
+                if !host_run {
+                    self.end_switch_failing(token.instance_id())
+                        .map_err(RequestFailure::poison_without_terminal)?;
+                }
             }
             Ok(terminal_event)
         })();

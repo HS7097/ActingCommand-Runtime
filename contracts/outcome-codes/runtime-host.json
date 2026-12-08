@@ -25369,6 +25369,32 @@
       "common_causes": "Several applications declared on one device (device_group in instances[]), or an iOS handset whose application is not in front (since 0.12.119): the device's ADB query did not answer, the application in front could not be force-stopped, the member's startup package did not reach its home page, the run's key had too little time left for the startup package to start, or the run's lease was lost before its renewal after the startup package.",
       "handling": "Read the step and its cause. For foreground_read, check the emulator's ADB connection. For stop, check the stopped member's application and its records. For startup_package, run the member's startup package by hand and check that it reaches its home page within its response deadline. For lease_renewal, read the lease's records (actingctl status shows the device's holder): the member's application is at its home and the task is tried again after the member's switch cooldown."
     },
+    "instance_switch_failing_awaiting_person": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "instance_id": "required",
+        "elapsed_ms": "required",
+        "limit_ms": "required",
+        "count": "required",
+        "application_switch_step": "required",
+        "failure_code": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.147",
+      "description": "The switch before a run of the instance instance_id has failed count times in a row (SWITCH-ALERT, contracts/device-group.md \"A switch that keeps failing\"): each application_switch_failed of a scheduled or a direct run's switch, at any step, counts, but one whose step's own code is of the ladder class planned_stop (the game's update dialog, a page for a person, a handset's start gate), which neither counts nor ends the series. A switch of the instance that succeeds, a scheduled or a direct run of it that succeeds, a resume of it or the global one (a person's, or a tool's that hands back a pause it set itself; the series ends before the pause is lifted), its removal and a restart end the series. Once the series holds two failures at least and has lasted elapsed_ms from its first, at least scheduling.unavailable_probe.attention_after_ms (limit_ms, the threshold instance_unavailable_awaiting_person reads), a person is told once per series, at a lease sweep tick at which nothing owns the instance: no pause, fence or idle stop, and no wait for a person, the instance's own or another member's of its device (the series' clock runs on meanwhile), as a runtime.failed record under the instance's links, handed to the daemon's log too. application_switch_step and failure_code name the latest failure's step and that step's own code. Nothing else follows: each failed switch still starts the switch cooldown, its run still settles failed, and no recovery ladder starts.",
+      "common_causes": "The instance's application does not come to the front: it closes as it starts, a sign-in prompt, a permission dialog or a store page covers it, the device's ADB connection does not answer the foreground read, or the startup package does not reach its home page.",
+      "handling": "Look at the instance's screen. When the application does not start, restart the application or the emulator with the Runtime's own tools (actingctl, the Lab). The next switch that succeeds, or a run that succeeds, ends the series; a resume of the instance ends it too."
+    },
     "device_held_for_member_close": {
       "category": "error",
       "ladder_class": "none",

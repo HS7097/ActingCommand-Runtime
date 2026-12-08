@@ -68,13 +68,99 @@
 //! person's direct run of an instance alone takes no switch, as until 0.12.145
 //! ([`HostShared::direct_run_switch_applies`]); and the package read in front before a startup run
 //! is recorded as the foreground gate records it (`application.foreground`).
+//!
+//! SWITCH-ALERT (0.12.147; the coordinator's ruling of 12-09; `contracts/device-group.md`, "A
+//! switch that keeps failing"): a failed switch starts no ladder and writes no terminal, so a
+//! switch that fails at every try told nobody. Each instance keeps its failed switches in a row in
+//! memory ([`SwitchFailing`], `HostShared::switch_failing`): when the first failed, how many, the
+//! latest one's step and that step's own code, and whether a person was told. Every
+//! `application_switch_failed` of the switch before a run counts but one whose step's own code is
+//! of the class `planned_stop` (the game's update dialog, a page for a person, a handset's start
+//! gate: each has its own fact and its own word to a person). A switch of the instance that
+//! succeeds, a scheduled or a direct run of it that succeeds, a resume of it or the global one (a
+//! person's, or a tool's that hands back a pause it set itself; ended before the resume lifts the
+//! pause) and its removal end the series; a restart drops it. The lease sweep tells a person once
+//! per series ([`HostShared::tell_failing_switches`], `instance_switch_failing_awaiting_person`)
+//! once it holds two failures and has lasted `scheduling.unavailable_probe.attention_after_ms`
+//! from the first, unless something owns the instance then, as AVAIL-1's attention: a pause, a
+//! fence, an idle stop, or a wait for a person (the instance's own, or another member's of its
+//! device). Nothing else changes: the cooldown, the settlement and the absence of a ladder are as
+//! before.
 
 use super::resource_fence::UnconfirmedResources;
+use super::unavailable_probe::ProbeHold;
 use super::*;
 use crate::codes::{ApplicationSwitchStep, HostCode, HostLocation};
+use crate::failure_identity::identifier_text;
 use actingcommand_contract::IssuedCausationId;
 use actingcommand_contract::codes::ContractCode;
+use actingcommand_contract::outcome::{CodeStr, LadderClass, Outcome};
 use actingcommand_device::DeviceResourceQuiescence;
+use std::collections::btree_map::Entry;
+
+/// SWITCH-ALERT: a series is told once it holds this many failed switches at least (the
+/// coordinator's ruling of 12-09: one failure with no task due after it is no series to tell of).
+const SWITCH_FAILING_TOLD_FROM: u32 = 2;
+
+/// SWITCH-ALERT (`contracts/device-group.md`, "A switch that keeps failing"): one instance's
+/// failed switches in a row, as `HostShared::switch_failing` keeps them (memory only).
+#[derive(Debug, Clone)]
+pub(super) struct SwitchFailing {
+    /// When the first of them failed, on the Runtime clock (Unix time).
+    since_unix_ms: u64,
+    /// How many failed.
+    count: u32,
+    /// The step the latest failed at.
+    step: ApplicationSwitchStep,
+    /// That step's own code (`failure_code` of its `application_switch_failed`).
+    failure_code: CodeStr,
+    /// Whether a person was told (`instance_switch_failing_awaiting_person`), once per series.
+    told: bool,
+}
+
+impl SwitchFailing {
+    /// Whether a person is to be told of the series at `now_unix_ms`: nobody told yet, at least
+    /// [`SWITCH_FAILING_TOLD_FROM`] failures, the first `limit_ms` ago or longer.
+    fn due(&self, now_unix_ms: u64, limit_ms: u64) -> bool {
+        !self.told
+            && self.count >= SWITCH_FAILING_TOLD_FROM
+            && now_unix_ms.saturating_sub(self.since_unix_ms) >= limit_ms
+    }
+}
+
+/// SWITCH-ALERT: the step and the step's own code of `failure` when it counts in its instance's
+/// series of failed switches: an `application_switch_failed` whose step's own code is of no class
+/// `planned_stop`. The class is the embedded catalog's (`ladder_class_of`), never a list of names.
+/// `None` for any other failure (a refusal as itself, an `application_switch_failed` of a planned
+/// stop), which neither counts nor ends a series.
+fn counted_switch_failure(failure: &RuntimeHostError) -> Option<(ApplicationSwitchStep, CodeStr)> {
+    if failure.code() != HostCode::ApplicationSwitchFailed.as_str() {
+        return None;
+    }
+    let outcome = failure.outcome();
+    let step = outcome
+        .value("application_switch_step")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|spelling| {
+            ApplicationSwitchStep::ALL
+                .iter()
+                .copied()
+                .find(|step| step.as_str() == spelling)
+        });
+    let failure_code = outcome
+        .value("failure_code")
+        .and_then(serde_json::Value::as_str)
+        .map(|spelling| Outcome::relayed(spelling).code().clone());
+    // `switch_failed`, the code's one producer, writes both values.
+    debug_assert!(step.is_some() && failure_code.is_some(), "{outcome:?}");
+    let (step, failure_code) = (step?, failure_code?);
+    if actingcommand_runtime_config::ladder_class_of(failure_code.as_str())
+        == Some(LadderClass::PlannedStop)
+    {
+        return None;
+    }
+    Some((step, failure_code))
+}
 
 /// What a member's run still needs on the device's key after the startup run of the switch before
 /// it: the startup run's deadline on the borrowed key leaves it (`HostShared::borrowed_key_admits`
@@ -366,6 +452,10 @@ impl HostShared {
     /// SWITCH-LONE fix round 1 (the review's M1): the startup run may have run on a key renewed
     /// for it ([`Self::renew_for_startup_run`]), so the renewal after it takes the token the
     /// scheduler holds for the lease ([`Self::run_token`]).
+    ///
+    /// SWITCH-ALERT (0.12.147): beside the cooldown, the switch's result goes to the instance's
+    /// series of failed switches ([`Self::note_switch_result`]): a success ends it, a failure that
+    /// counts adds to it.
     pub(super) fn switch_before_run(
         &self,
         links: EventLinksDraft,
@@ -391,7 +481,192 @@ impl HostShared {
         {
             self.start_switch_cooldown(token.instance_id())?;
         }
+        self.note_switch_result(token.instance_id(), &switched)?;
         Ok((took_ms, switched))
+    }
+
+    /// SWITCH-ALERT (`contracts/device-group.md`, "A switch that keeps failing"): the switch
+    /// before a run of `instance_id` ended with `switched`. A success ends the instance's series of
+    /// failed switches; a failure that counts ([`counted_switch_failure`]) adds one to it, or
+    /// begins it now on the Runtime clock, and names the latest step and its code; any other
+    /// failure leaves it as it is. A series told already stays told until something ends it.
+    fn note_switch_result(
+        &self,
+        instance_id: InstanceId,
+        switched: &Result<ApplicationSwitch, RuntimeHostError>,
+    ) -> RuntimeHostResult<()> {
+        let failure = match switched {
+            Ok(_) => return self.end_switch_failing(instance_id),
+            Err(failure) => failure,
+        };
+        let Some((step, failure_code)) = counted_switch_failure(failure) else {
+            return Ok(());
+        };
+        let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let mut failing = lock(&self.switch_failing, HostLocation::SwitchApplication)?;
+        match failing.entry(instance_id) {
+            Entry::Occupied(mut occupied) => {
+                let series = occupied.get_mut();
+                series.count = series.count.saturating_add(1);
+                series.step = step;
+                series.failure_code = failure_code;
+            }
+            Entry::Vacant(vacant) => {
+                vacant.insert(SwitchFailing {
+                    since_unix_ms: now_unix_ms,
+                    count: 1,
+                    step,
+                    failure_code,
+                    told: false,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// SWITCH-ALERT: ends `instance_id`'s series of failed switches, if it has one: its switch
+    /// before a run succeeded ([`Self::note_switch_result`]), or a scheduled or a direct run of it
+    /// succeeded (`HostShared::append_contained_task_terminal`; a run the host starts itself, a
+    /// startup package or a ladder rung's, ends none).
+    pub(super) fn end_switch_failing(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        lock(&self.switch_failing, HostLocation::SwitchApplication)?.remove(&instance_id);
+        Ok(())
+    }
+
+    /// SWITCH-ALERT: a resume of `scope` (a person's, or the one a tool sends to hand back a pause
+    /// it set itself) ends the series of failed switches of the instance it resumes, or of every
+    /// instance for the global scope. Fix round 1: it is called before the resume lifts the pause
+    /// (`requests.rs`, `ResumeScheduling`), so no lease sweep tick between the two finds the
+    /// instance free and its series due; a resume refused after it leaves the series ended (the
+    /// instance stays paused, so no switch of it fails meanwhile, and only a resume ends that
+    /// pause). An alias the registry does not name has no series to end, as
+    /// `HostShared::person_wait_holding_alias` reads it: no failure.
+    pub(super) fn end_switch_failing_at_resume(
+        &self,
+        scope: &actingcommand_contract::SchedulingPauseScope,
+    ) -> RuntimeHostResult<()> {
+        match scope.instance_alias() {
+            Some(instance_alias) => {
+                let instance_id = lock(
+                    &self.registered_instances,
+                    HostLocation::ReadInstanceRegistry,
+                )?
+                .values()
+                .find(|instance| instance.instance_alias == instance_alias)
+                .map(RegisteredInstance::instance_id);
+                match instance_id {
+                    Some(instance_id) => self.end_switch_failing(instance_id),
+                    None => Ok(()),
+                }
+            }
+            None => {
+                lock(&self.switch_failing, HostLocation::SwitchApplication)?.clear();
+                Ok(())
+            }
+        }
+    }
+
+    /// SWITCH-ALERT (`contracts/device-group.md`, "A switch that keeps failing"): the lease
+    /// sweep's step after the entry blocks', for each instance whose switches keep failing: a
+    /// series of at least two failed switches that has lasted
+    /// `scheduling.unavailable_probe.attention_after_ms` from its first, nobody told yet, tells a
+    /// person once (`instance_switch_failing_awaiting_person`), unless something owns the instance
+    /// now (`HostShared::probe_hold`'s `ProbeHold::Owned`, as AVAIL-1's attention): a pause, a
+    /// fence, an idle stop, or a wait for a person (the instance's own, or another member's of
+    /// its device). The series' clock runs on meanwhile, and it is told at the first tick nothing
+    /// owns the instance. A told series stays until something ends it. Fix round 1 (the review's
+    /// S1): with no series kept, the step takes the table's lock once and returns, reading neither
+    /// the clock nor the configuration. Only a failure the Runtime does not survive is returned.
+    pub(super) fn tell_failing_switches(&self) -> RuntimeHostResult<()> {
+        if self.fatal.is_shutdown_requested() {
+            return Ok(());
+        }
+        if lock(&self.switch_failing, HostLocation::SwitchApplication)?.is_empty() {
+            return Ok(());
+        }
+        let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let limit_ms = self.unavailable_probe_config()?.attention_after_ms;
+        let due = lock(&self.switch_failing, HostLocation::SwitchApplication)?
+            .iter()
+            .filter(|(_, series)| series.due(now_unix_ms, limit_ms))
+            .map(|(instance_id, _)| *instance_id)
+            .collect::<Vec<_>>();
+        for instance_id in due {
+            let alias = lock(
+                &self.registered_instances,
+                HostLocation::ReadInstanceRegistry,
+            )?
+            .get(&instance_id)
+            .map(|instance| instance.instance_alias.clone());
+            let Some(alias) = alias else {
+                continue;
+            };
+            if self.probe_hold(instance_id, &alias)? == ProbeHold::Owned {
+                continue;
+            }
+            let told = lock(&self.switch_failing, HostLocation::SwitchApplication)?
+                .get_mut(&instance_id)
+                .filter(|series| series.due(now_unix_ms, limit_ms))
+                .map(|series| {
+                    series.told = true;
+                    series.clone()
+                });
+            if let Some(series) = told {
+                self.record_switch_failing(instance_id, &series, now_unix_ms, limit_ms)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// SWITCH-ALERT: one `instance_switch_failing_awaiting_person` of `instance_id`, whose
+    /// `series` has lasted from its first failure to `now_unix_ms`, `limit_ms` the threshold it
+    /// reached: a warning `runtime.failed` record under the instance's links, handed to the
+    /// daemon's log too.
+    fn record_switch_failing(
+        &self,
+        instance_id: InstanceId,
+        series: &SwitchFailing,
+        now_unix_ms: u64,
+        limit_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        let operation = HostLocation::SwitchApplication;
+        let failure_code = series
+            .failure_code
+            .registered()
+            .unwrap_or_else(|| ContractCode::OutcomeRelayUnregistered.code());
+        let outcome = Outcome::new(HostCode::InstanceSwitchFailingAwaitingPerson)
+            .operation(operation)
+            .instance_id(identifier_text(&instance_id))
+            .elapsed_ms(now_unix_ms.saturating_sub(series.since_unix_ms))
+            .limit_ms(limit_ms)
+            .count(series.count)
+            .application_switch_step(series.step)
+            .failure_code(failure_code);
+        let links = self
+            .events
+            .system_links()?
+            .with_instance_id(self.events.issuer().issue_registered_instance(instance_id));
+        self.append_event_raw(
+            EventSeverity::Warning,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                outcome.clone(),
+                DiagnosticDetailDraft::new(
+                    "application_switch",
+                    operation,
+                    "runtime_host",
+                    operation.as_str(),
+                ),
+                AuditInput::new(),
+            ),
+        )?;
+        self.fatal.report_warning(&outcome);
+        Ok(())
     }
 
     /// Workflow #437 MAPP-2b (`contracts/device-group.md`, "The member's switch cooldown"): the
@@ -1365,6 +1640,31 @@ impl RuntimeHost {
             .get(&member)
             .filter(|until| **until > now)
             .map(|until| until - now))
+    }
+
+    /// SWITCH-ALERT: `alias`'s series of failed switches as the host keeps it (memory only): when
+    /// its first failed (the Runtime clock's Unix time), how many failed, and whether a person was
+    /// told; `None` while it has none.
+    pub(crate) fn switch_failing_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<(u64, u32, bool)>> {
+        let location = crate::codes::test_spellings::TestLocation::SwitchCooldownForTest;
+        let shared = self.shared_ref(location)?;
+        let instance = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        Ok(lock(&shared.switch_failing, location)?
+            .get(&instance)
+            .map(|series| (series.since_unix_ms, series.count, series.told)))
+    }
+
+    /// SWITCH-ALERT: one tick of the series of failed switches at the host clock, as the lease
+    /// sweep runs it (`HostShared::tell_failing_switches`).
+    pub(crate) fn switch_failing_tick_for_test(&self) -> RuntimeHostResult<()> {
+        let location = crate::codes::test_spellings::TestLocation::SwitchCooldownForTest;
+        self.shared_ref(location)?.tell_failing_switches()
     }
 
     /// Workflow #437 MAPP-2b: how many members the host keeps a switch cooldown for, ended ones
