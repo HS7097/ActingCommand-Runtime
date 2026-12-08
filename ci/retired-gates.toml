@@ -2176,3 +2176,11 @@ test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledg
 ruling = "Workflow #392 RM-1 (Runtime 0.12.141; the coordinator's rulings of 12-06, item 7; contracts/component-interfaces.md, the ledger row of revision 13: the optional member smoothed of a template row, declared [3, 13])"
 reason = "Renamed: the name gave the range [3, 12] the build declared at #479 IOS-RUN and #479 TPL-ALLOW, while the test asserts the declaration [3, 13] since Workflow #392 RM-1 (ledger max 13), so the name said a range the build no longer declares."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_13, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 13], the row of revision 11 still says [3, 11], the row of revision 12 [3, 12] and the row of revision 13 [3, 13]."
+
+# host.toml, the row of Workflow #437 MAPP-2b (the lone instance's test; SWITCH-LONE).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2b_the_group_check_is_the_only_entry_and_a_lone_instance_never_takes_it"
+ruling = "SWITCH-LONE (Runtime 0.12.146; the coordinator's ruling of 12-08, A1 and A5; contracts/device-group.md, \"An instance alone that declares a startup package\")"
+reason = "Renamed: the name said that a lone instance never takes the switch and that the group check is its only entry, while since SWITCH-LONE a lone instance that declares a startup package takes it; the test now pins that a lone instance that declares none never takes it, its records, lease, switch time and cooldown table those of a host with the switch off."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2b_a_lone_instance_without_a_startup_package_never_takes_the_switch, in the same host.toml row (#437 MAPP-2b), with the same assertions on C, which declares no startup package, and on B; the lone instance that declares one is the SWITCH-LONE row's."

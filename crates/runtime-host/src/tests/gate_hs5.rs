@@ -1150,7 +1150,10 @@ fn hs5_leased_run_application_entry_without_application() {
 }
 
 // §2 row 5, a scheduled run: the policy's run of the application entry package, the application
-// not running, completes as a person's does; no ladder starts.
+// not running, completes as a person's does; no ladder starts. SWITCH-LONE (0.12.146): the
+// instance declares no startup package (the ladder fixture's is taken off), so its run takes no
+// switch and its own application effect starts the application, as before; an instance alone that
+// declares one has its startup package start it first (`gate_mapp2b`'s `switch_lone_*`).
 #[test]
 fn hs5_scheduled_run_application_entry_without_application() {
     let root = TempDir::new().expect("tempdir");
@@ -1162,7 +1165,7 @@ fn hs5_scheduled_run_application_entry_without_application() {
     );
     let a = Node::new(POLICY_INSTANCE_ALIAS, TouchBackendChoice::NemuIpc, false);
     let host = RuntimeHost::start(
-        host_config,
+        host_config.with_startup_packages(BTreeMap::new()),
         Arc::new(provider(&[&a]).with_device_endpoints()),
     )
     .expect("runtime host");

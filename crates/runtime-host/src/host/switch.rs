@@ -54,6 +54,13 @@
 //! package brings it there before the run, as a member's does, and nothing is stopped. Everything
 //! else here (the stops of other members, a start outside a run, the member in front) stays a
 //! group of several's.
+//!
+//! SWITCH-LONE (0.12.146; the coordinator's ruling of 12-08; `contracts/device-group.md`, "An
+//! instance alone that declares a startup package"): the switch before a run takes every other
+//! instance alone on its device that declares a startup package too (an emulator, an Android
+//! handset), on the iOS handset's path: one foreground read, nothing more with its own application
+//! in front, else its startup package on the run's key and the renewal after it. An instance alone
+//! that declares none never meets the switch.
 
 use super::resource_fence::UnconfirmedResources;
 use super::*;
@@ -116,7 +123,7 @@ pub(super) fn switch_runtime_failure(error: RuntimeHostError) -> RequestFailure 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ApplicationSwitch {
     /// The package the device reported in front through the member's registration; `None` when
-    /// it reported no resumed activity, and for an instance alone on its device, which the switch
+    /// it reported no resumed activity, and for an instance alone on its device that the switch
     /// leaves alone.
     pub front: Option<String>,
     /// The members whose applications the switch stopped, by alias, in the order it stopped them.
@@ -126,8 +133,8 @@ pub struct ApplicationSwitch {
 }
 
 /// `instance_mismatch` at the switch: a key that is not the device's of the member it names, a
-/// member outside the key holder's device group, or an instance alone on its device, which never
-/// takes part in a switch.
+/// member outside the key holder's device group, or an instance alone on its device that takes no
+/// part in a switch.
 pub(super) fn member_mismatch() -> RuntimeHostError {
     RuntimeHostError::request(
         RuntimeErrorCode::InstanceMismatch,
@@ -192,7 +199,8 @@ impl HostShared {
     /// leaves it out, the cooldown) applies to `instance_id`: a member of a device group of
     /// several. An instance alone on its device never meets any of it. Workflow #479 IOS-ENTRY:
     /// the run paths ask [`Self::run_switch_applies`] instead, which takes an iOS handset alone
-    /// too; a start outside a run and a step's own application effect keep this question.
+    /// too (SWITCH-LONE: and an instance alone that declares a startup package); a start outside
+    /// a run and a step's own application effect keep this question.
     pub(super) fn switch_applies(&self, instance_id: InstanceId) -> bool {
         #[cfg(test)]
         if self.switch_off_for_test.load(Ordering::Acquire) {
@@ -217,14 +225,17 @@ impl HostShared {
     /// "The switch before a run"): whether the switch before a run takes part in a run of
     /// `instance_id`: a member of a device group of several, or an iOS handset, alone on its
     /// device too (a group of one), whose application its own startup package brings to the front
-    /// when `acib front` does not answer it in front. Every other instance alone on its device
-    /// never meets the switch. A start outside a run ([`Self::stop_others_before_start`]), the
-    /// stops of other members and the member in front stay a group of several's.
+    /// when `acib front` does not answer it in front. SWITCH-LONE (0.12.146; "An instance alone
+    /// that declares a startup package"): or any other instance alone on its device that declares
+    /// a startup package, on the iOS handset's path. An instance alone that declares none never
+    /// meets the switch. A start outside a run ([`Self::stop_others_before_start`]), the stops of
+    /// other members and the member in front stay a group of several's. The instance table is read
+    /// for an instance alone that is no iOS handset; the start admitted it before any run.
     pub(super) fn switches_before_run(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
-        if self.in_group_of_several(instance_id) {
+        if self.in_group_of_several(instance_id) || self.ios_handset(instance_id)? {
             return Ok(true);
         }
-        self.ios_handset(instance_id)
+        self.has_startup_package(instance_id)
     }
 
     /// Workflow #479 IOS-ENTRY (0.12.119): the run paths' question ([`Self::switches_before_run`]),
@@ -246,7 +257,8 @@ impl HostShared {
     /// startup run.
     ///
     /// 1. An instance alone on its device is left alone: nothing is read, stopped or run. Workflow
-    ///    #479 IOS-ENTRY: but an iOS handset, which has no other member to stop.
+    ///    #479 IOS-ENTRY: but an iOS handset, which has no other member to stop, and (SWITCH-LONE)
+    ///    an instance alone that declares a startup package ([`Self::switches_before_run`]).
     /// 2. The key must still validate as the device's, and the member's application must be
     ///    known; then one foreground read through the member's registration. Its ADB failure is
     ///    handled as the foreground gate's (the member's ADB facts dropped, an unconfirmed
@@ -445,7 +457,8 @@ impl HostShared {
     /// such lease any more (it ended, lapsed or was handed on), the granted token itself, so what
     /// then validates or releases it meets that end as before. An instance alone on its device
     /// never renews: its granted token is returned and nothing is read. Workflow #479 IOS-ENTRY:
-    /// but an iOS handset, whose switch may renew ([`Self::switches_before_run`]).
+    /// but an iOS handset, whose switch may renew ([`Self::switches_before_run`]), and
+    /// (SWITCH-LONE) an instance alone that declares a startup package.
     pub(super) fn run_token(
         &self,
         granted: &LeaseToken,
@@ -480,7 +493,8 @@ impl HostShared {
     ///
     /// Workflow #479 IOS-ENTRY (0.12.119): a run's switch (`startup`) takes an iOS handset alone
     /// on its device too ([`Self::switches_before_run`]), which has no other member to stop and
-    /// no member in front to note; a start outside a run stays a group of several's.
+    /// no member in front to note; so does (SWITCH-LONE) an instance alone that declares a startup
+    /// package. A start outside a run stays a group of several's.
     fn switch_front(
         &self,
         links: EventLinksDraft,
@@ -975,8 +989,9 @@ impl RuntimeHost {
     /// on the key after the switch. Workflow #437 MAPP-2b: the run paths call the switch inside
     /// the host (`HostShared::switch_before_run`); this entry stays for a caller that holds a
     /// member's key itself. An instance alone on its device is left alone (an empty
-    /// [`ApplicationSwitch`]), but an iOS handset (Workflow #479 IOS-ENTRY). `Ok(Err)` is the
-    /// switch's failure, `application_switch_failed` with its step; `Err` a Runtime-level failure.
+    /// [`ApplicationSwitch`]), but an iOS handset (Workflow #479 IOS-ENTRY) and an instance alone
+    /// that declares a startup package (SWITCH-LONE). `Ok(Err)` is the switch's failure,
+    /// `application_switch_failed` with its step; `Err` a Runtime-level failure.
     pub fn switch_application(
         &self,
         request: &RuntimeRequest,
@@ -1320,8 +1335,8 @@ impl RuntimeHost {
     }
 
     /// Workflow #479 IOS-ENTRY: whether the switch before a run takes part in a run of `alias`
-    /// (`HostShared::switches_before_run`): a member of a device group of several, or an iOS
-    /// handset.
+    /// (`HostShared::switches_before_run`): a member of a device group of several, an iOS
+    /// handset, or (SWITCH-LONE) an instance alone that declares a startup package.
     pub(crate) fn switches_before_run_for_test(&self, alias: &str) -> RuntimeHostResult<bool> {
         let location = crate::codes::test_spellings::TestLocation::SwitchEntriesForTest;
         let shared = self.shared_ref(location)?;

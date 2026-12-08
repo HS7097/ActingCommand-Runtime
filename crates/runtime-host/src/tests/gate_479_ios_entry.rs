@@ -745,6 +745,9 @@ fn ios_entry_h7_any_other_instance_or_refusal_ends_its_run_as_before() {
 
 /// The work order's result 4 for result 1: of the instances alone on their device, the switch
 /// before a run takes only an iOS handset; an emulator and an Android handset never meet it.
+/// SWITCH-LONE (0.12.146): none of the three declares a startup package here; an emulator or an
+/// Android handset alone that declares one takes the switch too (`gate_mapp2b`'s
+/// `switch_lone_*`).
 #[test]
 fn ios_entry_h8_the_switch_takes_an_ios_handset_alone_and_no_other_instance_alone() {
     let root = TempDir::new().expect("tempdir");

@@ -208,7 +208,9 @@ data is migrated. It holds because:
   today's keys and values ("One queue, one worker, one lease per device").
 - The new reason (`device_group_waiting`), the switch and its cooldown exist only when another
   member has the device, which a group of one never has (since Workflow #479 IOS-ENTRY, 0.12.119,
-  but the switch and its cooldown of an iOS handset, "An iOS handset alone" below). The group
+  but the switch and its cooldown of an iOS handset, "An iOS handset alone" below; since
+  SWITCH-LONE, 0.12.146, those of an instance alone that declares a startup package, "An instance
+  alone that declares a startup package" below). The group
   rules of the form apply only to a group of several, but the name's (`name_invalid`), which a
   file without `device_group` never meets.
 - No record type, payload member, phase word, fact key, tag or closed vocabulary of the ledger is
@@ -228,7 +230,8 @@ There are three exceptions:
   it is a row of the manifest and of the program fact `config.parameters.scheduling` on every
   root, with its default ([runtime-config.md](runtime-config.md), "The `scheduling` section").
   Nothing a group of one does reads it, but an iOS handset's failed switch (since 0.12.119, "An
-  iOS handset alone" below);
+  iOS handset alone" below) and the failed switch of an instance alone that declares a startup
+  package (since 0.12.146, "An instance alone that declares a startup package" below);
 - the defaults file's ladder profile `without_emulator_restart` (MAPP-1, "The configuration
   form"), a member of the default of `recovery_ladder.profiles`. On a root whose file and
   instructions leave that key at its default (a profile set the file names replaces the default
@@ -298,7 +301,9 @@ whether its entry names a `device_group` alone or none (`HostShared::switches_be
   ("The member in front"), a person's `ApplicationLifecycle` start and the ladder's application
   restart rung stop nothing first ("Where the switch runs"), and the device map handed to the
   evaluator names no such device. Every other instance alone on its device (an emulator, an Android
-  handset) never meets the switch, its records and its bytes as before.
+  handset) meets the switch only when it declares a startup package (since 0.12.146, "An instance
+  alone that declares a startup package" below); one that declares none never meets it, its
+  records and its bytes as before.
 - **A known boundary** (the coordinator's question, read in the code; no mechanism is added in this
   slice). When such a handset's application never comes to the front (the phone locked, the
   application closing as it starts), each try is one failed switch per cooldown and per pair's
@@ -313,6 +318,39 @@ whether its entry names a `device_group` alone or none (`HostShared::switches_be
   keep failing"). No ladder climbs (so no `instance_entry_blocked_recovery_failed`), PACE never sets
   such a pair aside while nothing else succeeds on the instance, and only a rule's own `on_failure`
   pauses a task (one whose `escalation_threshold` is 1, at its first failure, as for any failure).
+
+**An instance alone that declares a startup package (SWITCH-LONE, since 0.12.146; the
+coordinator's ruling of 12-08).** Until 0.12.145 every instance alone on its device but an iOS
+handset never met the switch. Seen on an emulator with 0.12.144: the owner used the emulator by
+hand and left the application in the background. Every scheduled run after that was refused by
+the foreground gate at its first input (`application_not_foreground`), ended with no terminal, so
+no ladder and no entry block saw it, and nothing brought the application back: the host runs the
+startup package by itself after an emulator start, at the idle action's wake and in a switch only,
+and a resume reconnects the backend alone. From 0.12.146 the switch before a run, and only it, takes
+every instance alone on its device that declares a startup package (an emulator, an Android
+handset), on the iOS handset's path above, nothing written anew (`HostShared::switches_before_run`):
+
+- **Its read decides.** One foreground read on the run's key, the foreground gate's own query
+  (step 1). The instance's own application in front: nothing more, no record and no renewal; the
+  read's time is the switch's. Anything else (another package, no resumed activity): its startup
+  package runs on the run's key, nothing being stopped first, the run renews its lease, and only
+  then does the run take its own first frame. A failed switch is a member's, as for the iOS
+  handset: `application_switch_failed` at its step, the run settled failed before its request
+  lifecycle, no ladder, the instance's candidates held for
+  `scheduling.device_group.switch_failure_cooldown_ms`; a startup run ending on the update dialog
+  or on a page for a person fails it at `startup_package` with that code, and the instance's fact
+  holds the instance.
+- **An instance alone that declares none** never meets the switch: its records, its bytes, its
+  lease and the cooldown table are as before (the MAPP-2b gate test pins it).
+- **The idle action's wake** already runs the startup package on its own claim before any run of
+  the instance (`close_app`, `stop_emulator`); the run's switch then reads the application in
+  front and runs nothing more, so the package runs once.
+- **Known, not changed.** A person who uses another application on the device without pausing the
+  instance has it covered by the instance's application at the next run's switch: pause the
+  instance to use the device by hand. An application store updating the application while the
+  Runtime does not know it (`health.application.update_required` not set) has the startup package
+  launch the application over the store; not verified on a device. No code, no configuration key
+  and no interface revision is added.
 
 ## Derived, never stored (MAPP-1: the map, the scheduler and the evaluator; MAPP-1b: the workers and the guards)
 
@@ -550,8 +588,10 @@ and every caller begins from a member of a group of several (`HostShared::switch
 them; since Workflow #479 G7 (0.12.116) a root reaches them with a group of handsets bound to one
 iOS device ("The configuration form"). Since Workflow #479 IOS-ENTRY (0.12.119) a run's switch,
 and nothing else of it, also begins from an iOS handset alone on its device
-(`HostShared::switches_before_run`; "A group of one is today", "An iOS handset alone"). Any other
-instance alone on its device keeps its path unchanged because the run path's existing
+(`HostShared::switches_before_run`; "A group of one is today", "An iOS handset alone"), and since
+SWITCH-LONE (0.12.146) from any instance alone that declares a startup package ("An instance alone
+that declares a startup package"). An instance alone on its device that declares none keeps its
+path unchanged because the run path's existing
 gates (the ED-2 gate among them) pass unchanged and because the slice's only entry is that
 group-of-several check; the MAPP-2b gate test pins that the entry is never taken (no device step
 of the switch, the lease `D_run + R`, a switch time of 0 for the settlement, no cooldown entry)
@@ -724,7 +764,8 @@ on which the entry is switched off.
    - **When nothing is renewed.** With the member's own package in front (no startup run) and for
      an instance alone on its device, nothing is renewed and the granted token is the run's
      throughout (`run_token` returns it; for an instance alone it reads nothing; since 0.12.119 an
-     iOS handset alone is read as a member, its switch renewing after a startup run). So a member
+     iOS handset alone, and since 0.12.146 an instance alone that declares a startup package, is
+     read as a member, its switch renewing after a startup run). So a member
      already in front pays for its switch's one foreground read out of its run's own deadline:
      the deadline, moved on by the switch's time, is computed again from the granted lease and the
      earlier is kept, which is the granted lease's (the grant plus `D_run`, as an instance
@@ -758,8 +799,9 @@ and, MAPP-2d, the renewal included, on the Runtime clock) is taken out of the ru
   `task.<task id>.last_duration_ms` fact and the budget comparison (with a factor segment above
   1000, the budget time less that segment's reduction), are the run's own. The record's
   `observed_at_unix_ms` stays the instant the run ended. A settlement after a restart measures the
-  run from its own request, after the switch, as before. A run with no switch (every instance alone
-  on its device) subtracts 0, so its runtime, its sample and its verdict are what they were.
+  run from its own request, after the switch, as before. A run with no switch (an instance alone
+  on its device that takes none) subtracts 0, so its runtime, its sample and its verdict are what
+  they were.
 - **Nothing else.** No sample of the switch's time is kept, no default switch time and no key for
   it exist, and the quiet-hours horizon is not changed.
 
@@ -918,8 +960,10 @@ position 2 of [scheduling-blackout.md](scheduling-blackout.md), "Order of the de
   has no configuration of its own beyond its members' `device_group` ("The configuration form"),
   and the section's nearest failure wait, `scheduling.fact_refresh.failure_backoff_ms`, has none
   either. Until 0.12.118 a group of one never made a switch, so it never met the key; since
-  Workflow #479 IOS-ENTRY (0.12.119) an iOS handset alone on its device does, and its failed
-  switch starts this cooldown as a member's ("A group of one is today", "An iOS handset alone").
+  Workflow #479 IOS-ENTRY (0.12.119) an iOS handset alone on its device does, and since
+  SWITCH-LONE (0.12.146) an instance alone that declares a startup package, and its failed
+  switch starts this cooldown as a member's ("A group of one is today", "An iOS handset alone",
+  "An instance alone that declares a startup package").
 
 ## The member in front (ORD-1c, built in Runtime 0.12.60)
 
@@ -1002,8 +1046,9 @@ Past a limit nothing is written: no record, no held-set rule, no code.
 **A device of one.** The host names only devices of several, so on a host without one the map is
 handed to the evaluator alone, exactly as before ORD-1c, the policy host stages no wait and the
 switch writes nothing here: a group of one never reaches it, but an iOS handset's run since
-0.12.119, whose switch notes no member in front ("A group of one is today", "An iOS handset
-alone").
+0.12.119 and the run of an instance alone that declares a startup package since 0.12.146, whose
+switch notes no member in front ("A group of one is today", "An iOS handset alone", "An instance
+alone that declares a startup package").
 
 ## Identity on the device (MAPP, not built yet)
 

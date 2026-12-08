@@ -5,8 +5,10 @@
 //! failed switch and the member's switch cooldown, through the host.
 //!
 //! Three fixture instances A, B and D are one device group of several (`device.one`) and C is
-//! alone on its own device; each has its own application and the neutral startup package, whose
-//! one step restarts the application and whose home is the fake device's first frame. Every run
+//! alone on its own device; each has its own application, and A, B and D the neutral startup
+//! package, whose one step restarts the application and whose home is the fake device's first
+//! frame. C declares no startup package, but in the SWITCH-LONE tests, whose setup gives it the
+//! same one (`Setup::lone_startup`). Every run
 //! here runs that package as its task too, and the fake device's frame shows that home throughout.
 //! A run the host starts itself (the switch's startup run) begins with the package's restart,
 //! before any capture (`run_host_package`, R24); a task's run (a policy run, a direct run) takes
@@ -28,6 +30,16 @@
 //! and the reserve, with the token the renewal returns, and every later step of the run, its
 //! failed settlement's release included, uses that token. The tests named `mapp2d_*` pin it,
 //! with the request deadlines a configuration gives (1 800 000 ms) where the work order asks.
+//!
+//! SWITCH-LONE (0.12.146; the coordinator's ruling of 12-08; `contracts/device-group.md`, "An
+//! instance alone that declares a startup package"): the switch before a run takes C, alone on its
+//! device, once C declares a startup package, on the iOS handset's path. The tests named
+//! `switch_lone_*` pin it on the policy path: C's own application in front (one read, and the
+//! run's records those of a host with the switch off), behind (C's startup package first, the
+//! renewal, the run completed), and a startup run that fails (`application_switch_failed`, the
+//! cooldown, no ladder). The owner used the emulator by hand and left the application in the
+//! background; every run then met the foreground gate, ended with no terminal and nothing
+//! recovered it.
 
 use super::instance_workers::phases;
 use super::*;
@@ -240,6 +252,8 @@ fn cooldown_manifest(cooldown_ms: u64) -> RuntimeConfigManifest {
 struct Setup {
     startup_deadline_ms: u64,
     cooldown_ms: Option<u64>,
+    /// SWITCH-LONE: whether C, alone on its device, declares the startup package too.
+    lone_startup: bool,
 }
 
 /// Everything a host of the fixture is started from, kept so a restart starts the same one.
@@ -256,8 +270,8 @@ struct Parts {
 
 impl Parts {
     /// A host whose instances A, B and D are the device group `GROUP` and C is alone, each with
-    /// its own application and the startup package, on the manual Runtime clock, the catalog of
-    /// [`sources`] active.
+    /// its own application, A, B and D (and C with `Setup::lone_startup`) with the startup
+    /// package, on the manual Runtime clock, the catalog of [`sources`] active.
     fn start_host(&self) -> RuntimeHost {
         let ids = &self.ids;
         let device = ids[A].min(ids[B]).min(ids[D]);
@@ -283,6 +297,7 @@ impl Parts {
             .with_startup_packages(
                 [A, B, C, D]
                     .into_iter()
+                    .filter(|alias| self.setup.lone_startup || *alias != C)
                     .map(|alias| (alias.to_owned(), startup.clone()))
                     .collect(),
             )
@@ -386,6 +401,16 @@ impl Bench {
         Self::start(Setup {
             startup_deadline_ms: STARTUP_DEADLINE_MS,
             cooldown_ms: None,
+            lone_startup: false,
+        })
+    }
+
+    /// SWITCH-LONE: [`Self::standard`] with C, alone on its device, declaring the startup package.
+    fn lone_startup() -> Self {
+        Self::start(Setup {
+            startup_deadline_ms: STARTUP_DEADLINE_MS,
+            cooldown_ms: None,
+            lone_startup: true,
         })
     }
 
@@ -1257,6 +1282,7 @@ fn mapp2b_a_switched_runs_sample_last_duration_and_budget_verdict_are_its_own_ti
     let bench = Bench::start(Setup {
         startup_deadline_ms: 600_000,
         cooldown_ms: None,
+        lone_startup: false,
     });
     let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS);
     let context = bench.grant(&evaluation, TASK_B);
@@ -1452,6 +1478,7 @@ fn mapp2b_a_failed_switch_holds_the_member_for_the_cooldown_while_the_other_memb
     let bench = Bench::start(Setup {
         startup_deadline_ms: STARTUP_DEADLINE_MS,
         cooldown_ms: Some(COOLDOWN_MS),
+        lone_startup: false,
     });
     let t0 = POLICY_NOW_UNIX_MS;
     let evaluation = bench.evaluate(t0);
@@ -1553,6 +1580,15 @@ fn mapp2b_a_failed_switch_holds_the_member_for_the_cooldown_while_the_other_memb
 /// the slice's only entry is the group-of-several check (`HostShared::switch_applies`); this test
 /// pins that the entry is never taken and that the records are equal.
 ///
+/// SWITCH-LONE (0.12.146; the coordinator's ruling of 12-08): the entry of a run's switch now
+/// also takes an instance alone that declares a startup package (`HostShared::switches_before_run`,
+/// the `switch_lone_*` tests). Renamed from
+/// `mapp2b_the_group_check_is_the_only_entry_and_a_lone_instance_never_takes_it`, it pins what
+/// stays: C, alone on its device, declares no startup package here (the fixture's
+/// `Setup::lone_startup` off), so nothing of the switch reaches C, and its run's records, lease,
+/// switch time, cooldown table and settlement are byte for byte those of a host with the switch
+/// off.
+///
 /// - The entry is the only way in: B, a member, with A in front, run on two hosts started alike,
 ///   one with the test-only switch off (`switch_off_for_test`, compiled into this crate's test
 ///   build only) and one with it on. Off: the fake device logs no foreground read of B, no stop
@@ -1562,11 +1598,12 @@ fn mapp2b_a_failed_switch_holds_the_member_for_the_cooldown_while_the_other_memb
 ///   restart, then B's task, which sends no command), its entry reached once, the lease
 ///   `D_run + R` as well (Workflow #437 MAPP-2d: a member is granted an instance alone's lease;
 ///   MAPP-2b granted `D_s + D_run + R` here).
-/// - C, alone on its device, with the slice reachable: the fake device logs no foreground read
-///   of C and C's application log is empty (no startup run, and C's task finds C's home on its
-///   first frame and sends no command), A, B and D see nothing, no startup package is scheduled; C's lease is exactly `D_run + R`; its dispatch clock holds a switch time of 0
-///   for the settlement to subtract; no switch cooldown entry exists afterwards and the switch's
-///   entry was never reached.
+/// - C, alone on its device and declaring no startup package, with the slice reachable: the fake
+///   device logs no foreground read of C and C's application log is empty (no startup run, and
+///   C's task finds C's home on its first frame and sends no command), A, B and D see nothing, no
+///   startup package is scheduled; C's lease is exactly `D_run + R`; its dispatch clock holds a
+///   switch time of 0 for the settlement to subtract; no switch cooldown entry exists afterwards
+///   and the switch's entry was never reached.
 /// - C's run on that host and on a second host started alike with the switch off from the start:
 ///   the run's records are equal record by record, type, severity and whole payload, with ids and
 ///   times normalised ([`comparable`]); the receipt state, the own time, the budget verdict (a
@@ -1576,7 +1613,7 @@ fn mapp2b_a_failed_switch_holds_the_member_for_the_cooldown_while_the_other_memb
 ///   ranking), so only two hosts started alike leave nothing but ids and times to tell the runs
 ///   apart; nothing is compared between them but normalised payloads and values.
 #[test]
-fn mapp2b_the_group_check_is_the_only_entry_and_a_lone_instance_never_takes_it() {
+fn mapp2b_a_lone_instance_without_a_startup_package_never_takes_the_switch() {
     // B: the test-only switch where it makes a difference, on two hosts started alike (a second
     // run of B's task on one host would meet the task's runtime budget, which its first run's
     // sample fills).
@@ -1637,6 +1674,13 @@ fn mapp2b_the_group_check_is_the_only_entry_and_a_lone_instance_never_takes_it()
     let mut runs = Vec::new();
     for off in [false, true] {
         let bench = Bench::standard();
+        assert!(
+            !bench
+                .host
+                .switches_before_run_for_test(C)
+                .expect("the predicate"),
+            "C, alone and declaring no startup package, takes no switch"
+        );
         bench
             .host
             .switch_off_for_test(off)
@@ -1903,6 +1947,7 @@ fn mapp2b_the_switch_cooldown_also_holds_the_rerun_the_member_is_owed() {
     let bench = Bench::start(Setup {
         startup_deadline_ms: STARTUP_DEADLINE_MS,
         cooldown_ms: Some(COOLDOWN_MS),
+        lone_startup: false,
     });
     let t0 = POLICY_NOW_UNIX_MS;
     let evaluation = bench.evaluate(t0);
@@ -2234,6 +2279,7 @@ fn mapp2d_with_real_deadlines_a_member_switches_and_runs_on_its_renewed_lease() 
     let bench = Bench::start(Setup {
         startup_deadline_ms: LONGEST_DEADLINE_MS,
         cooldown_ms: None,
+        lone_startup: false,
     });
     let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS);
     let b = bench.grant_with(&evaluation, TASK_B, LONGEST_DEADLINE_MS);
@@ -3049,6 +3095,338 @@ fn mapp2d_the_member_that_could_not_fit_is_dispatched_and_runs() {
     assert_eq!(direct.state(), RuntimeReceiptState::Completed, "{direct:?}");
     assert_eq!(bench.actions(A), [ApplicationLifecycleAction::Stop]);
     assert_eq!(bench.actions(B), [ApplicationLifecycleAction::Restart]);
+    assert!(bench.host.fatal_error().expect("health").is_none());
+    bench.close();
+}
+
+// ---- SWITCH-LONE (0.12.146): an instance alone that declares a startup package.
+
+/// What Android has in front while an application is not: a launcher, no member's package.
+const LAUNCHER: &str = "neutral.launcher";
+
+/// SWITCH-LONE: what the comparison of C's run reads of it on one host, and what the host held of
+/// it on the way.
+struct LoneRun {
+    /// The run's records, each one's type, severity and whole payload, normalised
+    /// ([`comparable`]).
+    records: Vec<(EventType, EventSeverity, Value)>,
+    state: RuntimeReceiptState,
+    /// The run's own time, as its settlement has it.
+    runtime_ms: u64,
+    /// The package's newest sample on C.
+    sample: Option<u64>,
+    /// C's `task.<TASK_C>.last_duration_ms`.
+    last: Option<ContractFactValue>,
+    /// The time C's key had left as granted.
+    lease: Option<u64>,
+    /// The switch time C's dispatch clock held for its settlement.
+    switch_ms: Option<u64>,
+}
+
+/// SWITCH-LONE: C's task dispatched at the fixture's noon on `bench`, run and settled a success.
+fn lone_run(bench: &Bench) -> LoneRun {
+    let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS);
+    let context = bench.grant(&evaluation, TASK_C);
+    let lease = bench.remaining(context.lease_token());
+    let receipt = bench.run(&context).expect("C's run succeeds");
+    let switch_ms = bench
+        .host
+        .policy_switch_ms_for_test(context.decision_id())
+        .expect("the dispatch clock");
+    let (execution, _) = bench
+        .host
+        .complete_scheduled_policy_run(&context, &receipt)
+        .expect("C's run settles");
+    let runtime_ms = match execution.outcome {
+        PolicyExecutionOutcome::Succeeded { runtime_ms } => runtime_ms,
+        other => panic!("a success on its own time: {other:?}"),
+    };
+    LoneRun {
+        records: comparable(&bench.run_records(&context)),
+        state: receipt.state(),
+        runtime_ms,
+        sample: bench.samples(C).first().copied(),
+        last: bench
+            .fact(C, &format!("task.{TASK_C}.last_duration_ms"))
+            .map(|record| record.value),
+        lease,
+        switch_ms,
+    }
+}
+
+/// SWITCH-LONE, the coordinator's ruling A5 (in front): C, alone on its device, declares the
+/// startup package and its own application is in front. Its policy run's switch reads the front
+/// once and does nothing more: no command reaches any device, no startup package is scheduled,
+/// nothing is renewed (C's lease `D_run + R` as granted), no switch cooldown and no member in
+/// front, the switch's entry reached once with a switch time of 0 on the manual clock. What the
+/// ledger gains is nothing: the run's records, its receipt state, its own time, its sample and
+/// its `last_duration_ms` are those of the same run on a second host, started alike, with the
+/// switch off (no read at all), record by record (type, severity, whole payload) with ids and
+/// times normalised. The one read is a device query no record keeps; its time is the switch's,
+/// which the settlement leaves out of the run's own time.
+#[test]
+fn switch_lone_1_in_front_one_read_and_the_records_of_a_run_without_the_switch() {
+    let mut runs = Vec::new();
+    for off in [false, true] {
+        let bench = Bench::lone_startup();
+        assert!(
+            bench
+                .host
+                .switches_before_run_for_test(C)
+                .expect("the predicate"),
+            "C, alone, declares a startup package"
+        );
+        bench
+            .host
+            .switch_off_for_test(off)
+            .expect("the test-only switch");
+        let reads = bench.count_front_reads(C, APP_C);
+        let mark = bench.head();
+        let run = lone_run(&bench);
+        let events = bench.events_after(mark);
+        assert_eq!(
+            reads.load(Ordering::Acquire),
+            usize::from(!off),
+            "off {off}: the switch's one read, none with the switch off"
+        );
+        for alias in [A, B, C, D] {
+            assert!(
+                bench.actions(alias).is_empty(),
+                "off {off}: no command on {alias}"
+            );
+        }
+        assert!(
+            !startup_scheduled(&events),
+            "off {off}: no startup package is scheduled"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.event_type() == EventType::LeaseRenewed),
+            "off {off}: nothing is renewed"
+        );
+        assert_eq!(
+            run.lease,
+            Some(RUN_DEADLINE_MS + RESERVE_MS),
+            "off {off}: C's lease is D_run + R"
+        );
+        assert_eq!(
+            run.switch_ms,
+            Some(0),
+            "off {off}: the settlement subtracts a switch time of 0"
+        );
+        assert_eq!(
+            bench
+                .host
+                .switch_cooldown_entries_for_test()
+                .expect("the cooldowns"),
+            0,
+            "off {off}: no switch cooldown"
+        );
+        assert_eq!(
+            bench.host.device_front_for_test(C).expect("the front"),
+            None,
+            "off {off}: no member in front is noted"
+        );
+        assert_eq!(
+            bench.host.switch_entries_for_test().expect("count"),
+            u64::from(!off),
+            "off {off}: the switch's entry"
+        );
+        assert_eq!(
+            run.sample,
+            Some(run.runtime_ms),
+            "off {off}: the sample is the run's own time"
+        );
+        assert!(bench.host.fatal_error().expect("health").is_none());
+        runs.push(run);
+        bench.close();
+    }
+    let [with, without] = runs.as_slice() else {
+        panic!("two runs");
+    };
+    assert!(!with.records.is_empty(), "the run has records");
+    assert_eq!(
+        with.records.len(),
+        without.records.len(),
+        "as many records: {:#?} {:#?}",
+        with.records,
+        without.records
+    );
+    // Every differing record at once: a comparison that stops at the first one hides the rest.
+    let differing: Vec<_> = with
+        .records
+        .iter()
+        .zip(&without.records)
+        .enumerate()
+        .filter(|(_, (on, off))| on != off)
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "the records of C's run are the same on both hosts; these differ: {differing:#?}"
+    );
+    assert_eq!(
+        (&with.state, with.runtime_ms, with.sample, &with.last),
+        (
+            &without.state,
+            without.runtime_ms,
+            without.sample,
+            &without.last
+        ),
+        "the same receipt state, own time, sample and last_duration_ms"
+    );
+}
+
+/// SWITCH-LONE, A5 (behind): C declares the startup package and a launcher is in front, not C's
+/// own application, as after a person used the device by hand. C's policy run's switch stops
+/// nothing (C has no other member), runs C's startup package on the run's key (its restart, the
+/// only command C's device sees), and the run renews its lease after it and before the run's own
+/// records; the run then finds C's home on its first frame and settles a success. The startup
+/// package's scheduling record is C's, under C's run's request; no other device sees a command,
+/// no switch cooldown, no member in front, no ladder.
+#[test]
+fn switch_lone_2_behind_the_startup_package_runs_first_and_the_run_completes() {
+    let bench = Bench::lone_startup();
+    bench.front_until_started(C, LAUNCHER, APP_C);
+    let mark = bench.head();
+    let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS);
+    let context = bench.grant(&evaluation, TASK_C);
+
+    bench.run_and_settle(&context);
+
+    assert_eq!(
+        bench.actions(C),
+        [ApplicationLifecycleAction::Restart],
+        "C's startup run's restart only: C's task, on C's home, sends no command"
+    );
+    for alias in [A, B, D] {
+        assert!(bench.actions(alias).is_empty(), "nothing on {alias}");
+    }
+    let events = bench.events_after(mark);
+    let run = bench.run_records(&context);
+    let requested = run
+        .iter()
+        .find(|event| event.event_type() == EventType::TaskRequested)
+        .expect("C's run is requested");
+    let (scheduled, _) = phases(&events)
+        .into_iter()
+        .find(|(_, phase)| matches!(phase, RuntimeLifecyclePhase::StartupPackageScheduled { .. }))
+        .expect("C's startup package is scheduled");
+    assert_eq!(scheduled.links().instance_id(), Some(&bench.id(C)));
+    assert_eq!(
+        scheduled.links().request_id(),
+        requested.links().request_id(),
+        "under C's run's request"
+    );
+    let renewed = first_sequence(&events, |event| {
+        event.event_type() == EventType::LeaseRenewed
+    });
+    assert!(
+        scheduled.sequence() < renewed && renewed < requested.sequence(),
+        "the startup run, then the renewal, then the run: {} {renewed} {}",
+        scheduled.sequence(),
+        requested.sequence()
+    );
+    assert!(
+        run.iter()
+            .any(|event| event.event_type() == EventType::TaskCompleted),
+        "C's run completes"
+    );
+    assert_eq!(
+        bench
+            .host
+            .switch_cooldown_entries_for_test()
+            .expect("the cooldowns"),
+        0,
+        "no switch cooldown"
+    );
+    assert_eq!(
+        bench.host.device_front_for_test(C).expect("the front"),
+        None,
+        "no member in front is noted"
+    );
+    assert!(!ladder_started(&events), "no ladder");
+    assert!(bench.host.fatal_error().expect("health").is_none());
+    bench.close();
+}
+
+/// SWITCH-LONE, A5 (a failed startup run): C declares the startup package, a launcher is in
+/// front, and C's startup run reaches no home (its frames show no page it knows). The switch
+/// fails at `startup_package` with `application_switch_failed`, its cause the startup run's own
+/// failure; C's run is settled failed with that code before its request lifecycle (no
+/// `task.requested` of its own), its key is released with no claim of C left, no recovery ladder
+/// starts, and C's switch cooldown runs (the key set to 120 s by the file): at the next
+/// evaluation C's task is not dispatched and waits `dispatch_instance_cooldown` with
+/// `failure_code` `application_switch_failed`, its wake the cooldown's end.
+#[test]
+fn switch_lone_3_a_failed_startup_run_fails_the_switch_cools_down_and_starts_no_ladder() {
+    const COOLDOWN_MS: u64 = 120_000;
+    let bench = Bench::start(Setup {
+        startup_deadline_ms: STARTUP_DEADLINE_MS,
+        cooldown_ms: Some(COOLDOWN_MS),
+        lone_startup: true,
+    });
+    let t0 = POLICY_NOW_UNIX_MS;
+    let evaluation = bench.evaluate(t0);
+    let context = bench.grant(&evaluation, TASK_C);
+    bench.front(C, Some(LAUNCHER));
+    bench
+        .state(C)
+        .unknown_capture
+        .store(true, Ordering::Release);
+    let mark = bench.head();
+
+    let failed = bench.run(&context).expect_err("the switch fails");
+
+    assert_switch_failed(&failed, C, "startup_package", None);
+    let events = bench.events_after(mark);
+    assert_eq!(
+        failed_settlement(&events, context.decision_id()).as_deref(),
+        Some(HostCode::ApplicationSwitchFailed.as_str()),
+        "settled failed with the code"
+    );
+    assert!(
+        !bench
+            .run_records(&context)
+            .iter()
+            .any(|event| event.event_type() == EventType::TaskRequested),
+        "C's run never starts"
+    );
+    assert!(startup_scheduled(&events), "C's startup package ran first");
+    assert_eq!(
+        bench.host.instance_claims_for_test(C).expect("claims"),
+        (None, Vec::new()),
+        "the key is released and no ladder holds or waits for it"
+    );
+    assert!(!ladder_started(&events), "no recovery ladder");
+    assert_eq!(
+        bench
+            .host
+            .switch_cooldown_remaining_ms_for_test(C)
+            .expect("the cooldown"),
+        Some(COOLDOWN_MS),
+        "C's switch cooldown runs"
+    );
+    for alias in [A, B, D] {
+        assert!(bench.actions(alias).is_empty(), "nothing on {alias}");
+    }
+
+    let t1 = t0 + MINUTE_MS;
+    let held = bench.evaluate(t1);
+    assert!(!dispatches(&held, TASK_C), "{:#?}", held.dispatch_intents);
+    let (reasons, wake) = decision_of(&held, TASK_C, C);
+    let cooldown = switch_cooldown_reason(reasons)
+        .unwrap_or_else(|| panic!("C waits for its switch cooldown: {reasons:#?}"));
+    assert_eq!(cooldown.value("instance_id"), Some(&json!(C)));
+    assert_eq!(
+        cooldown.value("next_eligible_unix_ms"),
+        Some(&json!(t1 + COOLDOWN_MS))
+    );
+    assert_eq!(
+        wake,
+        Some(t1 + COOLDOWN_MS),
+        "its wake is the cooldown's end"
+    );
     assert!(bench.host.fatal_error().expect("health").is_none());
     bench.close();
 }
