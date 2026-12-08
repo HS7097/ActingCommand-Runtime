@@ -474,7 +474,7 @@ impl Frame {
         }
     }
 
-    /// Additional live bytes needed by the pinned RGB8/RGBA8 Fast/NoFilter encoder.
+    /// Additional live bytes needed by the pinned RGB8/RGBA8 Fast/Up encoder.
     /// image 0.25.10 / png 0.18.1 retain two rows, the fdeflate output and, for
     /// incompressible input, a stored-block replacement. fdeflate 0.3.7 uses
     /// static tables and at most 16 bits per input byte. Six output bounds cover
@@ -526,20 +526,20 @@ impl Frame {
         png.resize(length, 0);
         let written = {
             let mut destination = std::io::Cursor::new(png.as_mut_slice());
-            PngEncoder::new_with_quality(
-                &mut destination,
-                CompressionType::Fast,
-                FilterType::NoFilter,
-            )
-            .write_image(
-                &self.pixels,
-                self.width,
-                self.height,
-                self.pixel_format.color_type().into(),
-            )
-            .map_err(|error| {
-                DeviceError::fatal(format!("failed to encode bounded frame PNG: {error}"))
-            })?;
+            // The fast level's deflate (fdeflate) codes bytes by static tables made for filtered
+            // rows, cheap near zero: a frame's unfiltered samples cost more than storing them, so
+            // with no filter the codec fell back to stored blocks. `Up` is the filter png pairs
+            // with that deflate; an incompressible frame still falls back to stored blocks.
+            PngEncoder::new_with_quality(&mut destination, CompressionType::Fast, FilterType::Up)
+                .write_image(
+                    &self.pixels,
+                    self.width,
+                    self.height,
+                    self.pixel_format.color_type().into(),
+                )
+                .map_err(|error| {
+                    DeviceError::fatal(format!("failed to encode bounded frame PNG: {error}"))
+                })?;
             destination.position() as usize
         };
         png.truncate(written);

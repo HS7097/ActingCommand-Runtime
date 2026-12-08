@@ -1309,18 +1309,18 @@
             "artifacts": [
               {
                 "artifact_id": "<ARTIFACT_ID>",
-                "byte_count": 245,
+                "byte_count": 155,
                 "correlation_id": "<CORRELATION_ID>",
                 "created_at_unix_ms": "<TIME>",
                 "frame_id": "<FRAME_ID>",
                 "kind": "capture.frame",
                 "media_type": "image/png",
-                "object_key": "artifacts/1b/<ARTIFACT_ID>.png",
+                "object_key": "artifacts/b8/<ARTIFACT_ID>.png",
                 "producer": "capture_store",
                 "redaction_state": "not_required",
                 "retention_class": "debug_full",
                 "run_id": "<RUN_ID>",
-                "sha256": "sha256:1b98a45a6b259f05cbe2e5084915066537f9c5496af7290f6d7557649b0e8d4d"
+                "sha256": "sha256:b8e154744d2f2db4827d12600717dbf8b8ce0cfb1f107ecb2d349fd9b5d22bac"
               }
             ],
             "event_id": "<EVENT_ID>",
@@ -1368,18 +1368,18 @@
             "artifacts": [
               {
                 "artifact_id": "<ARTIFACT_ID>",
-                "byte_count": 245,
+                "byte_count": 155,
                 "correlation_id": "<CORRELATION_ID>",
                 "created_at_unix_ms": "<TIME>",
                 "frame_id": "<FRAME_ID>",
                 "kind": "capture.frame",
                 "media_type": "image/png",
-                "object_key": "artifacts/1b/<ARTIFACT_ID>.png",
+                "object_key": "artifacts/b8/<ARTIFACT_ID>.png",
                 "producer": "capture_store",
                 "redaction_state": "not_required",
                 "retention_class": "debug_full",
                 "run_id": "<RUN_ID>",
-                "sha256": "sha256:1b98a45a6b259f05cbe2e5084915066537f9c5496af7290f6d7557649b0e8d4d"
+                "sha256": "sha256:b8e154744d2f2db4827d12600717dbf8b8ce0cfb1f107ecb2d349fd9b5d22bac"
               }
             ],
             "event_id": "<EVENT_ID>",
@@ -1453,18 +1453,18 @@
                         "identity": {
                           "artifact": {
                             "artifact_id": "<ARTIFACT_ID>",
-                            "byte_count": 245,
+                            "byte_count": 155,
                             "correlation_id": "<CORRELATION_ID>",
                             "created_at_unix_ms": "<TIME>",
                             "frame_id": "<FRAME_ID>",
                             "kind": "capture.frame",
                             "media_type": "image/png",
-                            "object_key": "artifacts/1b/<ARTIFACT_ID>.png",
+                            "object_key": "artifacts/b8/<ARTIFACT_ID>.png",
                             "producer": "capture_store",
                             "redaction_state": "not_required",
                             "retention_class": "debug_full",
                             "run_id": "<RUN_ID>",
-                            "sha256": "sha256:1b98a45a6b259f05cbe2e5084915066537f9c5496af7290f6d7557649b0e8d4d"
+                            "sha256": "sha256:b8e154744d2f2db4827d12600717dbf8b8ce0cfb1f107ecb2d349fd9b5d22bac"
                           },
                           "correlation_id": "<CORRELATION_ID>",
                           "instance_id": "<INSTANCE_ID>",
@@ -2347,18 +2347,18 @@
                         {
                           "artifact": {
                             "artifact_id": "<ARTIFACT_ID>",
-                            "byte_count": 245,
+                            "byte_count": 155,
                             "correlation_id": "<CORRELATION_ID>",
                             "created_at_unix_ms": "<TIME>",
                             "frame_id": "<FRAME_ID>",
                             "kind": "capture.frame",
                             "media_type": "image/png",
-                            "object_key": "artifacts/1b/<ARTIFACT_ID>.png",
+                            "object_key": "artifacts/b8/<ARTIFACT_ID>.png",
                             "producer": "capture_store",
                             "redaction_state": "not_required",
                             "retention_class": "debug_full",
                             "run_id": "<RUN_ID>",
-                            "sha256": "sha256:1b98a45a6b259f05cbe2e5084915066537f9c5496af7290f6d7557649b0e8d4d"
+                            "sha256": "sha256:b8e154744d2f2db4827d12600717dbf8b8ce0cfb1f107ecb2d349fd9b5d22bac"
                           },
                           "frame_index": 0
                         }
@@ -2368,18 +2368,18 @@
                         {
                           "artifact": {
                             "artifact_id": "<ARTIFACT_ID>",
-                            "byte_count": 245,
+                            "byte_count": 155,
                             "correlation_id": "<CORRELATION_ID>",
                             "created_at_unix_ms": "<TIME>",
                             "frame_id": "<FRAME_ID>",
                             "kind": "capture.frame",
                             "media_type": "image/png",
-                            "object_key": "artifacts/1b/<ARTIFACT_ID>.png",
+                            "object_key": "artifacts/b8/<ARTIFACT_ID>.png",
                             "producer": "capture_store",
                             "redaction_state": "not_required",
                             "retention_class": "debug_full",
                             "run_id": "<RUN_ID>",
-                            "sha256": "sha256:1b98a45a6b259f05cbe2e5084915066537f9c5496af7290f6d7557649b0e8d4d"
+                            "sha256": "sha256:b8e154744d2f2db4827d12600717dbf8b8ce0cfb1f107ecb2d349fd9b5d22bac"
                           },
                           "frame_index": 0,
                           "reason": "recognition_evidence"
@@ -2387,18 +2387,18 @@
                         {
                           "artifact": {
                             "artifact_id": "<ARTIFACT_ID>",
-                            "byte_count": 245,
+                            "byte_count": 155,
                             "correlation_id": "<CORRELATION_ID>",
                             "created_at_unix_ms": "<TIME>",
                             "frame_id": "<FRAME_ID>",
                             "kind": "capture.frame",
                             "media_type": "image/png",
-                            "object_key": "artifacts/1b/<ARTIFACT_ID>.png",
+                            "object_key": "artifacts/b8/<ARTIFACT_ID>.png",
                             "producer": "capture_store",
                             "redaction_state": "not_required",
                             "retention_class": "debug_full",
                             "run_id": "<RUN_ID>",
-                            "sha256": "sha256:1b98a45a6b259f05cbe2e5084915066537f9c5496af7290f6d7557649b0e8d4d"
+                            "sha256": "sha256:b8e154744d2f2db4827d12600717dbf8b8ce0cfb1f107ecb2d349fd9b5d22bac"
                           },
                           "frame_index": 0,
                           "reason": "terminal"

@@ -1068,6 +1068,15 @@ tests = [
 ]
 incident = ["#392"]
 
+# FRAME-PNG (the coordinator's ruling of 12-08, P; contracts/capacity-admission.md, the paragraph of the codec workspace): a frame the store encodes itself is written with real deflate, the codec's fast level with the `Up` filter, instead of stored blocks; its pixels and its readers are unchanged. Through the frame store, a frame of raw RGBA pixels published to its artifact file as the Tier2 flush does: that file, read back verified and decoded as a PNG frame is decoded, gives the frame's size and every pixel, on a ramp frame that compresses, so its rows are filtered (t1); a 1280 x 720 frame of two flat halves is written in under a tenth of its rows' raw bytes (t2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-artifact-store::lib::frame_store::tests::frame_png_t1_a_written_frame_reads_back_pixel_for_pixel",
+    "actingcommand-artifact-store::lib::frame_store::tests::frame_png_t2_a_frame_of_two_flat_halves_is_written_under_a_tenth_of_its_raw_size",
+]
+incident = ["FRAME-PNG"]
+
 # RUN-LEASE-END (O1; contracts/ledger-store.md, "Frame classes", Settled, and "Frame cleaner", Running): a run of the current owner epoch without a terminal whose lease ended is no open run: the lease of its first and of its last record that link one each has a lease.released or lease.expired in the epoch, whatever its effect; the run-to-lease link is the run's own link rows (ledger_links by run). On a real formal root with the case fixture of gate_ln7.rs, one instance: a run whose lease was granted, with one frame and no capture summary or terminal, then three run-less frames of the instance captured after it as a similar burst, read two days later. Its lease released by a record of the run's own links (t1) or expired by one that links the lease and not the run (t2): statement W names no open run, the first and last later frames are Default and removed at their 1-day age and the middle one is an interior Duplicate removed at once. Its lease still held (t3): W names the run with its instance and first frame time and the later frames are running. Its terminal committed with its lease held (t4): W names no open run and the later frames settle as in t1, as before. In every case the full view (the reference of ledger-maintenance verify --frame-query) gives each later frame the query's class and action.
 [[gate]]
 coverage = "Y"
