@@ -311,10 +311,11 @@ pub use actingcommand_execution_kernel::{
 pub use actingcommand_execution_kernel::{DeclaredOperation, DeclaredOperationOutcome};
 // Workflow #407 LOAD-2: the loading set `actinglab package check` answers.
 pub use actingcommand_execution_kernel::PackageLoadingSet;
-// Workflow #308 SEL-L6a: the whole-package replay of `actinglab replay --frames`.
+// Workflow #308 SEL-L6a: the whole-package replay of `actinglab replay --frames`; the coordinator's
+// rulings of 12-08, A1: the ledger position of the snapshot `--facts` is read into.
 pub use actingcommand_execution_kernel::{
-    OfflineReplayEnd, OfflineReplayError, OfflineReplayFacts, OfflineReplayResult,
-    replay_contained_task,
+    OFFLINE_SNAPSHOT_POSITION, OfflineReplayEnd, OfflineReplayError, OfflineReplayFacts,
+    OfflineReplayResult, replay_contained_task,
 };
 // Workflow #308 SEL-L6b: the scan replay of `actinglab replay --frames --select --scan`.
 pub use actingcommand_execution_kernel::{ScanDeclaration, ScanDryRun, replay_scan};

@@ -66,6 +66,17 @@ impl HostShared {
         &self,
         signal: PolicyPlanningSignalEventData,
     ) -> RuntimeHostResult<()> {
+        self.append_policy_planning_signal(signal)?;
+        Ok(())
+    }
+
+    /// Records `signal` as `record_policy_planning_signal` does, and answers whether this
+    /// call appended it: `false` when an equal record was there already. 0.12.145
+    /// (`contracts/remedies.md` section 5.5): a remedy stop is told where its record is new.
+    pub(super) fn append_policy_planning_signal(
+        &self,
+        signal: PolicyPlanningSignalEventData,
+    ) -> RuntimeHostResult<bool> {
         let mut committed_signal = None;
         let result: RuntimeHostResult<()> = (|| {
             let mut policy = lock(self.policy()?, HostLocation::RecordPolicyPlanningSignal)?;
@@ -155,7 +166,7 @@ impl HostShared {
                     .with_recording_from(error)
             })?;
         }
-        result
+        result.map(|()| committed_signal.is_some())
     }
 
     pub(super) fn prepare_strategic_report_ipc(

@@ -30,7 +30,10 @@ const OFFLINE_INSTANCE: &str = "offline.simulation";
 /// The empty fact snapshot of an offline select step. An offline run has no ledger; the
 /// snapshot names the first position, and its record is never appended anywhere.
 const OFFLINE_SNAPSHOT_ID: &str = "snapshot:offline:empty";
-const OFFLINE_SNAPSHOT_POSITION: u64 = 1;
+/// The ledger position an offline fact snapshot names: the empty snapshot's, and (the coordinator's
+/// rulings of 12-08, A1) the one `actinglab replay --facts` gives the snapshot it builds from a
+/// saved instance answer, whose view names none.
+pub const OFFLINE_SNAPSHOT_POSITION: u64 = 1;
 /// Workflow #406 T4: the domain of an offline action seed ([`offline_action_seed`]).
 const OFFLINE_ACTION_SEED_DOMAIN: &[u8] = b"ActingCommand offline action seed v1\0";
 

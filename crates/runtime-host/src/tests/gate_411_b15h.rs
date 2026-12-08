@@ -17,6 +17,7 @@
 // references an outcome key. Every expected value is the brief's requirement or model-b15's.
 
 use super::*;
+use actingcommand_contract::RuntimePayload;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_policy::{PolicyEvaluation, RemedyTableEdge};
 use serde_json::{Value, json};
@@ -46,6 +47,8 @@ const UNAVAILABLE: &str = "policy_remedy_unavailable";
 const LIFTED: &str = "policy_remedy_lifted";
 const EXPIRED: &str = "policy_remedy_expired";
 const ROUND_CLOSED: &str = "policy_remedy_round_closed";
+// 0.12.145: the prefix every remedy code shares.
+const REMEDY_CODES: &str = "policy_remedy_";
 
 // ---- Packages.
 
@@ -273,6 +276,7 @@ pub(super) struct Fixture {
     pub(super) host: RuntimeHost,
 }
 
+// 0.12.145: with `daemon_log` as the daemon's log when one is given.
 fn start_host(
     root: &TempDir,
     main: &Path,
@@ -280,11 +284,17 @@ fn start_host(
     clock: &Arc<ManualRuntimeClock>,
     state: &Arc<FakeState>,
     instance: InstanceId,
+    daemon_log: Option<Arc<dyn RuntimeDaemonReporter>>,
 ) -> RuntimeHost {
+    let started = config(root)
+        .with_runtime_clock(clock.clone())
+        .with_procedure_manifest(manifest(main, sink));
+    let started = match daemon_log {
+        Some(daemon_log) => started.with_daemon_reporter(daemon_log),
+        None => started,
+    };
     RuntimeHost::start(
-        config(root)
-            .with_runtime_clock(clock.clone())
-            .with_procedure_manifest(manifest(main, sink)),
+        started,
         Arc::new(
             FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(state))
                 .fixture_simulation(),
@@ -297,6 +307,23 @@ impl Fixture {
     // A host with `main` and `sink` written and bound and the catalog active, its clock at the
     // fixture's time.
     pub(super) fn new(main: &Pack, sink: &Pack) -> Self {
+        Self::started(main, sink, None)
+    }
+
+    // 0.12.145: as `new`, with `daemon_log` as the daemon's log (a restart starts without one).
+    fn with_daemon_log(
+        main: &Pack,
+        sink: &Pack,
+        daemon_log: Arc<dyn RuntimeDaemonReporter>,
+    ) -> Self {
+        Self::started(main, sink, Some(daemon_log))
+    }
+
+    fn started(
+        main: &Pack,
+        sink: &Pack,
+        daemon_log: Option<Arc<dyn RuntimeDaemonReporter>>,
+    ) -> Self {
         let root = TempDir::new().expect("tempdir");
         let (main_path, sink_path) = (root.path().join("main"), root.path().join("sink"));
         main.write(&main_path);
@@ -305,7 +332,9 @@ impl Fixture {
         let screen = Screen::install(&state);
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let instance = instance_id();
-        let host = start_host(&root, &main_path, &sink_path, &clock, &state, instance);
+        let host = start_host(
+            &root, &main_path, &sink_path, &clock, &state, instance, daemon_log,
+        );
         host.activate_policy_catalog(&catalog())
             .expect("activate the catalog");
         Self {
@@ -334,7 +363,7 @@ impl Fixture {
         } = self;
         host.close().expect("close the runtime host");
         let clock = Arc::new(ManualRuntimeClock::new(at, 0));
-        let host = start_host(&root, &main, &sink, &clock, &state, instance);
+        let host = start_host(&root, &main, &sink, &clock, &state, instance, None);
         Self {
             root,
             main,
@@ -462,6 +491,26 @@ impl Fixture {
                     if payload.signal_id().starts_with(&prefix) =>
                 {
                     Some(payload.outcome().clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    // 0.12.145: the `runtime.failed` records of a remedy code (`policy_remedy_`), in ledger
+    // order, each with its severity, the instance it links and its outcome.
+    fn remedy_failures(&self) -> Vec<(EventSeverity, Option<InstanceId>, Outcome)> {
+        self.records(EventType::RuntimeFailed)
+            .iter()
+            .filter_map(|event| match event.payload() {
+                EventPayload::Runtime(RuntimePayload::Failed(payload))
+                    if payload.outcome().code().as_str().starts_with(REMEDY_CODES) =>
+                {
+                    Some((
+                        event.severity(),
+                        event.links().instance_id().copied(),
+                        payload.outcome().clone(),
+                    ))
                 }
                 _ => None,
             })
@@ -1094,5 +1143,146 @@ fn b15h_a_blocked_key_the_catalog_does_not_reference_still_opens_a_round() {
         text(requested[0], "decision_id"),
         Some(blocked.decision_id())
     );
+    fixture.host.close().expect("close the runtime host");
+}
+
+// ---- 0.12.145: a stop for a person is told once (the coordinator's ruling of 12-08, slice 3,
+// F1 and F2; contracts/remedies.md, 5.5).
+
+// The daemon's log as actingd's reporter writes it: the warnings the host hands it.
+#[derive(Default)]
+struct DaemonLog {
+    warnings: std::sync::Mutex<Vec<Outcome>>,
+}
+
+impl RuntimeDaemonReporter for DaemonLog {
+    fn fatal_latched(&self, _outcome: &Outcome) {}
+
+    fn step_skipped(&self, _outcome: &Outcome) {}
+
+    fn warning_recorded(&self, outcome: &Outcome) {
+        self.warnings
+            .lock()
+            .expect("daemon log")
+            .push(outcome.clone());
+    }
+}
+
+impl DaemonLog {
+    // The warnings of a remedy code handed to the log so far, in order.
+    fn remedy_warnings(&self) -> Vec<Outcome> {
+        self.warnings
+            .lock()
+            .expect("daemon log")
+            .iter()
+            .filter(|outcome| outcome.code().as_str().starts_with(REMEDY_CODES))
+            .cloned()
+            .collect()
+    }
+}
+
+// Each of `stops` told once, in order: a line of the daemon's log `log` and a Warning
+// `runtime.failed` record under the fixture instance's links, each with the stop's code and
+// values; nothing else of a remedy code is in the log or in such a record.
+#[track_caller]
+fn assert_told(fixture: &Fixture, log: &DaemonLog, stops: &[Outcome]) {
+    let lines = log.remedy_warnings();
+    let records = fixture.remedy_failures();
+    assert_eq!(lines.len(), stops.len(), "the daemon's log: {lines:?}");
+    assert_eq!(records.len(), stops.len(), "the records: {records:?}");
+    for ((stop, line), (severity, instance, record)) in stops.iter().zip(&lines).zip(&records) {
+        assert_eq!(line.code().as_str(), stop.code().as_str());
+        assert_eq!(line.values(), stop.values(), "{line:?}");
+        assert_eq!(record.code().as_str(), stop.code().as_str());
+        assert_eq!(record.values(), stop.values(), "{record:?}");
+        assert_eq!(*severity, EventSeverity::Warning);
+        assert_eq!(*instance, Some(fixture.instance));
+    }
+}
+
+// A round that stops for a person (`policy_remedy_unchosen`, `no_choice`) is told where its
+// `signal:remedy:stopped:` record is new: one line in the daemon's log and one Warning
+// `runtime.failed` record under the instance's links, both with the signal's code and values.
+// The next evaluation, the signal in the projection, tells nothing more. A person's lift (the
+// instance's choice record republished, empty as it held none, as `remedy lift` writes it) is not
+// told; the task runs again, ends blocked again, and the new round's stop is told once more.
+#[test]
+fn remedy_told_1_a_stop_is_told_once_in_the_log_and_under_the_instance_and_again_after_a_lift() {
+    let log = Arc::new(DaemonLog::default());
+    let fixture = Fixture::with_daemon_log(&main_pack(&["cap_x"], None), &sink_pack(), log.clone());
+    let (_, _, blocked) = fixture.evaluate_and_run(POLICY_NOW_UNIX_MS, 7, MAIN_TASK, PAGE_B);
+    assert_told(&fixture, &log, &[]);
+
+    fixture.evaluate(POLICY_NOW_UNIX_MS + 2_000, 8);
+    let stops = fixture.remedy_signals("stopped");
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert_eq!(stops[0].code().as_str(), UNCHOSEN);
+    assert_eq!(text(&stops[0], "decision_id"), Some(blocked.decision_id()));
+    assert_told(&fixture, &log, &stops);
+
+    // The stop still holds the task; its signal is in the projection, so nothing is told again.
+    let again = fixture.evaluate(POLICY_NOW_UNIX_MS + 4_000, 9);
+    assert!(dispatched(&again, MAIN_TASK).is_none(), "{again:#?}");
+    assert_eq!(fixture.remedy_signals("stopped").len(), 1);
+    assert_told(&fixture, &log, &stops);
+
+    // A person lifts the stop.
+    let written_at = POLICY_NOW_UNIX_MS + 5_000;
+    advance_manual_clock_to(&fixture.clock, written_at);
+    fixture
+        .host
+        .publish_fact(
+            FactRecord::remedy_choices(
+                FactScope::Instance {
+                    instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+                },
+                Vec::new(),
+                written_at,
+                "agent.fixture",
+            )
+            .expect("the instance's choice record"),
+        )
+        .expect("publish the lift");
+    let (_, _, blocked_again) =
+        fixture.evaluate_and_run(next_eligible(&blocked), 10, MAIN_TASK, PAGE_B);
+    assert_eq!(fixture.remedy_signals("lifted").len(), 1);
+    assert_told(&fixture, &log, &stops);
+
+    // Blocked again with still no choice: the new round stops, and that stop is told once.
+    fixture.evaluate(next_eligible(&blocked_again), 11);
+    fixture.evaluate(next_eligible(&blocked_again) + 2_000, 12);
+    let stops = fixture.remedy_signals("stopped");
+    assert_eq!(stops.len(), 2, "{stops:?}");
+    assert_eq!(
+        text(&stops[1], "decision_id"),
+        Some(blocked_again.decision_id())
+    );
+    assert_told(&fixture, &log, &stops);
+    fixture.host.close().expect("close the runtime host");
+}
+
+// A remedy signal that is no stop is recorded as before and not told: a round still open when the
+// activity window of its blocked run ends records one `policy_remedy_expired`, and neither the
+// daemon's log nor a `runtime.failed` record carries a remedy code.
+#[test]
+fn remedy_told_2_a_remedy_signal_that_is_no_stop_is_not_told() {
+    let log = Arc::new(DaemonLog::default());
+    let fixture = Fixture::with_daemon_log(
+        &main_pack(&["cap_x"], Some(&["cap_x"])),
+        &sink_pack(),
+        log.clone(),
+    );
+    let (_, _, blocked) = fixture.evaluate_and_run(POLICY_NOW_UNIX_MS, 7, MAIN_TASK, PAGE_B);
+    // The request is evaluated but never admitted: the round stays open.
+    let open = fixture.evaluate(next_eligible(&blocked), 8);
+    assert!(dispatched(&open, SINK_TASK).is_some(), "{open:#?}");
+
+    fixture.evaluate(WINDOW_END_UNIX_MS + 1_000, 9);
+    fixture.evaluate(WINDOW_END_UNIX_MS + 3_000, 10);
+    let expiries = fixture.remedy_signals("expired");
+    assert_eq!(expiries.len(), 1, "{expiries:?}");
+    assert_eq!(expiries[0].code().as_str(), EXPIRED);
+    assert!(fixture.remedy_signals("stopped").is_empty());
+    assert_told(&fixture, &log, &[]);
     fixture.host.close().expect("close the runtime host");
 }

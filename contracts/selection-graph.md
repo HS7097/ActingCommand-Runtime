@@ -1521,7 +1521,11 @@ select step's confirmation frame is the frame after the one it was evaluated on,
 sample of a multi-frame consensus is a frame of its own. A select step evaluates the snapshot of
 `--facts`, the instance answer of `actingctl facts --instance` or MCP `ac_facts` read without a
 key prefix (`replay_facts_invalid` otherwise), at that answer's `read_at_unix_ms`; without
-`--facts` it evaluates the empty offline snapshot at the instant the replay started. The replay
+`--facts` it evaluates the empty offline snapshot at the instant the replay started. The
+coordinator's rulings of 12-08: the answer's `snapshot` is the instance's view, read into a
+snapshot of the view's alias, server and game (id `snapshot:replay:` and the file's SHA-256, the
+offline position 1); a view that binds no server and no game is `replay_facts_invalid`, and the
+report `facts` names `instance_alias`. The replay
 reports each step's decision record, its inputs, which perform nothing, and the page it reached;
 a run that does not complete exits with `replay_run_refused`, its end's outcome in the details.
 #411 Lab L6: it also reports the readings and fields the run took. `readings` holds one entry

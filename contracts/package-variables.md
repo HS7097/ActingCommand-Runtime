@@ -512,8 +512,12 @@ of canonical text ([resource-targets.md](resource-targets.md), `entries[i].value
 carries it in a `json` key of the same bound, so every value a run is to read of a set value fits
 (`value_too_long` is gone).
 
-**A variable that does not apply** is handed no value from outside: the run reads its default,
-whatever the application holds. The Runtime runs the root check (`check_root_variables`; until
+**A variable that does not apply** takes no value set on the application and no value given by
+hand: the run reads its default, whatever the application holds, and a direct run that gives it a
+value is refused (`run_variable_not_applying`, "A direct run given values" below). A value the
+dispatched task's rule carries is not affected: it is handed to the run as item 0 of the
+resolution above says, judged against the package's own declaration only, never by the root's
+judgement. The Runtime runs the root check (`check_root_variables`; until
 Workflow #455 G-SLx, 0.12.77, with `IrreversiblePackages`; the rules stay the contract crate's,
 `variables_not_applying` gives each name its word) where it can judge the root. Fix round 2: the rules of "does not apply" have one
 copy, the contract crate's `judge_root_variables`, which the workbench, the table without a
