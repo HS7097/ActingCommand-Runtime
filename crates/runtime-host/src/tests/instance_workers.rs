@@ -19,6 +19,13 @@ use actingcommand_scheduler::ClaimKind;
 
 const WAIT: Duration = Duration::from_secs(120);
 const STARTUP_ALIAS: &str = "startup.instance";
+/// The crash point of the coordinator's ruling of 12-09, row 4: the foreground gate refused the
+/// run's first tap, the run committed its terminal and its lease was released; the process ends
+/// before `policy.execution_recorded`.
+const GATE_REFUSED_POINT: &str = "gate_refused_before_policy_execution";
+/// The foreground gate's code, which the row's run ends with and its child's task-stage trigger
+/// item names.
+const GATE_REFUSED_CODE: &str = "application_not_foreground";
 
 pub(super) fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + WAIT;
@@ -2066,6 +2073,18 @@ fn ladder_hand_off_crash_child_process() {
             .expect("instance identifier");
     let (host_config, request) = ladder_setup(&root);
     let point = std::env::var("ACTINGCOMMAND_POLICY_CRASH_POINT").unwrap_or_default();
+    // The coordinator's ruling of 12-09, row 4 (`GATE_REFUSED_POINT`): a task-stage trigger item
+    // names the gate's code, so the run's lease end would hand its key to a ladder were its
+    // terminal a ladder trigger.
+    let host_config = if point == GATE_REFUSED_POINT {
+        host_config.with_config_manifest(super::gate_387_d1c::ladder_manifest(
+            serde_json::json!({"triggers": [
+                {"id": "gate_code_at_task", "stages": ["task"], "codes": [GATE_REFUSED_CODE]}
+            ]}),
+        ))
+    } else {
+        host_config
+    };
     // The #670 test (e), the final review's M-1 and M-2 tests and tests (f) and (g): the
     // child's clock is driven by hand, so the run's lease can expire.
     let lapse_point = match point.as_str() {
@@ -2125,6 +2144,19 @@ fn ladder_hand_off_crash_child_process() {
             .expect("run identity bytes"),
     )
     .expect("run identity file");
+    // The coordinator's ruling of 12-09, row 4 (`GATE_REFUSED_POINT`): the device reports another
+    // application in front at every read, so the foreground gate refuses the run's first tap and
+    // the run commits its terminal with the gate's code; the switch before the run is off, so its
+    // own read meets nothing first. The checkpoint below ends the process before the run's
+    // settlement is recorded.
+    if point == GATE_REFUSED_POINT {
+        host.switch_off_for_test(true)
+            .expect("the test-only switch");
+        *state.foreground_script.lock().expect("foreground script") =
+            Some(Arc::new(|_: usize, _: usize| {
+                Some("neutral.other_application".to_owned())
+            }));
+    }
     // The #670 test (e): the dispatch's lease expires (the sweep writes `lease.expired`), then
     // the process ends. The final review's M-2 test: an operator's emulator-control claim
     // waits at the expiry, so the sweep hands the key on to it (`lease.transferred`) and also
@@ -2197,6 +2229,7 @@ fn ladder_hand_off_crash_child_process() {
         "after_lease_release_before_policy_execution"
             | "lease_lapsed_mid_run"
             | "lease_lapsed_before_package"
+            | GATE_REFUSED_POINT
     ) {
         let marker = std::env::var_os("ACTINGCOMMAND_POLICY_CRASH_MARKER").expect("marker path");
         host.exit_at_scheduled_policy_checkpoint_for_test(&context, PathBuf::from(marker))
@@ -3354,6 +3387,142 @@ fn a_run_with_no_terminal_is_settled_as_interrupted_from_its_run_linked_release(
         1
     );
     assert_a_new_dispatch_proceeds(&host, root.path(), &run_id);
+    host.close().expect("close the restarted host");
+}
+
+/// The coordinator's ruling of 12-09, row 4 (`contracts/policy-suspension.md`, "A failure without
+/// task evidence"): a scheduled run whose first tap the foreground gate refused commits its
+/// terminal (`task.failed`, `application_not_foreground`) and its lease is released; the daemon ends
+/// before `policy.execution_recorded`. The child's configuration names the gate's code in a
+/// task-stage trigger item, and the run's lease end hands its key to no ladder. The restart writes
+/// no further release and settles the run once from its terminal: a failure of the gate's code,
+/// not an interrupted settlement, of the class `recoverable` (original and effective), with the
+/// fixture rule's first retry one backoff after the terminal (a settlement from a terminal at the
+/// start records no failure identity, as every such settlement); no ladder starts or is
+/// suppressed, before the restart or after it.
+#[test]
+fn a_gate_refused_run_is_settled_from_its_terminal_after_a_restart_and_starts_no_ladder() {
+    const GATE_CODE: &str = GATE_REFUSED_CODE;
+    let (root, registered) = crash_root();
+    let (mut child, marker) = spawn_ladder_crash_child_with(
+        root.path(),
+        GATE_REFUSED_POINT,
+        &[
+            (LADDER_CRASH_CLOCK_ENV, POLICY_NOW_UNIX_MS.to_string()),
+            // The run's first frame is the package's home, so its first step is the tap.
+            ("ACTINGCOMMAND_LADDER_CRASH_SUCCEED", "1".to_owned()),
+        ],
+    );
+    let deadline = Instant::now() + WAIT;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll the crash child") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child.kill().expect("kill the timed-out child");
+            let _ = child.wait();
+            panic!("the crash child timed out");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let (run_id, lease_id) = crash_run_identity(root.path());
+    let prefix = closed_ledger_events(root.path());
+    let shape = run_shape(&prefix, &run_id, &lease_id);
+    assert_eq!(
+        status.code(),
+        Some(87),
+        "the checkpoint ended the child:\n{shape}"
+    );
+    assert!(marker.is_file());
+    let terminals = prefix
+        .iter()
+        .filter(|event| {
+            event.event_type() == EventType::TaskFailed && event.links().run_id() == Some(&run_id)
+        })
+        .collect::<Vec<_>>();
+    let [terminal] = terminals.as_slice() else {
+        panic!("the run's terminal:\n{shape}");
+    };
+    assert_eq!(
+        terminal
+            .payload()
+            .outcome()
+            .map(|outcome| outcome.code().as_str()),
+        Some(GATE_CODE),
+        "{shape}"
+    );
+    assert_eq!(
+        run_count(&prefix, &run_id, EventType::LeaseReleased),
+        1,
+        "{shape}"
+    );
+    assert_eq!(
+        run_count(&prefix, &run_id, EventType::PolicyExecutionRecorded),
+        0,
+        "{shape}"
+    );
+    // The task-stage item names the gate's code: a terminal that were a ladder trigger would have
+    // handed the run's key to a ladder at its lease end, before the checkpoint.
+    assert!(
+        !prefix.iter().any(|event| matches!(
+            event.payload(),
+            EventPayload::Lease(LeasePayload::Transferred(transfer))
+                if transfer.from_lease_id() == lease_id
+        )),
+        "the run's lease end handed its key to no ladder:\n{shape}"
+    );
+
+    let host = restart_ladder_host_at(root.path(), registered, POLICY_RESTART_UNIX_MS);
+    let events = all_events(&host);
+    assert_eq!(
+        run_count(&events, &run_id, EventType::LeaseReleased),
+        1,
+        "no further release"
+    );
+    assert_eq!(
+        recorded_failure_code(&events, &run_id).as_deref(),
+        Some(GATE_CODE),
+        "settled from the run's terminal, not as interrupted"
+    );
+    let (observed_at_unix_ms, failure) = super::gate_sched_terminal::settlement_of(&events, run_id);
+    assert_eq!(failure.outcome.code().as_str(), GATE_CODE);
+    assert_eq!(failure.effective_class, PolicyFailureClass::Recoverable);
+    let (disposition, retry_attempt, retry_at_unix_ms) =
+        super::gate_sched_terminal::first_retry_by_the_rule(observed_at_unix_ms);
+    assert_eq!(failure.disposition, disposition);
+    assert_eq!(failure.retry_attempt, retry_attempt);
+    assert_eq!(failure.retry_at_unix_ms, retry_at_unix_ms);
+    let classes = events
+        .iter()
+        .filter(|event| event.links().run_id() == Some(&run_id))
+        .filter_map(|event| match event.payload() {
+            EventPayload::Policy(PolicyPayload::ExecutionRecorded(payload)) => {
+                match payload.policy_result() {
+                    PolicyExecutionOutcome::Failed { failure } => Some(failure.original_class),
+                    PolicyExecutionOutcome::Succeeded { .. }
+                    | PolicyExecutionOutcome::Stopped { .. } => None,
+                }
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(classes, [PolicyFailureClass::Recoverable]);
+    assert_eq!(
+        run_count(&events, &run_id, EventType::PolicyDispatchCompleted),
+        1
+    );
+    let ladders = phases(&events)
+        .into_iter()
+        .filter(|(_, phase)| {
+            matches!(
+                phase,
+                RuntimeLifecyclePhase::RecoveryLadderStarted { .. }
+                    | RuntimeLifecyclePhase::RecoveryLadderSuppressed { .. }
+            )
+        })
+        .count();
+    assert_eq!(ladders, 0, "no ladder");
+    assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the restarted host");
 }
 

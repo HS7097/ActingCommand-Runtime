@@ -6,14 +6,17 @@
 //! task. The host counts each policy run and direct run of an instance as it settles it, by the
 //! task its run record names; `RoutineSummary` and the daily summary of the Runtime's messages
 //! answer from here. Memory only: this holds no ledger handle and reads or writes nothing but
-//! itself, so a restart begins the memory, its revisions and every instance's coverage again.
+//! itself (and the outcome catalog the build embeds, for a code's ladder class), so a restart
+//! begins the memory, its revisions and every instance's coverage again.
 //! Pure: the host hands the settle time and the host's local offset at an instant.
 //!
 //! - **Counting.** A run that succeeded is a success; one that failed counts under its outcome
 //!   code; one that ended `contained_task_cancelled` (a stop, `StopInstanceRun`,
-//!   `CancelContainedTask`, a drain's cancel) is an interruption, never a failure. A run counts
-//!   in the buckets of its settle time. Health statistics only, never a count of runs done or
-//!   allowed (Alice's ruling 100).
+//!   `CancelContainedTask`, a drain's cancel) is an interruption, never a failure, and since
+//!   0.12.147 so is one whose terminal code the embedded catalog gives the ladder class
+//!   `planned_stop` (a run stopped on purpose, a handset's start gate among them), a scheduled
+//!   run's and a direct run's alike. A run counts in the buckets of its settle time. Health
+//!   statistics only, never a count of runs done or allowed (the owner's ruling 100).
 //! - **Buckets.** An hour bucket is one hour of the host's local clock, a day bucket one calendar
 //!   day of it, each opened from the host's local offset at the run that opens it: a day bucket
 //!   runs from that day's local midnight to the next, each by the offset then, so a day across a
@@ -26,7 +29,7 @@
 //!   revision of its last change, and a read after a revision answers only the buckets changed
 //!   after it (none for a revision above the current one).
 
-use actingcommand_contract::outcome::CodeStr;
+use actingcommand_contract::outcome::{CodeStr, LadderClass};
 use actingcommand_contract::{
     OwnerEpoch, RoutineSummaryBucket, RoutineSummaryFailure, RoutineSummaryGranularity,
     RoutineSummaryInstance, RoutineSummaryPage, RoutineSummaryTask, RuntimeErrorCode,
@@ -48,18 +51,26 @@ pub(crate) enum RunEnd {
     Succeeded,
     /// It failed: the outcome code of its terminal.
     Failed(CodeStr),
-    /// It ended `contained_task_cancelled`: neither a success nor a failure of its task.
+    /// It ended `contained_task_cancelled`, or (since 0.12.147) with a code of the ladder class
+    /// `planned_stop`: neither a success nor a failure of its task.
     Interrupted,
 }
 
 impl RunEnd {
     /// A run whose terminal carries the failure `code`, or none for a success: an interruption
     /// when the code is `contained_task_cancelled` (also a scheduled run's, whose terminal is a
-    /// failure that carries that code), otherwise a failure under it.
+    /// failure that carries that code) or, since 0.12.147, any code the embedded outcome catalog
+    /// gives the ladder class `planned_stop` (a run stopped on purpose, as the code's catalog
+    /// entry says; read by the class, as the recovery ladder reads it, never from a list of
+    /// codes), a scheduled run's and a direct run's alike; otherwise a failure under it.
     pub(crate) fn of_terminal(code: Option<CodeStr>) -> Self {
         match code {
             None => Self::Succeeded,
-            Some(code) if code == RuntimeErrorCode::ContainedTaskCancelled.code() => {
+            Some(code)
+                if code == RuntimeErrorCode::ContainedTaskCancelled.code()
+                    || actingcommand_runtime_config::ladder_class_of(code.as_str())
+                        == Some(LadderClass::PlannedStop) =>
+            {
                 Self::Interrupted
             }
             Some(code) => Self::Failed(code),

@@ -104,7 +104,10 @@ epoch is `running`; a later `runtime.started` or `runtime.takeover` makes it
 `interrupted_unterminated`. An actual main admission retains its admitted/running
 states. RUN-LEASE-END: without a terminal, a release or an expiry of the run's lease (the
 lease terminal its status reads) makes any run `interrupted_unterminated` too, admitted or
-not; a run whose lease is still held keeps its state. The internal first-fact sequence
+not; a run whose lease is still held keeps its state. Since 0.12.147 a scheduled run that ended
+with a failure no task step raised (the foreground gate's refusal, a handset's start gate) has its
+terminal ([policy-suspension.md](policy-suspension.md), "A failure without task evidence"), so
+it reads `failed` with its code where it read `interrupted_unterminated` before. The internal first-fact sequence
 drives interruption classification;
 `admitted_sequence` and `restarted_after_admission` describe only the actual main
 admission. Main package metadata remains absent until recorded, and maintenance
