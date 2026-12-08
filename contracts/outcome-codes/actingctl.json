@@ -2373,7 +2373,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingctl facts --instance: one instance's facts (InstanceFactSnapshot) were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4).",
+      "description": "actingctl facts --instance: one instance's facts were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4): snapshot is the instance's view (InstanceFactView: instance_alias, server_id and game_id when the configuration binds them, records), which carries no snapshot id and no ledger position.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

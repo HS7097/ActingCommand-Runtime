@@ -431,6 +431,10 @@ mod gate_392_lab_live_v;
 // by the Runtime's answer (`DisplayRuleView`); of one that declares less as before.
 #[path = "gate_392_lab_live_rule.rs"]
 mod gate_392_lab_live_rule;
+// The coordinator's rulings of 12-08, B: a regression case's `template_variants`, read for by the
+// runner as a run of such an instance reads, a name the package holds no image under refused.
+#[path = "gate_lab_gaps_b.rs"]
+mod gate_lab_gaps_b;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

@@ -3682,3 +3682,12 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_rule::lab_live_r6_the_revision_is_read_from_the_runtime_manifest_by_the_parse_rules",
 ]
 incident = ["#392 V5a"]
+
+# The coordinator's rulings of 12-08, B1 to B3 (contracts/resource-regression-case.md, the member template_variants), the regression runner on V5b's checked package admitted as it admits a package, no Runtime: a case naming the template variant that holds the image its scene shows passes where the same case without the member fails target_mismatch, and its verdict names the variants; a case without the member answers {id, package_id, verdict, checks} as before, and one naming a variant that holds the package's own image answers the same and the member; a name under which the package holds no image (on a package with variants, and on one without) fails member_invalid at its place and evaluates nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_lab_gaps_b::lab_gaps_b1_a_case_naming_a_variant_passes_on_the_frame_only_its_image_matches",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_lab_gaps_b::lab_gaps_b2_a_variant_the_package_holds_no_image_under_fails_member_invalid",
+]
+incident = ["LAB-GAPS-B"]

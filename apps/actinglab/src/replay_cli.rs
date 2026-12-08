@@ -42,16 +42,28 @@
 //! rule gives (it has no default) ends refused with `contained_task_variable_value_missing`
 //! before its first capture (`replay_run_refused`, `replay_scan_refused`). Without `--variable`
 //! the whole replay reads what it read before, byte for byte.
+//!
+//! The coordinator's rulings of 12-08, A1 to A3: `--facts` is the answer `facts --instance` and
+//! `ac_facts` give, whose `snapshot` is the instance's view (`InstanceFactView`), and nothing else.
+//! The replay builds from that view the snapshot a select step evaluates (`read_facts`): its
+//! context the view's alias, server and game; its id `snapshot:replay:` and the SHA-256 of the
+//! file; its ledger position the offline one. A view that binds no server and no game is refused
+//! `replay_facts_invalid`, never completed from the package's; the report `facts` names the
+//! instance's alias.
 
 use super::codes::ActinglabCode;
 use super::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Detail;
-use actingcommand_contract::{ContainedTaskRequest, InstanceFactSnapshot, ScanCoverageState};
+use actingcommand_contract::{
+    ContainedTaskRequest, InstanceFactContext, InstanceFactSnapshot, InstanceFactView,
+    ScanCoverageState,
+};
 use actingcommand_lab::{
     ExternallyVerifiedBundle, GivenParameterProblem, GivenVariableProblem, LabOcr,
-    OfflineReplayEnd, OfflineReplayError, OfflineReplayFacts, PreparedContainedTask,
-    ScanDeclaration, replay_contained_task_with_tables, replay_scan_with_tables,
+    OFFLINE_SNAPSHOT_POSITION, OfflineReplayEnd, OfflineReplayError, OfflineReplayFacts,
+    PreparedContainedTask, ScanDeclaration, replay_contained_task_with_tables,
+    replay_scan_with_tables,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -65,6 +77,9 @@ const REPLAY_INSTANCE: &str = "offline.replay";
 /// A Runtime answers one instance's facts within one 1 MiB IPC frame; a saved answer stays well
 /// inside this bound.
 const MAX_FACTS_BYTES: u64 = 4 * 1024 * 1024;
+/// The coordinator's rulings of 12-08, A1: the id of the snapshot built from a `--facts` file is
+/// this prefix and the SHA-256 of the file's bytes, since the instance's view names none.
+const REPLAY_FACTS_SNAPSHOT_PREFIX: &str = "snapshot:replay:";
 /// A scan declaration is a few hundred bytes; a saved one stays well inside this bound.
 const MAX_SCAN_BYTES: u64 = 1024 * 1024;
 /// Workflow #434 LAB-5B2: the flags `replay` takes.
@@ -687,18 +702,24 @@ pub(crate) fn admit_with(package: &Path, ocr: &LabOcr) -> CliOutcome<PreparedCon
 
 /// One instance's facts as a Runtime answers them: the result of `actingctl facts --instance`
 /// (the members of its line; the line's `outcome` is not read) or of MCP `ac_facts` with scope
-/// `instance`.
+/// `instance`. The coordinator's rulings of 12-08, A1: `snapshot` is the instance's view as the
+/// Lab's `facts` encodes it (`InstanceFactView`); an answer of another shape is refused.
 #[derive(Deserialize)]
 struct InstanceFactsAnswer {
     scope: String,
     read_at_unix_ms: u64,
-    snapshot: InstanceFactSnapshot,
+    snapshot: InstanceFactView,
     records_total: u64,
     records_kept: u64,
 }
 
 /// The `--facts` snapshot, evaluated at the instant the Runtime read it. An answer read with a
-/// key prefix is refused: it leaves out records a select step may read.
+/// key prefix is refused: it leaves out records a select step may read. The coordinator's rulings
+/// of 12-08, A1 and A2: the answer's view, valid, is read into the snapshot a select step
+/// evaluates: its context the view's alias, server and game, its id
+/// [`REPLAY_FACTS_SNAPSHOT_PREFIX`] and the SHA-256 of the file's bytes, its ledger position the
+/// offline one (the view names neither). A view that binds no server and no game is refused: a
+/// select step compares both with its package's, and neither is taken from the package.
 fn read_facts(path: &Path) -> CliOutcome<OfflineReplayFacts> {
     let unreadable = |error: std::io::Error| {
         CliError::new(
@@ -746,14 +767,43 @@ fn read_facts(path: &Path) -> CliOutcome<OfflineReplayFacts> {
         .snapshot
         .validate()
         .map_err(|error| invalid(format!("the snapshot is invalid: {error}")))?;
+    let InstanceFactView {
+        instance_alias,
+        server_id,
+        game_id,
+        records,
+    } = answer.snapshot;
+    let (Some(server_id), Some(game_id)) = (server_id, game_id) else {
+        return Err(invalid(format!(
+            "the view of {instance_alias} binds no server and no game, which a select step \
+             compares with its package's"
+        )));
+    };
+    let snapshot = InstanceFactSnapshot {
+        snapshot_id: format!(
+            "{REPLAY_FACTS_SNAPSHOT_PREFIX}{}",
+            super::sha256::hex_sha256(&bytes)
+        ),
+        ledger_position: OFFLINE_SNAPSHOT_POSITION,
+        context: InstanceFactContext {
+            instance_id: instance_alias,
+            server_id,
+            game_id,
+        },
+        records,
+    };
+    snapshot
+        .validate()
+        .map_err(|error| invalid(format!("the snapshot is invalid: {error}")))?;
     Ok(OfflineReplayFacts::Snapshot {
-        snapshot: answer.snapshot,
+        snapshot,
         read_at_unix_ms: answer.read_at_unix_ms,
     })
 }
 
 /// What the replay evaluated a select step with: the given snapshot and the instant it was
-/// read, or the empty snapshot and the replay's own instant.
+/// read, or the empty snapshot and the replay's own instant. The coordinator's rulings of 12-08,
+/// A3: the given snapshot is named by the instance whose view it was read from.
 fn facts_report(facts: &OfflineReplayFacts) -> Value {
     match facts {
         OfflineReplayFacts::Empty { now_unix_ms } => {
@@ -764,7 +814,7 @@ fn facts_report(facts: &OfflineReplayFacts) -> Value {
             read_at_unix_ms,
         } => json!({
             "source": "snapshot",
-            "snapshot_id": snapshot.snapshot_id,
+            "instance_alias": snapshot.context.instance_id,
             "records": snapshot.records.len(),
             "read_at_unix_ms": read_at_unix_ms
         }),

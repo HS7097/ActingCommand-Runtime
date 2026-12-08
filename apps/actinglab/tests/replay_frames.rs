@@ -6,10 +6,13 @@
 // instance answer of a Runtime; without an OCR model a package with an OCR target is reported
 // as `lab_ocr_unavailable` (Workflow #396 LAB-3); offline `observe` lists an operation whose
 // `to` names several pages. This actinglab runs outside an installation, so it has no OCR
-// model.
+// model. The coordinator's rulings of 12-08, A1 to A3: `--facts` is the answer the Lab's `facts`
+// gives, whose snapshot is the instance's view; the replay names that instance, and refuses a view
+// that binds no server and no game, and an answer of the shape it read before.
 
 use actingcommand_contract::{
     FactContent, FactRecord, FactScope, FactValue, InstanceFactContext, InstanceFactSnapshot,
+    InstanceFactView,
 };
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
 use serde_json::{Value, json};
@@ -31,15 +34,17 @@ const NOT_READY: [u8; 3] = [0, 0, 0];
 // `to` names two pages, over the frames of a directory in file-name order; it asks nothing (its
 // standard input is closed) and executes nothing. A run that completes exits 0 with the entry
 // check, the step with its destination set and the page it reached, and the end; given
-// `--facts`, the replay names the snapshot it evaluated a select step with and the instant it
-// was read. A run that needs a frame after the last one exits non-zero with replay_run_refused,
-// the step it had started and the run's own end.
+// `--facts`, the replay names the instance whose facts it evaluated a select step with (the
+// coordinator's rulings of 12-08, A3: the answer is the Lab's `facts` answer, its snapshot the
+// instance's view) and the instant they were read. A run that needs a frame after the last one
+// exits non-zero with replay_run_refused, the step it had started and the run's own end.
 #[test]
 fn replay_frames_runs_a_package_without_asking_and_exits_by_how_the_run_ended() {
     let temp = TempDir::new().unwrap();
     let package = write_package(&temp, None);
     let facts = temp.path().join("facts.json");
-    fs::write(&facts, serde_json::to_vec(&facts_answer()).unwrap()).unwrap();
+    let answer = facts_answer(Some("test"), Some("neutral"));
+    fs::write(&facts, serde_json::to_vec(&answer).unwrap()).unwrap();
     let completed = frames(&temp, "completed", &[(HOME, READY), (ALTERNATE, NOT_READY)]);
 
     let output = replay(&temp, &package, &completed, Some(&facts));
@@ -64,8 +69,10 @@ fn replay_frames_runs_a_package_without_asking_and_exits_by_how_the_run_ended() 
     assert_eq!(data["frames_read"], 2);
     assert_eq!(data["frames_given"], 2);
     assert_eq!(data["facts"]["source"], "snapshot");
-    assert_eq!(data["facts"]["snapshot_id"], "snapshot-a");
+    assert_eq!(data["facts"]["instance_alias"], "instance-a");
+    assert_eq!(data["facts"]["records"], 1);
     assert_eq!(data["facts"]["read_at_unix_ms"], 1_000_500);
+    assert!(data["facts"].get("snapshot_id").is_none(), "{data}");
 
     let short = frames(&temp, "short", &[(HOME, READY)]);
     let output = replay(&temp, &package, &short, None);
@@ -84,6 +91,34 @@ fn replay_frames_runs_a_package_without_asking_and_exits_by_how_the_run_ended() 
     assert_eq!(details["steps"][0]["reached_page"], Value::Null);
     assert_eq!(details["frames_read"], 1);
     assert_eq!(details["facts"]["source"], "empty");
+}
+
+// The coordinator's rulings of 12-08, A2: a select step compares the snapshot's server and game
+// with its package's, so an answer whose view binds no server and no game (a Runtime without a
+// policy section), or only one of them, is refused with replay_facts_invalid before any frame is
+// read, never completed from the package; so is an answer whose snapshot has the shape the replay
+// read before (an `InstanceFactSnapshot` with its id and ledger position), which no tool gives.
+#[test]
+fn replay_facts_refuses_a_view_without_its_server_and_game_and_the_former_shape() {
+    let temp = TempDir::new().unwrap();
+    let package = write_package(&temp, None);
+    let sequence = frames(&temp, "frames", &[(HOME, READY), (ALTERNATE, NOT_READY)]);
+    let answers = [
+        ("unbound", facts_answer(None, None)),
+        ("server_only", facts_answer(Some("test"), None)),
+        ("former_shape", former_facts_answer()),
+    ];
+    for (name, answer) in answers {
+        let facts = temp.path().join(format!("{name}.json"));
+        fs::write(&facts, serde_json::to_vec(&answer).unwrap()).unwrap();
+        let output = replay(&temp, &package, &sequence, Some(&facts));
+        assert!(!output.status.success(), "{name}: {}", describe(&output));
+        let error = &envelope(&output);
+        assert_eq!(
+            error["outcome"]["code"], "replay_facts_invalid",
+            "{name}: {error}"
+        );
+    }
 }
 
 // T-01 with Workflow #396 LAB-3: without an OCR model, a package whose recognition pack has an
@@ -320,10 +355,9 @@ fn write_package(temp: &TempDir, extra_target: Option<Value>) -> PathBuf {
     path
 }
 
-// The instance answer of `actingctl facts --instance` / MCP `ac_facts`, read without a key
-// prefix: one fact of the instance, read 500 ms after it was published.
-fn facts_answer() -> Value {
-    let record = FactRecord {
+// One fact of the instance `instance-a`, published at 1 000 000.
+fn instance_record() -> FactRecord {
+    FactRecord {
         scope: FactScope::Instance {
             instance_id: "instance-a".to_owned(),
         },
@@ -340,7 +374,33 @@ fn facts_answer() -> Value {
         schema_version: "fact.v1".to_owned(),
         resource_bundle_hash: "0".repeat(64),
         invalidate_on: Vec::new(),
+    }
+}
+
+// The instance answer of `actingctl facts --instance` / MCP `ac_facts`, read without a key
+// prefix, as the Lab's `facts` encodes it (`crates/lab-ops`, `facts::read`): `{scope,
+// read_at_unix_ms, snapshot, records_total, records_kept}`, the snapshot the instance's view, here
+// bound to `server_id` and `game_id` as given (both, or neither, as the configuration binds them),
+// with the instance's one fact, read 500 ms after it was published.
+fn facts_answer(server_id: Option<&str>, game_id: Option<&str>) -> Value {
+    let view = InstanceFactView {
+        instance_alias: "instance-a".to_owned(),
+        server_id: server_id.map(str::to_owned),
+        game_id: game_id.map(str::to_owned),
+        records: vec![instance_record()],
     };
+    json!({
+        "scope": "instance",
+        "read_at_unix_ms": 1_000_500,
+        "snapshot": view,
+        "records_total": 1,
+        "records_kept": 1
+    })
+}
+
+// The answer of the shape the replay read before the coordinator's rulings of 12-08: its snapshot
+// an `InstanceFactSnapshot`, with an id, a ledger position and a context.
+fn former_facts_answer() -> Value {
     let snapshot = InstanceFactSnapshot {
         snapshot_id: "snapshot-a".to_owned(),
         ledger_position: 7,
@@ -349,7 +409,7 @@ fn facts_answer() -> Value {
             server_id: "test".to_owned(),
             game_id: "neutral".to_owned(),
         },
-        records: vec![record],
+        records: vec![instance_record()],
     };
     json!({
         "scope": "instance",

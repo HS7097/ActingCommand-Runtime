@@ -59,7 +59,7 @@ column means. 210 codes.
 | `install_transition_reported` | success | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): Actingctl install-transition went with InstallTransition. |
 | `instance_ambiguous` | error | none | 0.12.0 | active | pending | TBD | An instance selector names more than one configured instance. |
 | `instance_emulator_controlled` | success | none | 0.12.0 | active | pending | TBD | actingctl emulator start\|stop\|restart: the Runtime completed the emulator control. |
-| `instance_facts_reported` | success | none | 0.12.0 | active | pending | TBD | actingctl facts --instance: one instance's facts (InstanceFactSnapshot) were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4). |
+| `instance_facts_reported` | success | none | 0.12.0 | active | pending | TBD | actingctl facts --instance: one instance's facts were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4): snapshot is the instance's… |
 | `instance_facts_view_changed` | warning | none | 0.12.105 | active | pending | written | Workflow #503 FACT-P fix round 1 (contracts/instance-fact-store.md, "Pages"): the facts of an instance were answered from the pages of the instance fact read,… |
 | `instance_frame_exported` | success | none | 0.12.0 | active | pending | TBD | actingctl observe --export: the observed frame was read back verified and written to the export folder. |
 | `instance_frames_captured` | success | none | 0.12.0 | active | pending | TBD | actingctl stream: the Runtime captured the frame sequence. |
