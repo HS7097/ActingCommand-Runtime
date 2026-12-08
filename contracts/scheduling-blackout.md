@@ -342,7 +342,10 @@ above;
 `decision_id`, `failure_code` and `observed_at_unix_ms`; Workflow #490 ENTRY-A, since 0.12.77,
 register §1.494; [policy-suspension.md](policy-suspension.md), "A failure at the entry"): a
 scheduled run there failed at its entry (`task_id`, `decision_id`, its failure `failure_code`, a
-code of class `pack_logic_mismatch`, since `observed_at_unix_ms`), and no recovery or run of the
+code of class `pack_logic_mismatch`, since `observed_at_unix_ms`) and blocked it (since 0.12.144,
+the owner's ruling of 12-08: only after another task's failure at the entry there since a run was
+last let in, when its own recovery did not recover, or while it was blocked already; "One failure
+holds its pair, not the instance"), and no recovery or run of the
 instance has succeeded since, no resume lifted a pause of it, no blackout covered it at the lease
 sweep's tick and no fence took it, and the Runtime did not restart. Every candidate of the instance waits, an owed rerun, an immediate rerun, a remedy
 request or retry and a chain's successor included, with no wake of its own: the block's end is
@@ -364,10 +367,12 @@ an instance not blocked or for a store update task that passes the block, a cand
 (instance, catalog task) failed at its entry n times in a row waits `instance_entry_task_waiting`
 (`count`, `next_eligible_unix_ms`) until `scheduling.unavailable_probe`'s interval for n has passed
 since the end of the block that failure set and of any later block of the instance (since its
-settlement until a block ends), and one set aside for its window waits
+settlement until a block ends; after a failure that blocked nothing, at least until the end of the
+cool-down window it met the ladder in, read again at each evaluation as #503 LADDER-HOLD reads its
+pair below, which the activity window's end does not cut), and one set aside for its window waits
 `instance_entry_task_set_aside` (`count`, `limit_count`, `window_end_unix_ms`) until the window's
-end; each wakes at its end and neither holds past the window's end; a fact refresh names the code
-as its `gate_code`. Only that task waits: the instance's other candidates are not held, and no rule
+end; each wakes at its end and neither holds past the window's end (but for that wait for the
+ladder); a fact refresh names the code as its `gate_code`. Only that task waits: the instance's other candidates are not held, and no rule
 that orders tasks changes. Right after it (#503 PACE, since 0.12.100, register §1.545;
 [policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing"), on an instance
 not blocked, a candidate ENTRY-A's pair gate does not hold whose pair (instance, catalog task) has

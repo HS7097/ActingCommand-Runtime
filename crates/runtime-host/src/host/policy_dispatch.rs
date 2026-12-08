@@ -2087,8 +2087,9 @@ impl HostShared {
             )?;
             // Workflow #490 ENTRY-A: the entry-blocked instances, read under the gate a settlement
             // blocks its instance under, so no evaluation sees a run's settlement without its
-            // block.
-            let entry_blocked = self.entry_block_gates()?;
+            // block; the owner's ruling of 12-08 (E3): with the instances a pair of which waits
+            // for the ladder.
+            let entry_blocked = self.entry_block_gates_with_ladders()?;
             // #503 PACE (register §1.545): the pairs whose scheduled runs keep failing, read under
             // the same gate a settlement counts them under.
             let failure_paced = self.failure_pacing_gates()?;

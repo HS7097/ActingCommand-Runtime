@@ -1336,7 +1336,8 @@ fn pace_p9_a_a_stop_and_a_condition_leave_the_pair_as_it_was_and_a_pausing_settl
 /// end its run fails at its entry (the settlement armed so, as `gate_490_entry_a` arms it): the
 /// record is a condition of the instance, this slice's pair stays as it was, and ENTRY-A's pair and
 /// block are as on main for the same inputs (one in a row, none against it, waiting the first
-/// interval from the settlement; the instance blocked).
+/// interval from the settlement; since the owner's ruling of 12-08 the instance is not blocked by
+/// one failure at the entry, which holds its pair alone).
 #[test]
 fn pace_p9_b_a_failure_at_the_entry_leaves_the_pair_as_it_was_and_entry_a_counts_it_as_on_main() {
     let mut pace = Pace::start(&sources(&[due(TASK, 100)], 1, 3), at(1, 6, 0));
@@ -1371,8 +1372,8 @@ fn pace_p9_b_a_failure_at_the_entry_leaves_the_pair_as_it_was_and_entry_a_counts
         pace.host()
             .entry_block_for_test(ALIAS)
             .expect("ENTRY-A's block")
-            .is_some(),
-        "the instance is entry-blocked"
+            .is_none(),
+        "one failure at the entry blocks nothing"
     );
     pace.close();
 }

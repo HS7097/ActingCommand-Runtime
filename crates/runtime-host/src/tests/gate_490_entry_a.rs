@@ -174,6 +174,20 @@
 //! failure alone and ends for good once nothing holds it (T10, and across activity windows T11); a
 //! resume (T12), an entry block set on the instance (T13) and a fence (T14) let the kept recovery
 //! go.
+//!
+//! The owner's ruling of 12-08 (E1 to E7): one failure at the entry holds its pair alone; the
+//! instance is blocked only when another pair failed at its entry since a scheduled run was last
+//! let in there (E2 (a)), when the failure's own recovery did not recover (E2 (b), at the
+//! settlement or at that recovery's end) or when it is blocked already. The tests whose subject
+//! is the block itself (its end, its recoveries, its stretch, the turn order at its end) seed
+//! another pair's failure before each failure that is to block ([`witness`], E2 (a)), so they run
+//! as before; T1, T2 and the replay of T1, T3 and T4 assert the new behaviour (no block at one
+//! failure; the replay's block set by its exhausted ladder); R5 (a) and K4 run unchanged, their
+//! block set by E2 (b). New: one failure holds its pair and another task runs (E1); a second
+//! pair's failure blocks, not after a run let in (E2 (a)); a recovery that did not recover sets
+//! the block at its end (E2 (b)); the pair waits for the window its failure met the ladder in (E3);
+//! an excluded code alone climbs no ladder (E4); a long series tells a person once per series
+//! (E5); alone, the task is tried again at its interval, blocking and restarting nothing (E7).
 
 use super::gate_369_s6c::{instance_scope, pause, resume};
 use super::gate_373_nav3a::{
@@ -510,10 +524,12 @@ fn assert_condition_at_entry_with(failure: &PolicyFailureRecord, code: &str) {
 
 /// T1: the run of the budget fixture's task (its daily limit 4) fails at its entry. Its record is a
 /// condition of the instance; the pair's value record holds no count for the day, no failure streak
-/// and no owed rerun; the instance is blocked by that run. An evaluation a second later dispatches
-/// nothing: the task, due at every evaluation, waits `instance_entry_blocked` naming the run, its
-/// failure and since when, with no immediate rerun; the not-running row says it, since that
-/// evaluation.
+/// and no owed rerun. The owner's ruling of 12-08 (E1): one failure at the entry blocks nothing
+/// (before it, the instance was blocked by that run); its pair waits its first interval. An
+/// evaluation a second later dispatches nothing: the task, due at every evaluation, waits
+/// `instance_entry_task_waiting` naming the run, its failure and since when, not
+/// `instance_entry_blocked`, with no immediate rerun; the not-running row does not say the
+/// instance is blocked.
 #[test]
 fn entry_a_t1_a_failure_at_the_entry_settles_as_a_condition_and_blocks_the_instance() {
     let root = TempDir::new().expect("tempdir");
@@ -542,33 +558,21 @@ fn entry_a_t1_a_failure_at_the_entry_settles_as_a_condition_and_blocks_the_insta
         "no rerun owed: {record:?}"
     );
 
-    let (gate, awaiting_person, held) = host
-        .entry_block_for_test(POLICY_INSTANCE_ALIAS)
-        .expect("the instance's block")
-        .expect("the instance is blocked");
     assert_eq!(
-        (
-            gate.task_id.as_str(),
-            gate.decision_id.as_str(),
-            gate.failure_code.as_str(),
-            gate.since_unix_ms
-        ),
-        (
-            TASK,
-            intent.decision_id.as_str(),
-            PAGE_UNKNOWN,
-            settled.observed_at_unix_ms
-        )
+        host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the instance's block"),
+        None,
+        "one failure at the entry blocks nothing (E1)"
     );
-    assert!(!awaiting_person);
-    assert_eq!(held, None);
+    let until = settled.observed_at_unix_ms + FIRST_INTERVAL_MS;
+    assert_eq!(pair(&host, TASK), Some((1, 0, until, false)), "its pair");
 
     let at = settled.observed_at_unix_ms + 1_000;
     advance_manual_clock_to(&clock, at);
     let evaluation = evaluate(&host, at, 200);
     assert!(
         !dispatched(&evaluation, TASK),
-        "nothing is dispatched to the blocked instance: {evaluation:#?}"
+        "the task waits: {evaluation:#?}"
     );
     assert!(
         evaluation
@@ -577,8 +581,11 @@ fn entry_a_t1_a_failure_at_the_entry_settles_as_a_condition_and_blocks_the_insta
             .all(|intent| intent.instance_id != POLICY_INSTANCE_ALIAS),
         "no candidate of the instance: {evaluation:#?}"
     );
-    let reason = block_reason(&evaluation, TASK)
-        .unwrap_or_else(|| panic!("the task waits for the block: {evaluation:#?}"));
+    assert_eq!(block_reason(&evaluation, TASK), None, "no block");
+    let reason = reason_of(&evaluation, TASK, HostCode::InstanceEntryTaskWaiting)
+        .unwrap_or_else(|| panic!("the task waits for its pair: {evaluation:#?}"));
+    assert_eq!(reason.value("count"), Some(&json!(1)));
+    assert_eq!(reason.value("next_eligible_unix_ms"), Some(&json!(until)));
     assert_eq!(
         reason.value("instance_id"),
         Some(&json!(POLICY_INSTANCE_ALIAS))
@@ -601,16 +608,16 @@ fn entry_a_t1_a_failure_at_the_entry_settles_as_a_condition_and_blocks_the_insta
             .any(|reason| reason.outcome.code().as_str() == "failure_retry_immediate"),
         "no immediate rerun: {evaluation:#?}"
     );
-    let (why, since_unix_ms) = not_running(&host);
-    assert_eq!(why.code().as_str(), BLOCKED, "{why:?}");
-    assert_eq!(since_unix_ms, at);
+    let (why, _) = not_running(&host);
+    assert_ne!(why.code().as_str(), BLOCKED, "{why:?}");
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
 }
 
 /// T2: a rule whose `escalation_threshold` is 1. A failure at its entry settles as a condition and
 /// does not pause its pair; the same rule's failure in a step of its main package (on a fresh root)
-/// still pauses it at once (`repeated_failure`) and blocks nothing.
+/// still pauses it at once (`repeated_failure`). Neither blocks the instance (the owner's ruling of
+/// 12-08, E1: one failure at the entry no longer does).
 #[test]
 fn entry_a_t2_a_threshold_of_one_pauses_a_step_failure_and_never_a_failure_at_the_entry() {
     for case in ["at_entry", "in_a_step"] {
@@ -637,7 +644,10 @@ fn entry_a_t2_a_threshold_of_one_pauses_a_step_failure_and_never_a_failure_at_th
             .expect("the instance's block");
         if case == "at_entry" {
             assert_settled_at_entry(&failure);
-            assert!(blocked.is_some(), "{case}");
+            assert!(
+                blocked.is_none(),
+                "{case}: one failure at the entry blocks nothing"
+            );
         } else {
             assert_eq!(failure.condition, None, "{case}");
             assert_eq!(
@@ -764,6 +774,51 @@ fn set_aside_reports(host: &RuntimeHost) -> Vec<Outcome> {
     failed_outcomes(host, HostCode::InstanceEntryTaskSetAsideReported)
 }
 
+/// The owner's ruling of 12-08 (E2 (a)): a pair of the policy instance no catalogue task names.
+const WITNESS: &str = "fixture.witness";
+
+/// The owner's ruling of 12-08 (E2 (a)): [`WITNESS`]'s pair seeded as one whose failure at the
+/// entry came after the instance last let a scheduled run in, set aside (so the turn order at a
+/// block's end gives it no place): the next failure at the entry of a task there blocks the
+/// instance, as every one did before that ruling. Seeded again before each failure that is to
+/// block, as a run let in since would leave it behind.
+fn witness(host: &RuntimeHost) {
+    host.seed_entry_pair_for_test(
+        POLICY_INSTANCE_ALIAS,
+        WITNESS,
+        (1, POLICY_NOW_UNIX_MS, 0, true),
+    )
+    .expect("seed another pair's failure at the entry");
+}
+
+/// The owner's ruling of 12-08: [`settle_at_entry_after`] of a failure that blocks the instance,
+/// another pair's failure seeded first ([`witness`]).
+fn settle_blocking_after(
+    host: &RuntimeHost,
+    clock: &ManualRuntimeClock,
+    intent: &DispatchIntent,
+    run_ms: u64,
+) -> actingcommand_contract::PolicyExecutionEventData {
+    witness(host);
+    settle_at_entry_after(host, clock, intent, run_ms)
+}
+
+/// The owner's ruling of 12-08: [`settle_at_entry`] of a failure that blocks the instance
+/// ([`settle_blocking_after`]).
+fn settle_blocking(
+    host: &RuntimeHost,
+    clock: &ManualRuntimeClock,
+    intent: &DispatchIntent,
+) -> actingcommand_contract::PolicyExecutionEventData {
+    settle_blocking_after(host, clock, intent, RUN_MS)
+}
+
+/// The owner's ruling of 12-08 (E5): the `instance_entry_task_failing_awaiting_person` warnings of
+/// `host`.
+fn failing_reports(host: &RuntimeHost) -> Vec<Outcome> {
+    failed_outcomes(host, HostCode::InstanceEntryTaskFailingAwaitingPerson)
+}
+
 /// M1 (ruling 1; the settlement hook, two tasks, `escalation_threshold` 1): `TASK` fails at its
 /// entry; after its block's end, while it waits, `OTHER` is dispatched and succeeds (a scheduled
 /// run let in, which since fix round 5 ends `TASK`'s wait at once, ruling 3 (ii)); `TASK`'s second
@@ -784,7 +839,7 @@ fn entry_m1_failures_at_the_entry_with_another_run_let_in_before_each_never_coun
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
     assert_eq!(first.task_id, TASK, "the task comes first");
-    let mut settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let mut settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     assert_settled_at_entry(&failure_of(&settled));
     for (seed, next_day) in [(101, false), (103, true)] {
         let block_end = settled.observed_at_unix_ms + BLOCK_MS;
@@ -799,7 +854,7 @@ fn entry_m1_failures_at_the_entry_with_another_run_let_in_before_each_never_coun
         };
         let next = admit_at(&host, &clock, at, seed + 1);
         assert_eq!(next.task_id, TASK, "{seed}");
-        settled = settle_at_entry_after(&host, &clock, &next, ENTRY_RUN_MS);
+        settled = settle_blocking_after(&host, &clock, &next, ENTRY_RUN_MS);
         let failure = failure_of(&settled);
         assert_settled_at_entry(&failure);
         let record = latest_value_record(&host);
@@ -832,7 +887,7 @@ fn entry_m2_the_pair_waits_from_its_blocks_end_so_the_healthy_task_runs_first_an
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
     assert_eq!(first.task_id, TASK);
-    let settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     assert_eq!(
         pair(&host, TASK),
         Some((1, 0, settled.observed_at_unix_ms + FIRST_INTERVAL_MS, false)),
@@ -889,7 +944,7 @@ fn entry_m2_the_pair_waits_from_its_blocks_end_so_the_healthy_task_runs_first_an
     );
     let second = admit_at(&host, &clock, at, 152);
     assert_eq!(second.task_id, TASK);
-    let settled = settle_at_entry_after(&host, &clock, &second, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &second, ENTRY_RUN_MS);
     assert_settled_at_entry(&failure_of(&settled));
     let block_end = settled.observed_at_unix_ms + BLOCK_MS;
     recover_at(&host, &clock, block_end);
@@ -950,7 +1005,7 @@ fn entry_m3_a_at_the_threshold_the_pair_is_set_aside_until_its_windows_end_and_a
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
     assert_eq!(first.task_id, TASK);
-    let mut settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let mut settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     let window_end = failure_of(&settled)
         .condition
         .expect("a condition")
@@ -976,7 +1031,7 @@ fn entry_m3_a_at_the_threshold_the_pair_is_set_aside_until_its_windows_end_and_a
             seed + 1,
         );
         assert_eq!(last.task_id, TASK);
-        settled = settle_at_entry_after(&host, &clock, &last, ENTRY_RUN_MS);
+        settled = settle_blocking_after(&host, &clock, &last, ENTRY_RUN_MS);
         assert_settled_at_entry(&failure_of(&settled));
         let (in_a_row, counted, _, set_aside) = pair(&host, TASK).expect("the pair");
         assert_eq!((in_a_row, counted, set_aside), (1, against, against == 2));
@@ -1027,7 +1082,7 @@ fn entry_m3_b_a_failure_with_nothing_let_in_since_the_previous_one_does_not_coun
     host.activate_policy_catalog(&sources(1))
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
-    let mut settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let mut settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     for (in_a_row, seed) in [(2_u32, 101), (3, 102)] {
         let block_end = settled.observed_at_unix_ms + BLOCK_MS;
         recover_at(&host, &clock, block_end);
@@ -1038,7 +1093,7 @@ fn entry_m3_b_a_failure_with_nothing_let_in_since_the_previous_one_does_not_coun
             "from the block's end"
         );
         let next = admit_at(&host, &clock, until, seed);
-        settled = settle_at_entry_after(&host, &clock, &next, ENTRY_RUN_MS);
+        settled = settle_blocking_after(&host, &clock, &next, ENTRY_RUN_MS);
         let (counted_in_a_row, against, _, set_aside) = pair(&host, TASK).expect("the pair");
         assert_eq!((counted_in_a_row, against, set_aside), (in_a_row, 0, false));
     }
@@ -1065,7 +1120,7 @@ fn entry_m3_c_two_broken_pairs_and_a_healthy_task_the_healthy_task_runs_and_both
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
     assert_eq!(first.task_id, TASK);
-    let task_settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let task_settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     let first_end = task_settled.observed_at_unix_ms + BLOCK_MS;
     recover_at(&host, &clock, first_end);
     let broken = admit_at(&host, &clock, first_end + 1_000, 101);
@@ -1073,7 +1128,7 @@ fn entry_m3_c_two_broken_pairs_and_a_healthy_task_the_healthy_task_runs_and_both
         broken.task_id, BROKEN,
         "the task waits, the broken one goes"
     );
-    let broken_settled = settle_at_entry_after(&host, &clock, &broken, ENTRY_RUN_MS);
+    let broken_settled = settle_blocking_after(&host, &clock, &broken, ENTRY_RUN_MS);
     let mut block_end = broken_settled.observed_at_unix_ms + BLOCK_MS;
     assert!(
         block_end > first_end + FIRST_INTERVAL_MS,
@@ -1106,7 +1161,7 @@ fn entry_m3_c_two_broken_pairs_and_a_healthy_task_the_healthy_task_runs_and_both
         };
         let next = admit_at(&host, &clock, at, seed);
         assert_eq!(next.task_id, task_id);
-        let settled = settle_at_entry_after(&host, &clock, &next, ENTRY_RUN_MS);
+        let settled = settle_blocking_after(&host, &clock, &next, ENTRY_RUN_MS);
         let (_, against, _, set_aside) = pair(&host, task_id).expect("the pair");
         assert_eq!((against, set_aside), (1, true), "{task_id}");
         block_end = settled.observed_at_unix_ms + BLOCK_MS;
@@ -1149,7 +1204,7 @@ fn entry_m7_a_catalogue_with_a_changed_package_frees_a_set_aside_pair_at_once() 
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
     assert_eq!(first.task_id, TASK);
-    let settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     let window_end = failure_of(&settled)
         .condition
         .expect("a condition")
@@ -1168,7 +1223,7 @@ fn entry_m7_a_catalogue_with_a_changed_package_frees_a_set_aside_pair_at_once() 
         102,
     );
     assert_eq!(second.task_id, TASK);
-    let settled = settle_at_entry_after(&host, &clock, &second, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &second, ENTRY_RUN_MS);
     assert_eq!(
         pair(&host, TASK).map(|(_, against, _, set_aside)| (against, set_aside)),
         Some((1, true)),
@@ -1234,7 +1289,7 @@ fn entry_n1_a_sensitive_tasks_failure_at_the_entry_settles_as_a_condition_and_ne
         .expect("activate the catalog");
     let (intent, admission) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
     assert_eq!(admission.budget.task_daily_used, Some(1));
-    let settled = settle_at_entry_after(&host, &clock, &intent, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &intent, ENTRY_RUN_MS);
     let failure = failure_of(&settled);
     assert_settled_at_entry(&failure);
     assert!(!failure.sensitive, "settled as any task's: {failure:?}");
@@ -1280,13 +1335,13 @@ fn entry_n3_a_after_an_outage_the_pairs_at_the_maximum_come_due_apart_and_a_run_
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
     assert_eq!(first.task_id, TASK);
-    let settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     let mut block_end = settled.observed_at_unix_ms + BLOCK_MS;
     recover_at(&host, &clock, block_end);
     for (task_id, seed) in [(BROKEN, 101), (OTHER, 102)] {
         let intent = admit_at(&host, &clock, block_end + 1_000, seed);
         assert_eq!(intent.task_id, task_id, "the outage");
-        let settled = settle_at_entry_after(&host, &clock, &intent, ENTRY_RUN_MS);
+        let settled = settle_blocking_after(&host, &clock, &intent, ENTRY_RUN_MS);
         block_end = settled.observed_at_unix_ms + BLOCK_MS;
         recover_at(&host, &clock, block_end);
     }
@@ -1302,7 +1357,7 @@ fn entry_n3_a_after_an_outage_the_pairs_at_the_maximum_come_due_apart_and_a_run_
 
     let again = admit_at(&host, &clock, block_end + FIRST_INTERVAL_MS, 103);
     assert_eq!(again.task_id, TASK, "the first turn, the only one due");
-    let settled = settle_at_entry_after(&host, &clock, &again, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &again, ENTRY_RUN_MS);
     block_end = settled.observed_at_unix_ms + BLOCK_MS;
     recover_at(&host, &clock, block_end);
     assert_eq!(
@@ -1358,7 +1413,7 @@ fn entry_n3_a_after_an_outage_the_pairs_at_the_maximum_come_due_apart_and_a_run_
     }
     let broken = admit_at(&host, &clock, at, 107);
     assert_eq!(broken.task_id, TASK, "first in the order, no longer held");
-    let settled = settle_at_entry_after(&host, &clock, &broken, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &broken, ENTRY_RUN_MS);
     assert_eq!(
         pair(&host, TASK),
         Some((1, 1, settled.observed_at_unix_ms + FIRST_INTERVAL_MS, false)),
@@ -1381,7 +1436,7 @@ fn entry_n3_a_after_an_outage_the_pairs_at_the_maximum_come_due_apart_and_a_run_
         109,
     );
     assert_eq!(last.task_id, TASK);
-    settle_at_entry_after(&host, &clock, &last, ENTRY_RUN_MS);
+    settle_blocking_after(&host, &clock, &last, ENTRY_RUN_MS);
     assert_eq!(
         pair(&host, TASK).map(|(_, against, _, set_aside)| (against, set_aside)),
         Some((2, true)),
@@ -1415,7 +1470,7 @@ fn entry_n3_b_past_the_maximum_each_further_failure_in_a_row_waits_one_first_int
     host.activate_policy_catalog(&sources(3))
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
-    let mut settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let mut settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     for (in_a_row, minutes, seed) in [(1_u32, 1_u64, 101), (2, 2, 102), (3, 3, 103), (4, 4, 104)] {
         let block_end = settled.observed_at_unix_ms + BLOCK_MS;
         recover_at(&host, &clock, block_end);
@@ -1427,7 +1482,7 @@ fn entry_n3_b_past_the_maximum_each_further_failure_in_a_row_waits_one_first_int
         );
         if in_a_row < 4 {
             let next = admit_at(&host, &clock, until, seed);
-            settled = settle_at_entry_after(&host, &clock, &next, ENTRY_RUN_MS);
+            settled = settle_blocking_after(&host, &clock, &next, ENTRY_RUN_MS);
         }
     }
     assert!(host.fatal_error().expect("runtime health").is_none());
@@ -1640,7 +1695,7 @@ fn entry_p3_after_an_outage_a_broken_pair_due_first_holds_the_healthy_ones_one_f
         }
         let (first, _) = admit(&host, outage_end, 100, true);
         assert_eq!(first.task_id, TASK, "the only task due");
-        settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+        settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
         let block_end = outage_end + 31 * MINUTE_MS;
         recover_at(&host, &clock, block_end);
         assert_eq!(
@@ -1704,7 +1759,7 @@ fn entry_p3_after_an_outage_a_broken_pair_due_first_holds_the_healthy_ones_one_f
             104,
         );
         assert_eq!(next.task_id, TASK, "first in the order, no longer held");
-        let settled = settle_at_entry_after(&host, &clock, &next, ENTRY_RUN_MS);
+        let settled = settle_blocking_after(&host, &clock, &next, ENTRY_RUN_MS);
         assert_eq!(
             pair(&host, TASK)
                 .map(|(in_a_row, against, _, set_aside)| (in_a_row, against, set_aside)),
@@ -1724,7 +1779,7 @@ fn entry_p3_after_an_outage_a_broken_pair_due_first_holds_the_healthy_ones_one_f
                 106,
             );
             assert_eq!(last.task_id, TASK);
-            settle_at_entry_after(&host, &clock, &last, ENTRY_RUN_MS);
+            settle_blocking_after(&host, &clock, &last, ENTRY_RUN_MS);
             assert_eq!(
                 pair(&host, TASK).map(|(_, against, _, set_aside)| (against, set_aside)),
                 Some((2, true)),
@@ -1770,13 +1825,13 @@ fn entry_p3_b_two_broken_pairs_ahead_of_a_healthy_one_do_not_take_turns_ahead_of
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
     assert_eq!(first.task_id, TASK);
-    let settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     let mut block_end = settled.observed_at_unix_ms + BLOCK_MS;
     recover_at(&host, &clock, block_end);
     for (task_id, seed) in [(BROKEN, 101), (OTHER, 102)] {
         let intent = admit_at(&host, &clock, block_end + 1_000, seed);
         assert_eq!(intent.task_id, task_id, "the outage");
-        let settled = settle_at_entry_after(&host, &clock, &intent, ENTRY_RUN_MS);
+        let settled = settle_blocking_after(&host, &clock, &intent, ENTRY_RUN_MS);
         block_end = settled.observed_at_unix_ms + BLOCK_MS;
         recover_at(&host, &clock, block_end);
     }
@@ -1792,7 +1847,7 @@ fn entry_p3_b_two_broken_pairs_ahead_of_a_healthy_one_do_not_take_turns_ahead_of
     for (task_id, seed) in [(TASK, 103), (BROKEN, 104)] {
         let intent = admit_at(&host, &clock, block_end + FIRST_INTERVAL_MS, seed);
         assert_eq!(intent.task_id, task_id, "the first turn, the only one due");
-        let settled = settle_at_entry_after(&host, &clock, &intent, ENTRY_RUN_MS);
+        let settled = settle_blocking_after(&host, &clock, &intent, ENTRY_RUN_MS);
         block_end = settled.observed_at_unix_ms + BLOCK_MS;
         recover_at(&host, &clock, block_end);
         if task_id == TASK {
@@ -1837,7 +1892,7 @@ fn entry_p3_b_two_broken_pairs_ahead_of_a_healthy_one_do_not_take_turns_ahead_of
         107,
     );
     assert_eq!(next.task_id, TASK);
-    settle_at_entry_after(&host, &clock, &next, ENTRY_RUN_MS);
+    settle_blocking_after(&host, &clock, &next, ENTRY_RUN_MS);
     assert_eq!(
         pair(&host, TASK).map(|(_, against, _, set_aside)| (against, set_aside)),
         Some((1, true)),
@@ -2169,13 +2224,13 @@ fn entry_q1_b_after_an_outage_a_healthy_pair_runs_once_each_broken_pair_ahead_fa
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
     assert_eq!(first.task_id, TASK);
-    let mut settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let mut settled = settle_blocking_after(&host, &clock, &first, ENTRY_RUN_MS);
     for (in_a_row, seed) in [(2_u32, 101), (3, 102), (4, 103)] {
         recover_at(&host, &clock, settled.observed_at_unix_ms + BLOCK_MS);
         let (_, _, until, _) = pair(&host, TASK).expect("the pair waits");
         let next = admit_at(&host, &clock, until, seed);
         assert_eq!(next.task_id, TASK, "the outage: {in_a_row} in a row");
-        settled = settle_at_entry_after(&host, &clock, &next, ENTRY_RUN_MS);
+        settled = settle_blocking_after(&host, &clock, &next, ENTRY_RUN_MS);
     }
     let task_latest = settled.observed_at_unix_ms;
     let outage_end = task_latest + BLOCK_MS;
@@ -2199,7 +2254,7 @@ fn entry_q1_b_after_an_outage_a_healthy_pair_runs_once_each_broken_pair_ahead_fa
 
     let broken = admit_at(&host, &clock, outage_end + 1_000, 104);
     assert_eq!(broken.task_id, BROKEN, "the only task due");
-    let broken_settled = settle_at_entry_after(&host, &clock, &broken, ENTRY_RUN_MS);
+    let broken_settled = settle_blocking_after(&host, &clock, &broken, ENTRY_RUN_MS);
     let block_end = broken_settled.observed_at_unix_ms + 31 * MINUTE_MS;
     recover_at(&host, &clock, block_end);
     for (task_id, expected) in [
@@ -2212,7 +2267,7 @@ fn entry_q1_b_after_an_outage_a_healthy_pair_runs_once_each_broken_pair_ahead_fa
 
     let again = admit_at(&host, &clock, block_end + FIRST_INTERVAL_MS, 105);
     assert_eq!(again.task_id, TASK, "the first turn, the only one due");
-    let settled = settle_at_entry_after(&host, &clock, &again, ENTRY_RUN_MS);
+    let settled = settle_blocking_after(&host, &clock, &again, ENTRY_RUN_MS);
     let block_end = settled.observed_at_unix_ms + 31 * MINUTE_MS;
     recover_at(&host, &clock, block_end);
     for (task_id, expected) in [
@@ -2472,6 +2527,19 @@ impl Replay {
         assert!(!error.is_fatal(), "{}", error.code());
     }
 
+    /// The owner's ruling of 12-08 (E2 (a)): [`Self::fail_at_entry`] with another pair's failure
+    /// at the entry seeded first ([`witness`]), so the settlement blocks the instance, as every
+    /// failure at the entry did before that ruling.
+    fn fail_blocking(&self) {
+        self.fail_blocking_of(&self.context);
+    }
+
+    /// [`Self::fail_blocking`] of the scheduled task admitted as `context`.
+    fn fail_blocking_of(&self, context: &PolicyRunContext) {
+        witness(&self.host);
+        self.fail_at_entry_of(context);
+    }
+
     /// The run's execution record.
     fn execution(&self) -> PolicyFailureRecord {
         self.execution_of(self.context.decision_id())
@@ -2572,7 +2640,7 @@ impl Replay {
         self.host
             .open_recovery_cooldown_for_test(POLICY_INSTANCE_ALIAS, until_unix_ms)
             .expect("the ladder's cool-down window");
-        self.fail_at_entry();
+        self.fail_blocking();
         assert_settled_at_entry(&self.execution());
         let (_, awaiting_person, held) = self.block();
         assert!(!awaiting_person);
@@ -2589,7 +2657,7 @@ impl Replay {
     /// screen the run left, so it ends `exhausted`: the instance stays blocked, one person told
     /// (`instance_entry_blocked_recovery_failed`).
     fn assert_an_excluded_failure_blocks_and_starts_the_blocks_ladder(&self, code: &str) {
-        self.fail_at_entry();
+        self.fail_blocking();
         let failure = self.execution();
         assert_settled_at_entry_with(&failure, code);
         let record = latest_value_record(&self.host);
@@ -2733,13 +2801,16 @@ fn manual_run(host: &RuntimeHost, root: &Path) -> RuntimeReceipt {
 /// T1, T3, T4, the replay on a fake device (system clock): the game is on `away`, which no package
 /// of the instance knows. The scheduled run fails in its prerequisite layer with
 /// `contained_task_page_unknown`, its main package having executed no step: its record is a
-/// condition of the instance, and the instance is blocked by it. Its lease end enters the ladder as
-/// a failed run's does (`pack_logic`, once). The ladder cannot recover (the return-home package does
-/// not know `away` either, the startup package fails as the run did, no emulator control): it ends
-/// `exhausted`, the instance stays blocked and one `instance_entry_blocked_recovery_failed` names
-/// the run, its failure, the ladder's end and its trigger item (fix round 1, one code, one cause;
-/// no `instance_entry_blocked_awaiting_person`). A client's run on the blocked instance is not
-/// refused; it leaves `away` for `menu` and succeeds, and its success ends the block.
+/// condition of the instance, counted in its pair. Its lease end enters the ladder as a failed
+/// run's does (`pack_logic`, once). The ladder cannot recover (the return-home package does not
+/// know `away` either, the startup package fails as the run did, no emulator control): it ends
+/// `exhausted`. The owner's ruling of 12-08 (E2 (b)): the failure's own recovery did not recover,
+/// so the instance is blocked by that failure (at its settlement when the climb ended first, else
+/// at the climb's end; before the ruling the settlement blocked it whatever the climb did), and
+/// one `instance_entry_blocked_recovery_failed` names the run, its failure, the ladder's end and
+/// its trigger item (fix round 1, one code, one cause; no `instance_entry_blocked_awaiting_person`).
+/// A client's run on the blocked instance is not refused; it leaves `away` for `menu` and
+/// succeeds, and its success ends the block.
 #[test]
 fn entry_a_t1_t3_t4_a_failure_at_the_entry_blocks_until_a_run_succeeds_and_a_failed_ladder_tells_a_person()
  {
@@ -2750,17 +2821,12 @@ fn entry_a_t1_t3_t4_a_failure_at_the_entry_blocks_until_a_run_succeeds_and_a_fai
     replay.fail_at_entry();
     let failure = replay.execution();
     assert_settled_at_entry(&failure);
-    let (gate, _, held) = replay
-        .host
-        .entry_block_for_test(POLICY_INSTANCE_ALIAS)
-        .expect("the instance's block")
-        .expect("the instance is blocked");
     assert_eq!(
-        (gate.task_id.as_str(), gate.decision_id.as_str()),
-        (TASK, replay.context.decision_id())
+        pair(&replay.host, TASK)
+            .map(|(in_a_row, against, _, set_aside)| (in_a_row, against, set_aside)),
+        Some((1, 0, false)),
+        "its pair counts it"
     );
-    assert_eq!(gate.failure_code.as_str(), PAGE_UNKNOWN);
-    assert_eq!(held, None, "the ladder was admitted, nothing held");
 
     wait_for_ladder_end(&replay.host, POLICY_INSTANCE_ALIAS);
     assert_eq!(
@@ -2776,11 +2842,16 @@ fn entry_a_t1_t3_t4_a_failure_at_the_entry_blocks_until_a_run_succeeds_and_a_fai
         ),
         "the ladder cannot recover"
     );
-    let (_, told, _) = replay
+    let (gate, told, _) = replay
         .host
         .entry_block_for_test(POLICY_INSTANCE_ALIAS)
         .expect("the instance's block")
-        .expect("the instance stays blocked");
+        .expect("its own recovery did not recover: the instance is blocked");
+    assert_eq!(
+        (gate.task_id.as_str(), gate.decision_id.as_str()),
+        (TASK, replay.context.decision_id())
+    );
+    assert_eq!(gate.failure_code.as_str(), PAGE_UNKNOWN);
     assert!(told);
     assert_eq!(
         replay.restarts(),
@@ -2861,7 +2932,7 @@ fn entry_a_t3_a_recovery_the_cooldown_held_back_is_taken_up_at_its_end_and_unblo
         .host
         .open_recovery_cooldown_for_test(POLICY_INSTANCE_ALIAS, until_unix_ms)
         .expect("the ladder's cool-down window");
-    replay.fail_at_entry();
+    replay.fail_blocking();
     assert_settled_at_entry(&replay.execution());
     let suppressed = phases(&all_events(&replay.host))
         .into_iter()
@@ -3348,6 +3419,9 @@ fn entry_a_f3_a_store_update_task_of_an_entry_blocked_instance_is_dispatched() {
     else {
         panic!("the ordinary task is granted");
     };
+    // The owner's ruling of 12-08 (E2 (a)): another pair failed at its entry before, so this
+    // failure blocks the instance.
+    witness(&host);
     host.settle_next_policy_run_at_entry_for_test()
         .expect("arm the settlement");
     assert_settled_at_entry(&failure_of(
@@ -3875,7 +3949,7 @@ fn entry_r2_a_block_with_nothing_let_in_since_the_previous_one_climbs_from_the_a
     host.activate_policy_catalog(&sources(3))
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
-    settle_at_entry(&host, &clock, &first);
+    settle_blocking(&host, &clock, &first);
     assert_eq!(
         restarts(&host),
         Some(false),
@@ -3892,7 +3966,7 @@ fn entry_r2_a_block_with_nothing_let_in_since_the_previous_one_climbs_from_the_a
         let (_, _, until, _) = pair(&host, TASK).expect("the pair");
         let now = clock.sample().expect("the manual clock").unix_ms;
         let next = admit_at(&host, &clock, until.max(now + LEASE_LAPSED_MS), seed);
-        let settled = settle_at_entry(&host, &clock, &next);
+        let settled = settle_blocking(&host, &clock, &next);
         assert_settled_at_entry(&failure_of(&settled));
         assert_eq!(blocked_by(&host).decision_id, next.decision_id);
         assert_eq!(restarts(&host), Some(from_restart), "{seed}");
@@ -3935,7 +4009,7 @@ fn entry_r3_a_after_a_recovery_at_the_return_home_rung_the_next_block_climbs_fro
             ..Setup::default()
         },
     );
-    replay.fail_at_entry();
+    replay.fail_blocking();
     assert_settled_at_entry(&replay.execution());
     assert_eq!(
         pair(&replay.host, TASK).map(|(in_a_row, against, _, _)| (in_a_row, against)),
@@ -3974,7 +4048,7 @@ fn entry_r3_a_after_a_recovery_at_the_return_home_rung_the_next_block_climbs_fro
         NEXT_DISPATCH_UNIX_MS,
         301,
     );
-    replay.fail_at_entry_of(&second);
+    replay.fail_blocking_of(&second);
     assert_settled_at_entry(&replay.execution_of(second.decision_id()));
     assert_eq!(
         pair(&replay.host, TASK).map(|(in_a_row, against, _, _)| (in_a_row, against)),
@@ -4200,7 +4274,7 @@ fn entry_r6_two_blocks_chained_by_a_recovery_that_let_nothing_in_tell_a_person_o
     host.activate_policy_catalog(&sources(3))
         .expect("activate the catalog");
     let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
-    settle_at_entry(&host, &clock, &first);
+    settle_blocking(&host, &clock, &first);
     let (since, told) = stretch(&host).expect("the first block begins a stretch");
     assert!(!told);
     recover(&host);
@@ -4211,7 +4285,7 @@ fn entry_r6_two_blocks_chained_by_a_recovery_that_let_nothing_in_tell_a_person_o
     );
     let (_, _, until, _) = pair(&host, TASK).expect("the pair waits");
     let second = admit_at(&host, &clock, until, 101);
-    settle_at_entry(&host, &clock, &second);
+    settle_blocking(&host, &clock, &second);
     assert_eq!(blocked_by(&host).decision_id, second.decision_id);
     assert_eq!(stretch(&host), Some((since, false)), "the same stretch");
 
@@ -4367,7 +4441,7 @@ fn entry_k3_a_a_later_climb_after_a_recovery_that_let_nothing_in_waits_its_inter
             };
             vec![(0, screen)]
         }));
-    replay.fail_at_entry();
+    replay.fail_blocking();
     assert_settled_at_entry(&replay.execution());
     wait_for_ladders_finished(&replay.host, 1);
     assert_eq!(
@@ -4404,7 +4478,7 @@ fn entry_k3_a_a_later_climb_after_a_recovery_that_let_nothing_in_waits_its_inter
         until,
         301,
     );
-    replay.fail_at_entry_of(&second);
+    replay.fail_blocking_of(&second);
     assert_settled_at_entry(&replay.execution_of(second.decision_id()));
     assert_eq!(
         started_plans(&replay.host).len(),
@@ -4450,7 +4524,7 @@ fn entry_k3_b_after_a_climb_business_capacity_interrupted_the_next_waits_its_int
         },
     );
     let (at_check, go) = hold_next_rung_step(&replay.host);
-    replay.fail_at_entry();
+    replay.fail_blocking();
     assert_settled_at_entry(&replay.execution());
     at_check
         .recv_timeout(GATE_WAIT)
@@ -4536,7 +4610,7 @@ fn entry_k3_c_after_a_run_got_in_the_next_blocks_climb_does_not_wait_and_starts_
             };
             vec![(0, screen)]
         }));
-    replay.fail_at_entry();
+    replay.fail_blocking();
     assert_settled_at_entry(&replay.execution());
     wait_for_ladder_end(&replay.host, POLICY_INSTANCE_ALIAS);
     assert_eq!(
@@ -4582,7 +4656,7 @@ fn entry_k3_c_after_a_run_got_in_the_next_blocks_climb_does_not_wait_and_starts_
         until,
         301,
     );
-    replay.fail_at_entry_of(&second);
+    replay.fail_blocking_of(&second);
     assert_settled_at_entry(&replay.execution_of(second.decision_id()));
     assert_eq!(
         replay.restarts(),
@@ -4840,7 +4914,7 @@ fn entry_m4_the_emulator_is_restarted_once_in_a_stretch_and_again_in_the_next() 
             };
             vec![(0, screen)]
         }));
-    replay.fail_at_entry();
+    replay.fail_blocking();
     assert_settled_at_entry(&replay.execution());
     wait_for_ladders_finished(&replay.host, 1);
     assert_eq!(
@@ -4866,7 +4940,7 @@ fn entry_m4_the_emulator_is_restarted_once_in_a_stretch_and_again_in_the_next() 
         NEXT_DISPATCH_UNIX_MS,
         301,
     );
-    replay.fail_at_entry_of(&second);
+    replay.fail_blocking_of(&second);
     assert_settled_at_entry(&replay.execution_of(second.decision_id()));
     wait_until("the stretch's second climb", || {
         replay.tick();
@@ -4939,7 +5013,7 @@ fn entry_m4_the_emulator_is_restarted_once_in_a_stretch_and_again_in_the_next() 
         NEXT_DISPATCH_UNIX_MS + 2 * 3_600_000,
         302,
     );
-    replay.fail_at_entry_of(&third);
+    replay.fail_blocking_of(&third);
     assert_settled_at_entry(&replay.execution_of(third.decision_id()));
     // #71 FLK-20: each wait of the third climb that gives up says where the climbs stand.
     wait_until_or(
@@ -5190,7 +5264,7 @@ fn entry_m6_on_a_page_graph_without_a_chain_the_lease_end_tells_a_failure_before
             replay.now_unix_ms() + COOLDOWN_LEFT_MS,
         )
         .expect("the ladder's cool-down window");
-    replay.fail_at_entry();
+    replay.fail_blocking();
     assert!(
         crate::policy_control::entry_blocked(&replay.execution()),
         "a failure at the entry: {:?}",
@@ -5206,7 +5280,7 @@ fn entry_m6_on_a_page_graph_without_a_chain_the_lease_end_tells_a_failure_before
         NEXT_DISPATCH_UNIX_MS,
         301,
     );
-    replay.fail_at_entry_of(&second);
+    replay.fail_blocking_of(&second);
     assert!(crate::policy_control::entry_blocked(
         &replay.execution_of(second.decision_id())
     ));
@@ -6448,7 +6522,7 @@ fn ladder_hold_t13_an_entry_block_set_on_the_instance_lets_the_kept_recovery_go(
         513,
     );
     show(&replay, &shown, vec![SHOP]);
-    replay.fail_at_entry_of(&second);
+    replay.fail_blocking_of(&second);
     assert!(
         crate::policy_control::entry_blocked(&replay.execution_of(second.decision_id())),
         "a failure at the entry"
@@ -6504,5 +6578,436 @@ fn ladder_hold_t14_a_fence_lets_the_kept_recovery_go_at_once() {
         replay.ladders().is_empty(),
         "no ladder of the run's trigger comes"
     );
+    replay.close();
+}
+
+// ---- The owner's ruling of 12-08.
+
+/// E1 (the settlement hook, two tasks, `escalation_threshold` 3): `TASK`, first in the order, fails
+/// at its entry, no other pair having failed there. The instance is not blocked: `TASK`'s pair
+/// alone waits its first interval from the settlement. Ten seconds later (the run's lease lapsed)
+/// `TASK` waits `instance_entry_task_waiting` (count 1, the wait's end), neither task names
+/// `instance_entry_blocked`, and `OTHER` is dispatched and admitted.
+#[test]
+fn entry_e1_one_failure_at_the_entry_holds_its_pair_alone_and_another_task_runs() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, clock) = start(&root, instance_id(), POLICY_NOW_UNIX_MS, None);
+    host.activate_policy_catalog(&two_tasks(3))
+        .expect("activate the catalog");
+    let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
+    assert_eq!(first.task_id, TASK);
+    let settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    assert_settled_at_entry(&failure_of(&settled));
+    assert_eq!(
+        host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the instance's block"),
+        None,
+        "one failure at the entry blocks nothing"
+    );
+    let until = settled.observed_at_unix_ms + FIRST_INTERVAL_MS;
+    assert_eq!(pair(&host, TASK), Some((1, 0, until, false)));
+
+    let at = settled.observed_at_unix_ms + LEASE_LAPSED_MS;
+    assert!(at < until);
+    advance_manual_clock_to(&clock, at);
+    host.expire_due_leases_for_test()
+        .expect("end the run's lapsed lease");
+    let evaluation = evaluate(&host, at, 101);
+    assert!(
+        dispatched(&evaluation, OTHER),
+        "another task runs: {evaluation:#?}"
+    );
+    assert!(!dispatched(&evaluation, TASK), "{evaluation:#?}");
+    for task_id in [TASK, OTHER] {
+        assert_eq!(
+            block_reason(&evaluation, task_id),
+            None,
+            "{task_id}: no block"
+        );
+    }
+    let waiting = reason_of(&evaluation, TASK, HostCode::InstanceEntryTaskWaiting)
+        .unwrap_or_else(|| panic!("the task waits: {evaluation:#?}"));
+    assert_eq!(waiting.value("count"), Some(&json!(1)));
+    assert_eq!(waiting.value("next_eligible_unix_ms"), Some(&json!(until)));
+    let other = admit_at(&host, &clock, at, 151);
+    assert_eq!(other.task_id, OTHER, "admitted on the instance");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// E2 (a) (the settlement hook, three tasks, `escalation_threshold` 3): `TASK` fails at its entry
+/// and blocks nothing; while it waits, `BROKEN` is dispatched and fails at its entry too, nothing
+/// let in since `TASK`'s failure: that blocks the instance, by `BROKEN`'s run. A recovery ends the
+/// block; `OTHER` runs and is let in; `TASK`'s next failure at the entry blocks nothing, `BROKEN`'s
+/// having come before that run was let in.
+#[test]
+fn entry_e2_a_another_pairs_failure_with_nothing_let_in_since_blocks_the_instance() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, clock) = start(&root, instance_id(), POLICY_NOW_UNIX_MS, None);
+    host.activate_policy_catalog(&three_tasks(3))
+        .expect("activate the catalog");
+    let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
+    assert_eq!(first.task_id, TASK);
+    let settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    assert_eq!(
+        host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the instance's block"),
+        None,
+        "the first pair's failure blocks nothing"
+    );
+    let broken = admit_at(
+        &host,
+        &clock,
+        settled.observed_at_unix_ms + LEASE_LAPSED_MS,
+        101,
+    );
+    assert_eq!(broken.task_id, BROKEN, "the task waits, the next one goes");
+    let broken_settled = settle_at_entry_after(&host, &clock, &broken, ENTRY_RUN_MS);
+    let gate = blocked_by(&host);
+    assert_eq!(
+        (gate.task_id.as_str(), gate.decision_id.as_str()),
+        (BROKEN, broken.decision_id.as_str()),
+        "a second pair's failure with nothing let in blocks the instance"
+    );
+    let block_end = broken_settled.observed_at_unix_ms + BLOCK_MS;
+    recover_at(&host, &clock, block_end);
+    let other = admit_at(&host, &clock, block_end + 1_000, 102);
+    assert_eq!(
+        other.task_id, OTHER,
+        "both pairs wait, the healthy task runs"
+    );
+    let let_in = succeed(&host, &clock, &other);
+    let again = admit_at(
+        &host,
+        &clock,
+        let_in.observed_at_unix_ms + LEASE_LAPSED_MS,
+        103,
+    );
+    assert_eq!(again.task_id, TASK);
+    settle_at_entry_after(&host, &clock, &again, ENTRY_RUN_MS);
+    assert_eq!(
+        host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the instance's block"),
+        None,
+        "the other pair's failure came before a run was let in: nothing blocked"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// E2 (b) (the live path on a fake device, manual clock; the instance's `pack_logic` item starts
+/// its climbs at the application restart and its startup package does not know `away`): the
+/// scheduled run fails at its entry, no other pair having failed there, and its own ladder,
+/// admitted at its lease end, is held before its first step. The settlement has come: the
+/// instance is not blocked and no stretch runs. The climb goes on and ends `exhausted`: the
+/// instance is blocked then, by that run's failure; one person is told, with the block's next
+/// climb, which the block holds, from the application restart; the exhausted climb counts in the
+/// stretch the block began.
+#[test]
+fn entry_e2_b_a_recovery_that_does_not_recover_blocks_the_instance_at_its_end() {
+    let startup = quick_startup();
+    let replay = replay_set_up(
+        &Scene {
+            return_home: &route(RETURN_HOME, "away", "menu", BACK_STEPS, None),
+            lead: &lead(),
+            registry_return_home: None,
+            screens: vec![AWAY],
+        },
+        true,
+        Setup {
+            startup: Some(&startup),
+            ..shipped(restart_first())
+        },
+    );
+    let (at_check, go) = hold_next_rung_step(&replay.host);
+    replay.fail_at_entry();
+    assert_settled_at_entry(&replay.execution());
+    at_check
+        .recv_timeout(GATE_WAIT)
+        .expect("the climb's holding check before its first step");
+    assert!(
+        !replay.blocked(),
+        "settled while its own recovery climbs: one failure blocks nothing"
+    );
+    assert_eq!(stretch(&replay.host), None, "no block, no stretch");
+    assert_eq!(
+        pair(&replay.host, TASK)
+            .map(|(in_a_row, against, _, set_aside)| (in_a_row, against, set_aside)),
+        Some((1, 0, false))
+    );
+    go.send(()).expect("the climb goes on");
+    drop(go);
+    wait_for_ladder_end(&replay.host, POLICY_INSTANCE_ALIAS);
+    assert_eq!(
+        finished_ladders(&replay.host),
+        vec![RecoveryLadderOutcome::Exhausted],
+        "the startup package does not know away"
+    );
+    let (gate, told, held) = replay.block();
+    assert_eq!(
+        (
+            gate.task_id.as_str(),
+            gate.decision_id.as_str(),
+            gate.failure_code.as_str()
+        ),
+        (TASK, replay.context.decision_id(), PAGE_UNKNOWN),
+        "blocked by the run whose own recovery did not recover"
+    );
+    assert!(told);
+    let failed = the_exhausted_recovery(&replay.host);
+    assert_eq!(
+        failed.value("decision_id"),
+        Some(&json!(replay.context.decision_id()))
+    );
+    let next = failed
+        .value("next_occurrence_unix_ms")
+        .and_then(Value::as_u64)
+        .expect("the block's next climb");
+    assert_eq!(held, Some(next), "the block holds its next climb");
+    assert_eq!(
+        replay.restarts(),
+        Some(true),
+        "from the application restart"
+    );
+    assert_eq!(
+        replay.climbs().0,
+        1,
+        "the exhausted climb counts in the stretch the block began"
+    );
+    replay.close();
+}
+
+/// E3 (manual clock): the instance's cool-down window ends ten minutes after the task's next
+/// occurrence when the scheduled run fails at its entry, no other pair having failed there. Its
+/// ladder is suppressed by the window and kept with the instance (#503 LADDER-HOLD); the instance
+/// is not blocked, and the pair's own wait is its first interval. At the task's next occurrence,
+/// long past that interval, the task still waits `instance_entry_task_waiting` (count 1) until the
+/// window's end: at least for the window its failure met the ladder in.
+#[test]
+fn entry_e3_the_pair_waits_at_least_for_the_cooldown_window_its_failure_met() {
+    let replay = replay(&route(RETURN_HOME, "away", "menu", BACK_STEPS, None), true);
+    replay.manual_clock().advance(1);
+    let window_end = NEXT_DISPATCH_UNIX_MS + COOLDOWN_LEFT_MS;
+    replay
+        .host
+        .open_recovery_cooldown_for_test(POLICY_INSTANCE_ALIAS, window_end)
+        .expect("the ladder's cool-down window");
+    replay.fail_at_entry();
+    assert_settled_at_entry(&replay.execution());
+    assert!(!replay.blocked(), "one failure at the entry blocks nothing");
+    assert!(replay.ladders().is_empty(), "the window holds its ladder");
+    assert_eq!(
+        kept(&replay),
+        Some(window_end),
+        "the instance keeps its recovery"
+    );
+    let (in_a_row, against, until, set_aside) = pair(&replay.host, TASK).expect("its pair");
+    assert_eq!((in_a_row, against, set_aside), (1, 0, false));
+    assert!(
+        until < NEXT_DISPATCH_UNIX_MS,
+        "its own interval ends long before the next occurrence"
+    );
+
+    advance_manual_clock_to(replay.manual_clock(), NEXT_DISPATCH_UNIX_MS);
+    let evaluation = evaluate(&replay.host, NEXT_DISPATCH_UNIX_MS, 300);
+    assert!(!dispatched(&evaluation, TASK), "{evaluation:#?}");
+    assert_eq!(block_reason(&evaluation, TASK), None);
+    let waiting = reason_of(&evaluation, TASK, HostCode::InstanceEntryTaskWaiting)
+        .unwrap_or_else(|| panic!("the task waits for the window: {evaluation:#?}"));
+    assert_eq!(waiting.value("count"), Some(&json!(1)));
+    assert_eq!(
+        waiting.value("next_eligible_unix_ms"),
+        Some(&json!(window_end))
+    );
+    replay.close();
+}
+
+/// E4 (F1 (a)'s scene under the shipped defaults, system clock): the scheduled run fails at its
+/// entry with `contained_task_prerequisite_entry_unmatched`, which the shipped `exclude_codes`
+/// name, no other pair having failed there. The instance is not blocked, so no ladder climbs past
+/// the exclusion: none at the lease end, the block's own trigger staged for the settlement let
+/// go there, none at the sweep's next tick. The pair counts the failure and waits; no one is told.
+#[test]
+fn entry_e4_an_excluded_code_alone_climbs_no_ladder() {
+    let replay = replay_with(
+        &Scene {
+            return_home: &route(RETURN_HOME, "away", "menu", BACK_STEPS, None),
+            lead: &route(LEAD, "shop", "done", TO_DONE, None),
+            registry_return_home: None,
+            screens: vec![SHOP, DONE],
+        },
+        false,
+    );
+    replay.fail_at_entry();
+    assert_settled_at_entry_with(&replay.execution(), PREREQUISITE_UNMATCHED);
+    assert!(!replay.blocked(), "one failure at the entry blocks nothing");
+    replay.tick();
+    assert!(
+        replay.ladders().is_empty(),
+        "no ladder past the exclusion: {:?}",
+        replay.ladders()
+    );
+    assert!(!replay.blocked());
+    assert_eq!(
+        pair(&replay.host, TASK)
+            .map(|(in_a_row, against, _, set_aside)| (in_a_row, against, set_aside)),
+        Some((1, 0, false))
+    );
+    assert_no_one_told(&replay.host);
+    replay.close();
+}
+
+/// E5 (the settlement hook, one task, `escalation_threshold` 3, the test host's
+/// `attention_after_ms`, an hour): `TASK` fails at its entry again and again with nothing let in,
+/// none of its failures blocking the instance (no other pair). Its second failure, minutes after
+/// the first, tells no one; the first one settled an hour or more after the first tells a person
+/// once: `instance_entry_task_failing_awaiting_person` with the task, its latest run and failure,
+/// the failures in a row, how long since the first and the threshold. The instance is still not
+/// blocked, and the next failure tells no one again. A scheduled run let in ends the series: the
+/// next failure begins another, and an hour on a person is told again.
+#[test]
+fn entry_e5_a_pair_failing_for_the_attention_threshold_tells_a_person_once_per_series() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, clock) = start(&root, instance_id(), POLICY_NOW_UNIX_MS, None);
+    host.activate_policy_catalog(&sources(3))
+        .expect("activate the catalog");
+    let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
+    let since = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS).observed_at_unix_ms;
+    let (_, _, until, _) = pair(&host, TASK).expect("the pair waits");
+    let second = admit_at(&host, &clock, until, 101);
+    settle_at_entry_after(&host, &clock, &second, ENTRY_RUN_MS);
+    assert!(
+        failing_reports(&host).is_empty(),
+        "minutes after the first: no one told"
+    );
+
+    let third = admit_at(&host, &clock, since + ATTENTION_AFTER_MS, 102);
+    let settled = settle_at_entry_after(&host, &clock, &third, ENTRY_RUN_MS);
+    let reports = failing_reports(&host);
+    let [report] = reports.as_slice() else {
+        panic!("one person told: {reports:#?}");
+    };
+    assert_eq!(report.value("task_id"), Some(&json!(TASK)));
+    assert_eq!(report.value("decision_id"), Some(&json!(third.decision_id)));
+    assert_eq!(report.value("failure_code"), Some(&json!(PAGE_UNKNOWN)));
+    assert_eq!(report.value("count"), Some(&json!(3)));
+    assert_eq!(
+        report.value("elapsed_ms"),
+        Some(&json!(settled.observed_at_unix_ms - since))
+    );
+    assert_eq!(report.value("limit_ms"), Some(&json!(ATTENTION_AFTER_MS)));
+    assert_eq!(
+        host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the instance's block"),
+        None,
+        "telling a person changes nothing"
+    );
+    let (_, _, until, _) = pair(&host, TASK).expect("the pair waits");
+    let fourth = admit_at(&host, &clock, until, 103);
+    settle_at_entry_after(&host, &clock, &fourth, ENTRY_RUN_MS);
+    assert_eq!(failing_reports(&host).len(), 1, "once per series");
+
+    host.let_run_in_for_test(POLICY_INSTANCE_ALIAS)
+        .expect("a run's main package starts");
+    let now = clock.sample().expect("the manual clock").unix_ms;
+    let fifth = admit_at(&host, &clock, now + LEASE_LAPSED_MS, 104);
+    let begun = settle_at_entry_after(&host, &clock, &fifth, ENTRY_RUN_MS).observed_at_unix_ms;
+    assert_eq!(failing_reports(&host).len(), 1, "a new series begins");
+    let sixth = admit_at(&host, &clock, begun + ATTENTION_AFTER_MS, 105);
+    let settled = settle_at_entry_after(&host, &clock, &sixth, ENTRY_RUN_MS);
+    let reports = failing_reports(&host);
+    let [_, again] = reports.as_slice() else {
+        panic!("told again in the new series: {reports:#?}");
+    };
+    assert_eq!(again.value("count"), Some(&json!(2)));
+    assert_eq!(
+        again.value("elapsed_ms"),
+        Some(&json!(settled.observed_at_unix_ms - begun))
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// E7, the last case (the live path on a fake device, manual clock): the task alone on its
+/// instance, its entry broken each time it runs (the game on `away`, which `lead` does not know),
+/// its run's bound return-home package bringing the game back to `menu`. Its failure at the entry
+/// blocks nothing; its own ladder, admitted at its lease end as configured, recovers at the
+/// return-home rung. At its next occurrence, its wait and the window that ladder opened long past,
+/// it is tried again, fails again and still blocks nothing, and its ladder again starts at the
+/// return-home rung and recovers there: the application is never restarted, no stretch begins and
+/// no recovery failed. Its two failures in a row, an hour apart with nothing let in, tell a person
+/// once (E5), and nothing else changes.
+#[test]
+fn entry_e7_alone_the_task_is_tried_again_at_its_interval_blocking_and_restarting_nothing() {
+    let replay = replay(&route(RETURN_HOME, "away", "menu", BACK_STEPS, None), true);
+    let shown: Shown = Arc::new(std::sync::Mutex::new((0, vec![AWAY, MENU])));
+    let seen = Arc::clone(&shown);
+    *replay.state.pixel_script.lock().expect("pixel script") =
+        Some(Arc::new(move |_: usize, inputs: usize| {
+            let guard = seen.lock().expect("the shown screens");
+            let (from, screens) = &*guard;
+            let at = inputs.saturating_sub(*from).min(screens.len() - 1);
+            vec![(0, screens[at])]
+        }));
+    replay.fail_at_entry();
+    assert_settled_at_entry(&replay.execution());
+    assert!(!replay.blocked(), "one failure at the entry blocks nothing");
+    wait_for_ladders_finished(&replay.host, 1);
+    assert!(!replay.blocked(), "its recovery recovered");
+
+    let second = admit_scheduled_at(
+        &replay.host,
+        replay.manual_clock(),
+        &replay.request,
+        NEXT_DISPATCH_UNIX_MS,
+        301,
+    );
+    show(&replay, &shown, vec![AWAY, MENU]);
+    replay.fail_at_entry_of(&second);
+    assert_settled_at_entry(&replay.execution_of(second.decision_id()));
+    assert!(!replay.blocked(), "tried again, it still blocks nothing");
+    wait_for_ladders_finished(&replay.host, 2);
+    assert_eq!(
+        finished_ladders(&replay.host),
+        vec![
+            RecoveryLadderOutcome::Recovered,
+            RecoveryLadderOutcome::Recovered
+        ]
+    );
+    let plans = started_plans(&replay.host);
+    let [(first_trigger, first_plan), (second_trigger, second_plan)] = plans.as_slice() else {
+        panic!("two climbs: {plans:#?}");
+    };
+    assert_eq!(first_trigger.run_id, Some(replay.context.run_id()));
+    assert_eq!(second_trigger.run_id, Some(second.run_id()));
+    for plan in [first_plan, second_plan] {
+        assert_eq!(
+            plan.first(),
+            Some(&planned(RecoveryRung::ReturnHome, None)),
+            "as configured, not from the application restart"
+        );
+    }
+    let rungs = rung_outcomes(&all_events(&replay.host));
+    assert!(
+        !rungs.iter().any(|(rung, outcome, _)| {
+            *rung != RecoveryRung::ReturnHome && *outcome != RecoveryRungOutcome::Skipped
+        }),
+        "only the return-home rung ran: {rungs:?}"
+    );
+    assert!(!replay.blocked());
+    assert_eq!(stretch(&replay.host), None, "no block, no stretch");
+    assert_eq!(
+        pair(&replay.host, TASK)
+            .map(|(in_a_row, against, _, set_aside)| (in_a_row, against, set_aside)),
+        Some((2, 0, false)),
+        "its second in a row, nothing let in, nothing against it"
+    );
+    assert_no_one_told(&replay.host);
+    let reports = failing_reports(&replay.host);
+    let [report] = reports.as_slice() else {
+        panic!("one person told of the series: {reports:#?}");
+    };
+    assert_eq!(report.value("count"), Some(&json!(2)));
+    assert_eq!(report.value("limit_ms"), Some(&json!(ATTENTION_AFTER_MS)));
     replay.close();
 }

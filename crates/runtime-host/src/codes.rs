@@ -493,6 +493,13 @@ actingcommand_contract::outcome_codes! {
         /// reached its rule's `escalation_threshold` (`limit_count`); keys `instance_id`, `task_id`,
         /// `decision_id`, `failure_code`, `observed_at_unix_ms` of the failure that reached it.
         InstanceEntryTaskSetAsideReported => "instance_entry_task_set_aside_reported": warning / none,
+        /// Warning (Workflow #490 ENTRY-A, the owner's ruling of 12-08, E5; since 0.12.144). A
+        /// task has failed at its entry on its instance `count` times in a row with no run let in
+        /// on the instance since the first, for `scheduling.unavailable_probe.attention_after_ms`
+        /// (`elapsed_ms` from the first, `limit_ms`), the latest blocking nothing: a person is told
+        /// once per such series; the task is still tried at its intervals (keys `instance_id`,
+        /// `task_id`, `decision_id`, `failure_code`, `observed_at_unix_ms` of the latest).
+        InstanceEntryTaskFailingAwaitingPerson => "instance_entry_task_failing_awaiting_person": warning / none,
         /// Info (Workflow #490 ENTRY-A fix round 4, ruling 4). An entry-blocked instance's ladder
         /// did not run its emulator restart rung: a ladder of the instance's stretch of entry
         /// blocks (blocks with no run let in between them) has run that rung already, and the
