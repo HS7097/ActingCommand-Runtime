@@ -3729,9 +3729,15 @@ fn switch_lone_5_a_reading_runs_short_key_is_renewed_for_a_cold_start_and_the_ru
         .collect::<Vec<_>>();
     let run = bench.run_records(&context);
     let requested = first_sequence(&run, |event| event.event_type() == EventType::TaskRequested);
-    let [for_startup, for_run] = renewals.as_slice() else {
-        panic!("two renewals of C's lease: {renewals:?}");
+    // The switch's two renewals are the first two. A run whose key is shorter than its end grace
+    // renews once more as it ends (a reading run's 60 s key is), after its request.
+    let [for_startup, for_run, at_end @ ..] = renewals.as_slice() else {
+        panic!("the switch's two renewals of C's lease: {renewals:?}");
     };
+    assert!(
+        at_end.len() <= 1 && at_end.iter().all(|renewal| *renewal > requested),
+        "after the switch's two only the run's end renews, once: {renewals:?} {requested}"
+    );
     assert!(
         *for_startup < scheduled.sequence(),
         "renewed for the startup run before it: {for_startup} {}",
