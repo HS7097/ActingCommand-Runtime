@@ -77,12 +77,15 @@
 //! `application_switch_failed` of the switch before a run counts but one whose step's own code is
 //! of the class `planned_stop` (the game's update dialog, a page for a person, a handset's start
 //! gate: each has its own fact and its own word to a person). A switch of the instance that
-//! succeeds, a scheduled or a direct run of it that succeeds, a resume of it or the global one and
-//! its removal end the series; a restart drops it. The lease sweep tells a person once per series
-//! ([`HostShared::tell_failing_switches`], `instance_switch_failing_awaiting_person`) once it holds
-//! two failures and has lasted `scheduling.unavailable_probe.attention_after_ms` from the first,
-//! unless a pause, a fence or an idle stop owns the instance then, as AVAIL-1's attention. Nothing
-//! else changes: the cooldown, the settlement and the absence of a ladder are as before.
+//! succeeds, a scheduled or a direct run of it that succeeds, a resume of it or the global one (a
+//! person's, or a tool's that hands back a pause it set itself; ended before the resume lifts the
+//! pause) and its removal end the series; a restart drops it. The lease sweep tells a person once
+//! per series ([`HostShared::tell_failing_switches`], `instance_switch_failing_awaiting_person`)
+//! once it holds two failures and has lasted `scheduling.unavailable_probe.attention_after_ms`
+//! from the first, unless something owns the instance then, as AVAIL-1's attention: a pause, a
+//! fence, an idle stop, or a wait for a person (the instance's own, or another member's of its
+//! device). Nothing else changes: the cooldown, the settlement and the absence of a ladder are as
+//! before.
 
 use super::resource_fence::UnconfirmedResources;
 use super::unavailable_probe::ProbeHold;
@@ -530,19 +533,31 @@ impl HostShared {
         Ok(())
     }
 
-    /// SWITCH-ALERT: a person's resume of `scope` was answered: it ends the series of failed
-    /// switches of the instance it resumed, or of every instance for the global scope.
+    /// SWITCH-ALERT: a resume of `scope` (a person's, or the one a tool sends to hand back a pause
+    /// it set itself) ends the series of failed switches of the instance it resumes, or of every
+    /// instance for the global scope. Fix round 1: it is called before the resume lifts the pause
+    /// (`requests.rs`, `ResumeScheduling`), so no lease sweep tick between the two finds the
+    /// instance free and its series due; a resume refused after it leaves the series ended (the
+    /// instance stays paused, so no switch of it fails meanwhile, and only a resume ends that
+    /// pause). An alias the registry does not name has no series to end, as
+    /// `HostShared::person_wait_holding_alias` reads it: no failure.
     pub(super) fn end_switch_failing_at_resume(
         &self,
         scope: &actingcommand_contract::SchedulingPauseScope,
     ) -> RuntimeHostResult<()> {
         match scope.instance_alias() {
             Some(instance_alias) => {
-                let instance_id = self
-                    .resolve_instance(instance_alias)
-                    .map_err(|failure| *failure.error)?
-                    .instance_id();
-                self.end_switch_failing(instance_id)
+                let instance_id = lock(
+                    &self.registered_instances,
+                    HostLocation::ReadInstanceRegistry,
+                )?
+                .values()
+                .find(|instance| instance.instance_alias == instance_alias)
+                .map(RegisteredInstance::instance_id);
+                match instance_id {
+                    Some(instance_id) => self.end_switch_failing(instance_id),
+                    None => Ok(()),
+                }
             }
             None => {
                 lock(&self.switch_failing, HostLocation::SwitchApplication)?.clear();
@@ -555,12 +570,18 @@ impl HostShared {
     /// sweep's step after the entry blocks', for each instance whose switches keep failing: a
     /// series of at least two failed switches that has lasted
     /// `scheduling.unavailable_probe.attention_after_ms` from its first, nobody told yet, tells a
-    /// person once (`instance_switch_failing_awaiting_person`), unless a pause, a fence or an idle
-    /// stop owns the instance now (`HostShared::probe_hold`, as AVAIL-1's attention: the series'
-    /// clock runs on, and it is told at the first tick nothing owns the instance). A told series
-    /// stays until something ends it. Only a failure the Runtime does not survive is returned.
+    /// person once (`instance_switch_failing_awaiting_person`), unless something owns the instance
+    /// now (`HostShared::probe_hold`'s `ProbeHold::Owned`, as AVAIL-1's attention): a pause, a
+    /// fence, an idle stop, or a wait for a person (the instance's own, or another member's of
+    /// its device). The series' clock runs on meanwhile, and it is told at the first tick nothing
+    /// owns the instance. A told series stays until something ends it. Fix round 1 (the review's
+    /// S1): with no series kept, the step takes the table's lock once and returns, reading neither
+    /// the clock nor the configuration. Only a failure the Runtime does not survive is returned.
     pub(super) fn tell_failing_switches(&self) -> RuntimeHostResult<()> {
         if self.fatal.is_shutdown_requested() {
+            return Ok(());
+        }
+        if lock(&self.switch_failing, HostLocation::SwitchApplication)?.is_empty() {
             return Ok(());
         }
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;

@@ -1945,7 +1945,9 @@ actingcommand_contract::outcome_codes! {
         /// `planned_stop`) with nothing ending the series, for
         /// `scheduling.unavailable_probe.attention_after_ms` (`elapsed_ms` from the first,
         /// `limit_ms`): a person is told once per series (keys `instance_id`, and
-        /// `application_switch_step` and `failure_code` of the latest).
+        /// `application_switch_step` and `failure_code` of the latest), at a lease sweep tick at
+        /// which nothing owns the instance (a pause, a fence, an idle stop, or a wait for a
+        /// person, the instance's own or another member's of its device).
         InstanceSwitchFailingAwaitingPerson => "instance_switch_failing_awaiting_person": warning / none,
         // ---- SWITCH-ALERT: end
         // ---- Workflow #437 G1 (`contracts/device-group.md`, "A failure stays where it belongs"): begin

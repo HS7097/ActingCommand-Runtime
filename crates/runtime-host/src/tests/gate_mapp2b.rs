@@ -71,13 +71,15 @@ use std::net::SocketAddr;
 
 pub(super) const A: &str = POLICY_INSTANCE_ALIAS;
 pub(super) const B: &str = POLICY_INSTANCE_ALIAS_B;
-/// An instance alone on its own device, beside the group.
-const C: &str = "fixture-instance-c";
+/// An instance alone on its own device, beside the group. SWITCH-ALERT: shared with
+/// `gate_switch_alert` (`pub(super)`), as are `TASK_C`, `LAUNCHER` and the parts of [`Bench`] its
+/// test on this fixture takes.
+pub(super) const C: &str = "fixture-instance-c";
 /// The group's third member.
 const D: &str = "fixture-instance-d";
 const TASK_A: &str = "fixture.member-a";
 pub(super) const TASK_B: &str = "fixture.member-b";
-const TASK_C: &str = "fixture.lone-c";
+pub(super) const TASK_C: &str = "fixture.lone-c";
 const GROUP: &str = "device.one";
 const SEED: u64 = 29;
 pub(super) const APP_A: &str = "neutral.member.a";
@@ -425,7 +427,7 @@ impl Bench {
     }
 
     /// SWITCH-LONE: [`Self::standard`] with C, alone on its device, declaring the startup package.
-    fn lone_startup() -> Self {
+    pub(super) fn lone_startup() -> Self {
         Self::start(Setup {
             startup_deadline_ms: STARTUP_DEADLINE_MS,
             cooldown_ms: None,
@@ -444,7 +446,7 @@ impl Bench {
     }
 
     /// The fixture's manual Runtime clock.
-    fn clock(&self) -> &ManualRuntimeClock {
+    pub(super) fn clock(&self) -> &ManualRuntimeClock {
         &self.parts.clock
     }
 
@@ -502,7 +504,11 @@ impl Bench {
     }
 
     /// `task_id`'s dispatch in `evaluation`, granted with a run of `RUN_DEADLINE_MS`.
-    fn grant(&self, evaluation: &PolicyEvaluation, task_id: &str) -> Box<PolicyRunContext> {
+    pub(super) fn grant(
+        &self,
+        evaluation: &PolicyEvaluation,
+        task_id: &str,
+    ) -> Box<PolicyRunContext> {
         match self
             .admit(evaluation, task_id, RUN_DEADLINE_MS)
             .unwrap_or_else(|error| panic!("admit {task_id}: {error}"))
@@ -513,7 +519,7 @@ impl Bench {
     }
 
     /// The granted run of `context`, on the policy path.
-    fn run(&self, context: &PolicyRunContext) -> RuntimeHostResult<RuntimeReceipt> {
+    pub(super) fn run(&self, context: &PolicyRunContext) -> RuntimeHostResult<RuntimeReceipt> {
         self.host
             .run_scheduled_contained_task(context, &self.request(RUN_DEADLINE_MS))
     }
@@ -551,7 +557,7 @@ impl Bench {
     }
 
     /// `alias`'s foreground answers `front` from now on (`None`: no resumed activity).
-    fn front(&self, alias: &str, front: Option<&'static str>) {
+    pub(super) fn front(&self, alias: &str, front: Option<&'static str>) {
         *self
             .state(alias)
             .foreground_script
@@ -3201,7 +3207,7 @@ fn mapp2d_the_member_that_could_not_fit_is_dispatched_and_runs() {
 // ---- SWITCH-LONE (0.12.146): an instance alone that declares a startup package.
 
 /// What Android has in front while an application is not: a launcher, no member's package.
-const LAUNCHER: &str = "neutral.launcher";
+pub(super) const LAUNCHER: &str = "neutral.launcher";
 
 /// SWITCH-LONE: what the comparison of C's run reads of it on one host, and what the host held of
 /// it on the way.

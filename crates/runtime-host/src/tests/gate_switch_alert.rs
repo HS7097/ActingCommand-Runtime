@@ -14,13 +14,22 @@
 //!   counts nothing, while its cooldown runs as before.
 //! - 4: one failure tells nobody however long it waits; a second one after the threshold is told at
 //!   the next tick.
-//! - 5: nothing is told while a pause owns the instance; the resume ends the series.
+//! - 5: nothing is told while a pause owns the instance; the resume ends the series. Fix round 1:
+//!   the resume ends it before it lifts the pause, so no sweep tick in between tells of it.
 //!
-//! The fixture is an iOS handset alone on its device (its entry naming a group of one), on the
-//! host's fake provider, as `gate_479_ios_entry`'s, so a person's direct run of it takes the switch
-//! before its run; here on a manual Runtime clock that the kernel's waits and the test's own steps
-//! move. Without a startup package the switch of a handset whose application is not in front fails
-//! at `startup_package` with `startup_package_missing` after its one read, and with its own
+//! Fix round 1 (the review's S2 and its note 6):
+//!
+//! - 6: a direct run that takes no switch (the test-only switch off) and succeeds ends the series.
+//! - 7: a startup run, which the host starts itself, that succeeds ends nothing, and the switch's
+//!   refused renewal after it adds one to the series.
+//! - 8: an emulator alone that declares a startup package, on the policy path (`gate_mapp2b`'s
+//!   SWITCH-LONE fixture): two failed switches of scheduled runs are told once past the threshold.
+//!
+//! The fixture of 1 to 7 is an iOS handset alone on its device (its entry naming a group of one),
+//! on the host's fake provider, as `gate_479_ios_entry`'s, so a person's direct run of it takes the
+//! switch before its run; here on a manual Runtime clock that the kernel's waits and the test's own
+//! steps move. Without a startup package the switch of a handset whose application is not in front
+//! fails at `startup_package` with `startup_package_missing` after its one read, and with its own
 //! application in front it succeeds and the run completes on its home. Each tick of the sweep's step
 //! is run by the test as well as by the lease sweep; the told series is told once whichever runs
 //! first. Neutral names only.
@@ -30,6 +39,7 @@ use super::gate_373_nav6::{GameRoot, script};
 use super::gate_398_rd1b::resolved_handset;
 use super::gate_479_f3a::bound_ios;
 use super::gate_479_ios_entry::{completed_run, ending_entry, home_package};
+use super::gate_mapp2b::{Bench, C, LAUNCHER, TASK_C};
 use super::*;
 use crate::codes::HostCode;
 use crate::failure_identity::identifier_text;
@@ -46,8 +56,11 @@ const APP: &str = "neutral.application";
 const WHITE: [u8; 3] = [255, 255, 255];
 const STARTUP_MISSING: &str = "startup_package_missing";
 const UPDATE_REQUIRED: &str = "contained_task_application_update_required";
+/// The scheduler's refusal of a renewal asked with a token it does not hold.
+const LEASE_MISMATCH: &str = "lease_mismatch";
 /// `scheduling.unavailable_probe.attention_after_ms` as shipped (the ruling: one hour).
 const HOUR_MS: u64 = 3_600_000;
+const MINUTE_MS: u64 = 60_000;
 /// The clock's step before each run, past the fixture scheduler's takeover cooldown (40 ms).
 const APART_MS: u64 = 1_000;
 
@@ -141,6 +154,12 @@ impl Handset {
     /// A run on `connection` whose switch fails at `startup_package` with `failure_code`.
     #[track_caller]
     fn failed_switch(&self, connection: u64, failure_code: &str) {
+        self.failed_switch_at(connection, "startup_package", failure_code);
+    }
+
+    /// A run on `connection` whose switch fails at `step` with `failure_code`.
+    #[track_caller]
+    fn failed_switch_at(&self, connection: u64, step: &str, failure_code: &str) {
         let receipt = self.run(connection);
         assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
         let outcome = receipt.outcome();
@@ -151,7 +170,7 @@ impl Handset {
         );
         assert_eq!(
             outcome.value("application_switch_step"),
-            Some(&json!("startup_package")),
+            Some(&json!(step)),
             "{outcome:?}"
         );
         assert_eq!(
@@ -177,29 +196,41 @@ impl Handset {
 
     /// Every `instance_switch_failing_awaiting_person` record, in ledger order, with its outcome.
     fn told(&self) -> Vec<(PersistedEvent, Outcome)> {
+        told(&self.host)
+    }
+
+    /// How many times the switch's entry was reached since the host started.
+    fn switch_entries(&self) -> u64 {
         self.host
-            .query_persisted_events_for_test(EventQuery::default())
-            .expect("ledger events")
-            .into_iter()
-            .filter_map(|event| {
-                let outcome = match event.payload() {
-                    EventPayload::Runtime(RuntimePayload::Failed(record))
-                        if record.outcome().code().as_str()
-                            == HostCode::InstanceSwitchFailingAwaitingPerson.as_str() =>
-                    {
-                        record.outcome().clone()
-                    }
-                    _ => return None,
-                };
-                Some((event, outcome))
-            })
-            .collect()
+            .switch_entries_for_test()
+            .expect("the switch's entries")
     }
 
     fn close(self) {
         assert!(self.host.fatal_error().expect("runtime health").is_none());
         self.host.close().expect("close runtime host");
     }
+}
+
+/// Every `instance_switch_failing_awaiting_person` record of `host`, in ledger order, with its
+/// outcome.
+fn told(host: &RuntimeHost) -> Vec<(PersistedEvent, Outcome)> {
+    host.query_persisted_events_for_test(EventQuery::default())
+        .expect("ledger events")
+        .into_iter()
+        .filter_map(|event| {
+            let outcome = match event.payload() {
+                EventPayload::Runtime(RuntimePayload::Failed(record))
+                    if record.outcome().code().as_str()
+                        == HostCode::InstanceSwitchFailingAwaitingPerson.as_str() =>
+                {
+                    record.outcome().clone()
+                }
+                _ => return None,
+            };
+            Some((event, outcome))
+        })
+        .collect()
 }
 
 fn value(outcome: &Outcome, key: &str) -> Value {
@@ -209,7 +240,9 @@ fn value(outcome: &Outcome, key: &str) -> Value {
 /// The ruling's A8 ①: two failed switches in a row, the second half an hour after the first, tell
 /// nobody a millisecond short of the threshold; at it, exactly one warning under the handset, with
 /// how long, the threshold, the failures counted and the latest step and code; the series stays,
-/// told. A third failure and another hour tell no more.
+/// told. A third failure and another hour tell no more. Fix round 1 (the review's S3): the series
+/// begins at its first failure, between two reads of the clock around it, so the threshold below
+/// is not the tested code's own word.
 #[test]
 fn switch_alert_1_failures_in_a_row_past_the_threshold_tell_once_and_no_more() {
     let shipped = actingcommand_runtime_config::DefaultsFile::shipped()
@@ -222,9 +255,15 @@ fn switch_alert_1_failures_in_a_row_past_the_threshold_tell_once_and_no_more() {
     );
     let handset = Handset::start(false, None);
     handset.front(None);
+    let before = handset.now_unix_ms();
     handset.failed_switch(5101, STARTUP_MISSING);
+    let after = handset.now_unix_ms();
     let (since, count, told) = handset.series().expect("the first failure begins a series");
     assert_eq!((count, told), (1, false));
+    assert!(
+        before < since && since <= after,
+        "the series begins at its first failure: {before} {since} {after}"
+    );
     handset.advance_to(since + HOUR_MS / 2);
     handset.failed_switch(5102, STARTUP_MISSING);
     assert_eq!(handset.series(), Some((since, 2, false)));
@@ -408,4 +447,153 @@ fn switch_alert_5_a_pause_holds_the_word_and_the_resume_ends_the_series() {
     handset.tick();
     assert!(handset.told().is_empty(), "nobody is told after it");
     handset.close();
+}
+
+/// Fix round 1 (the review's S2): two failed switches, then the test-only switch off and a
+/// person's run of the handset that takes no switch (the switch's entry not reached) and completes:
+/// the run's own success ends the series, the only thing here that can (no switch ran, nothing was
+/// resumed or removed), and at the first failure's threshold nobody is told.
+#[test]
+fn switch_alert_6_a_run_that_succeeds_with_no_switch_ends_the_series() {
+    let handset = Handset::start(false, None);
+    handset.front(None);
+    handset.failed_switch(5601, STARTUP_MISSING);
+    let (since, _, _) = handset.series().expect("a series");
+    handset.failed_switch(5602, STARTUP_MISSING);
+    assert_eq!(handset.series(), Some((since, 2, false)));
+
+    handset
+        .host
+        .switch_off_for_test(true)
+        .expect("the test-only switch");
+    handset.front(Some(APP));
+    let entries = handset.switch_entries();
+    completed_run(&handset.run(5603));
+    assert_eq!(handset.switch_entries(), entries, "the run took no switch");
+    assert_eq!(handset.series(), None, "the run's success ends the series");
+    handset.advance_to(since + HOUR_MS);
+    handset.tick();
+    assert!(
+        handset.told().is_empty(),
+        "nobody is told of an ended series"
+    );
+    handset.close();
+}
+
+/// Fix round 1 (the review's S2): with the startup package declared and nothing of the handset's
+/// in front, each switch runs the startup package, a run the host starts itself, which reaches its
+/// home (its restart the device's one command each time); the renewal after it is refused
+/// (`lease_mismatch`, the test-only hook), so the switch fails at `lease_renewal`, which it reaches
+/// only after a startup run that succeeded. That success ends nothing: the second such switch adds
+/// one to the series the first began, from the same first failure.
+#[test]
+fn switch_alert_7_a_startup_run_that_succeeds_ends_nothing_and_a_refused_renewal_counts() {
+    let handset = Handset::start(true, None);
+    handset.front(None);
+    handset
+        .host
+        .refuse_next_switch_renewal_for_test()
+        .expect("the renewal is refused");
+    handset.failed_switch_at(5701, "lease_renewal", LEASE_MISMATCH);
+    let (since, count, told) = handset.series().expect("a series");
+    assert_eq!((count, told), (1, false));
+
+    handset
+        .host
+        .refuse_next_switch_renewal_for_test()
+        .expect("the renewal is refused");
+    handset.failed_switch_at(5702, "lease_renewal", LEASE_MISMATCH);
+    let actions = handset
+        .state
+        .application_actions
+        .lock()
+        .expect("fake application actions")
+        .clone();
+    assert_eq!(
+        actions,
+        [
+            ApplicationLifecycleAction::Restart,
+            ApplicationLifecycleAction::Restart
+        ],
+        "each switch's startup run ran, and no task's run"
+    );
+    assert_eq!(
+        handset.series(),
+        Some((since, 2, false)),
+        "the startup run's success ended nothing, and the refused renewal counts"
+    );
+    handset.close();
+}
+
+/// Fix round 1 (the review's note 6): the case that brought the ruling, an emulator alone that
+/// declares a startup package, on the policy path (`gate_mapp2b`'s SWITCH-LONE fixture, its
+/// instance C). A launcher is in front and C's startup run reaches no home (its frames show no
+/// page it knows), so the switches of two scheduled runs of C fail at `startup_package`, the second
+/// forty minutes after the first (past C's switch cooldown, which the Runtime's monotonic clock
+/// ends). A millisecond short of an hour from the first failure nobody is told; at it, exactly one
+/// warning under C, with the two failures and the latest step and code.
+#[test]
+fn switch_alert_8_an_emulator_alone_on_the_policy_path_is_told_once() {
+    let bench = Bench::lone_startup();
+    let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS);
+    let context = bench.grant(&evaluation, TASK_C);
+    bench.front(C, Some(LAUNCHER));
+    bench
+        .state(C)
+        .unknown_capture
+        .store(true, Ordering::Release);
+    let first = bench.run(&context).expect_err("the switch fails");
+    assert_eq!(
+        first.code(),
+        HostCode::ApplicationSwitchFailed.as_str(),
+        "{first:?}"
+    );
+    let series = || bench.host.switch_failing_for_test(C).expect("C's series");
+    let (since, count, told_yet) = series().expect("a series");
+    assert_eq!((count, told_yet), (1, false));
+
+    bench.clock().advance(40 * MINUTE_MS);
+    let again_unix_ms = bench.clock().sample().expect("manual clock").unix_ms;
+    let again = bench.evaluate(again_unix_ms);
+    let context = bench.grant(&again, TASK_C);
+    let second = bench.run(&context).expect_err("the switch fails again");
+    assert_eq!(
+        second.code(),
+        HostCode::ApplicationSwitchFailed.as_str(),
+        "{second:?}"
+    );
+    let failure_code = second
+        .outcome()
+        .value("failure_code")
+        .cloned()
+        .expect("the step's own code");
+    assert_eq!(series(), Some((since, 2, false)));
+
+    bench.clock().set_unix_ms(since + HOUR_MS - 1);
+    bench
+        .host
+        .switch_failing_tick_for_test()
+        .expect("the sweep's tick");
+    assert!(told(&bench.host).is_empty(), "a millisecond short of it");
+    bench.clock().set_unix_ms(since + HOUR_MS);
+    bench
+        .host
+        .switch_failing_tick_for_test()
+        .expect("the sweep's tick");
+    let told = told(&bench.host);
+    let [(event, outcome)] = told.as_slice() else {
+        panic!("one warning: {told:#?}");
+    };
+    assert_eq!(event.links().instance_id(), Some(&bench.id(C)));
+    assert_eq!(
+        (
+            value(outcome, "count"),
+            value(outcome, "application_switch_step"),
+            value(outcome, "failure_code"),
+        ),
+        (json!(2), json!("startup_package"), failure_code)
+    );
+    assert_eq!(series(), Some((since, 2, true)));
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.close();
 }

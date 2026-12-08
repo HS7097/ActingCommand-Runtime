@@ -1025,15 +1025,22 @@ step's own code, and whether a person was told.
   failure of the switch count nothing either.
 - **What ends it.** A switch of the instance that succeeds; a scheduled or a direct run of it that
   succeeds (a run the host starts itself, a startup package or a rung's, ends none); a resume of it
-  or the global one; its removal; a restart (memory only).
+  or the global one, ended before the resume lifts the pause (a resume refused after that leaves
+  the series ended, the instance still paused); its removal; a restart (memory only). The resume a
+  tool sends to hand back a hold it set itself (the Lab's `release-hold`, or a composite's release
+  such as `place`'s, [install-cli.md](install-cli.md)) ends it too, as it ends an entry block: a
+  resume does not say who sent it.
 - **When a person is told.** At a lease sweep tick, once the series holds two failures at least and
   has lasted `scheduling.unavailable_probe.attention_after_ms` from its first (the threshold
-  AVAIL-1's and ENTRY-A's attentions read), while no pause, fence or idle stop owns the instance
-  (as AVAIL-1's attention: the series' clock runs on, and it is told at the first tick nothing owns
-  it): one warning `instance_switch_failing_awaiting_person` under the instance (`elapsed_ms`,
-  `limit_ms`, `count`, the latest `application_switch_step` and `failure_code`), a `runtime.failed`
-  record handed to the daemon's log too, once per series. One failure with no task due after it
-  tells nobody; a second failure after the threshold is told at the next tick.
+  AVAIL-1's and ENTRY-A's attentions read), while nothing owns the instance: no pause, fence or
+  idle stop, and no wait for a person, the instance's own or another member's of its device (the
+  wait of a page only a person can deal with, [policy-suspension.md](policy-suspension.md),
+  "Condition termination and owed reruns", which owns an instance as a pause does). As for
+  AVAIL-1's attention the series' clock runs on meanwhile, and it is told at the first tick
+  nothing owns it: one warning `instance_switch_failing_awaiting_person` under the instance
+  (`elapsed_ms`, `limit_ms`, `count`, the latest `application_switch_step` and `failure_code`), a
+  `runtime.failed` record handed to the daemon's log too, once per series. One failure with no
+  task due after it tells nobody; a second failure after the threshold is told at the next tick.
 - **Nothing else changes.** The cooldown, the run's failed settlement and the absence of a ladder
   are as above; no configuration key and no interface revision is added.
 
