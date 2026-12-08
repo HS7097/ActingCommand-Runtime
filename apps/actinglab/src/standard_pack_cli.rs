@@ -1330,7 +1330,8 @@ impl TrialRun<'_> {
 
     /// The run `id` read in `state` without a terminal, so that no record was written (fix round 2:
     /// each cause its own code, as the next step differs). A run interrupted by a later Runtime
-    /// start or takeover (`interrupted_unterminated`) is `trial_run_interrupted`, without `next`:
+    /// start or takeover, or whose lease was released or expired (RUN-LEASE-END), without a
+    /// terminal (`interrupted_unterminated`) is `trial_run_interrupted`, without `next`:
     /// it has no end to record, and nothing this command does gives it one. Any other state
     /// (`not_found`, `admitted`, `running`) is a run that has not ended yet, or has no fact yet:
     /// `trial_end_unread` with `run_state` and `next`, the line that reads it again later.
@@ -1341,7 +1342,8 @@ impl TrialRun<'_> {
                 &Outcome::new(ResourceToolingCode::TrialRunInterrupted).request_id(id),
                 format!(
                     "the run {id} was interrupted: the Runtime started or took over after its first \
-                     fact and it has no terminal, so it has no end to record; no record was written"
+                     fact, or its lease was released or expired, and it has no terminal, so it has \
+                     no end to record; no record was written"
                 ),
                 self.members(sent, Some(id)),
                 ErrorKind::DeviceInstance,

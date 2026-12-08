@@ -76,7 +76,8 @@ pub enum ContainedRunState {
     Succeeded,
     Failed,
     Cancelled,
-    /// A run fact precedes a later Runtime start or takeover without a terminal; uncertain.
+    /// A run fact precedes a later Runtime start or takeover, or (RUN-LEASE-END) the run's lease
+    /// ended (released or expired), without a terminal; uncertain.
     InterruptedUnterminated,
 }
 
@@ -717,9 +718,10 @@ impl RunFold {
     }
 
     /// The run's state: by its terminal; without one, `not_found` without a semantic fact,
-    /// `interrupted_unterminated` when the Runtime started or took over after its first fact,
-    /// `running` once a step started or without a main admission, else `admitted`.
-    pub fn state(&self, restarted_after_first_fact: bool) -> ContainedRunState {
+    /// `interrupted_unterminated` when the Runtime started or took over after its first fact or
+    /// (RUN-LEASE-END) its lease has a terminal (released or expired), `running` once a step
+    /// started or without a main admission, else `admitted`.
+    pub fn state(&self, reads: RunReads) -> ContainedRunState {
         match self.terminal() {
             Some((terminal, _)) => match terminal.outcome {
                 TaskOutcome::Success => ContainedRunState::Succeeded,
@@ -727,7 +729,9 @@ impl RunFold {
                 TaskOutcome::Cancelled => ContainedRunState::Cancelled,
             },
             None if self.first_fact.is_none() => ContainedRunState::NotFound,
-            None if restarted_after_first_fact => ContainedRunState::InterruptedUnterminated,
+            None if reads.restarted_after_first_fact || reads.lease_terminal.is_some() => {
+                ContainedRunState::InterruptedUnterminated
+            }
             None if self.step_started || self.admitted_sequence().is_none() => {
                 ContainedRunState::Running
             }
@@ -776,7 +780,7 @@ impl RunFold {
                 .only()
                 .map(|(_, package_label)| package_label.clone()),
             recovery_package_labels: self.recovery_package_labels.values().cloned().collect(),
-            state: self.state(reads.restarted_after_first_fact),
+            state: self.state(reads),
             terminal: self.terminal().map(|(terminal, _)| terminal.clone()),
             lease,
             evidence: ContainedRunEvidence {

@@ -144,6 +144,9 @@ pub(super) struct FrameFacts {
     runs: BTreeMap<RunId, RunFacts>,
     /// Every `Performed` lease release: its sequence and its run link.
     releases: BTreeMap<LeaseId, Vec<(u64, Option<RunId>)>>,
+    /// RUN-LEASE-END: the latest `lease.released` or `lease.expired` of each lease, whatever its
+    /// effect: its sequence.
+    lease_ends: BTreeMap<LeaseId, u64>,
     /// Frames of run-less captures that completed.
     completed: BTreeSet<FrameId>,
     /// Marker chains: a marked frame's representative, and a representative's successor.
@@ -182,6 +185,8 @@ struct RunFacts {
     /// A Lab debug-package run (`task.requested` by `runtime.debug_package`); it never holds
     /// back the frames of its instance.
     debug: bool,
+    /// RUN-LEASE-END: the lease of the run's first and of its last record that link one.
+    leases: Option<(LeaseId, LeaseId)>,
 }
 
 struct PointFacts {
@@ -229,6 +234,12 @@ impl FrameFacts {
             if facts.instance.is_none() {
                 facts.instance = links.instance_id().copied();
             }
+            if let Some(lease) = links.lease_id().copied() {
+                facts.leases = Some(match facts.leases {
+                    Some((first, _)) => (first, lease),
+                    None => (lease, lease),
+                });
+            }
             if let EventPayload::Task(TaskPayload::Requested(payload)) = event.payload()
                 && payload.action() == EventAction::RuntimeDebugPackage
             {
@@ -273,6 +284,14 @@ impl FrameFacts {
                 .entry(*lease)
                 .or_default()
                 .push((sequence, links.run_id().copied()));
+        }
+        if let Some(lease) = links.lease_id()
+            && matches!(
+                event.event_type(),
+                EventType::LeaseReleased | EventType::LeaseExpired
+            )
+        {
+            self.lease_ends.insert(*lease, sequence);
         }
         if event.event_type() == EventType::CaptureCompleted
             && links.run_id().is_none()
@@ -422,11 +441,26 @@ impl FrameFacts {
 
     /// A run that holds back the frames of its instance: no terminal at all and its owner
     /// epoch has not ended, so it can still get an epoch-end point. A Lab debug run never does.
+    /// RUN-LEASE-END: nor does a run whose lease ended.
     fn holds_neighbours(&self, run: &RunId) -> bool {
-        self.runs
-            .get(run)
-            .is_some_and(|facts| facts.terminal.is_none() && !facts.debug)
-            && self.ended_by(run).is_none()
+        self.runs.get(run).is_some_and(|facts| {
+            facts.terminal.is_none() && !facts.debug && !self.lease_ended(facts)
+        }) && self.ended_by(run).is_none()
+    }
+
+    /// RUN-LEASE-END: the lease of the run's first and of its last record that link one each
+    /// has a `lease.released` or `lease.expired` after the latest start, whatever its effect. A
+    /// run without a lease link has none.
+    fn lease_ended(&self, facts: &RunFacts) -> bool {
+        let latest_start = self.starts.keys().next_back().copied();
+        let ended = |lease: LeaseId| {
+            self.lease_ends
+                .get(&lease)
+                .is_some_and(|end| latest_start.is_none_or(|start| *end > start))
+        };
+        facts
+            .leases
+            .is_some_and(|(first, last)| ended(first) && ended(last))
     }
 
     /// The entry time of a frame of `run` with `lease` once the run is closed: the terminal's

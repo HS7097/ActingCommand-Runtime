@@ -1107,3 +1107,11 @@ tests = [
     "actingcommand-contract::lib::event::gate_512::t512_a_subscription_takes_no_prefix",
 ]
 incident = ["#512"]
+
+# RUN-LEASE-END (O2; contracts/runtime-state-observation.md, the paragraph of a stored terminal's priority): a run without a terminal whose lease has a release or an expiry (the lease terminal its status already reads) is interrupted_unterminated with no later Runtime start or takeover, no new state and no runtime-client revision. On the ScriptedRuntime ledger of gate_c2, brief and full: a manual run admitted with a step started whose lease was released, or expired, reads interrupted_unterminated with no terminal, restarted_after_admission false and that lease terminal; the same run with its lease held reads running; one whose success terminal precedes its lease's release reads succeeded (t5).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-client::lib::tests::gate_c2::run_lease_end_t5_a_run_whose_lease_ended_without_a_terminal_is_interrupted_unterminated",
+]
+incident = ["RUN-LEASE-END"]

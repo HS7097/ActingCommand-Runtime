@@ -1412,6 +1412,60 @@ fn gate_a_run_without_a_terminal_after_a_runtime_start_or_takeover_is_interrupte
     assert_eq!(status.state, ContainedRunState::Cancelled);
 }
 
+// RUN-LEASE-END (O2): a run without a terminal whose lease was released or expired is
+// `interrupted_unterminated` with no later Runtime start or takeover, brief and full; a run
+// whose lease is still held stays `running`, and a terminal before its lease's release still
+// decides the state.
+#[test]
+fn run_lease_end_t5_a_run_whose_lease_ended_without_a_terminal_is_interrupted_unterminated() {
+    let running = || RunLedger::new().cli_command().admitted().step_started();
+    for mode in [RunStatusMode::Brief, RunStatusMode::Full] {
+        for (row, ledger, lease_terminal) in [
+            (
+                "released",
+                running().lease_released(),
+                ContainedTaskLeaseTerminal::Released,
+            ),
+            (
+                "expired",
+                running().lease_expired(),
+                ContainedTaskLeaseTerminal::Expired,
+            ),
+        ] {
+            let status = ledger.by_request(mode);
+            assert_eq!(
+                status.state,
+                ContainedRunState::InterruptedUnterminated,
+                "{row}, {mode:?}"
+            );
+            assert!(status.terminal.is_none(), "{row}, {mode:?}");
+            assert!(
+                !status.evidence.restarted_after_admission,
+                "{row}, {mode:?}: no Runtime start or takeover"
+            );
+            assert_eq!(
+                status.lease.and_then(|lease| lease.terminal),
+                Some(lease_terminal),
+                "{row}, {mode:?}"
+            );
+        }
+        assert_eq!(
+            running().by_request(mode).state,
+            ContainedRunState::Running,
+            "the lease still held, {mode:?}"
+        );
+        let status = running()
+            .terminal(TaskOutcome::Success, None)
+            .lease_released()
+            .by_request(mode);
+        assert_eq!(
+            status.state,
+            ContainedRunState::Succeeded,
+            "a terminal, then the release, {mode:?}"
+        );
+    }
+}
+
 // G9 (R7): a run the ledger does not hold is `not_found`. Its status always has the
 // `request_id` member: the request asked for, or null when the run was asked for by run.
 #[test]

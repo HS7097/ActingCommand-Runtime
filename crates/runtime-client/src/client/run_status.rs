@@ -379,7 +379,8 @@ struct ReadRunStatus {
 impl RuntimeClient {
     /// Projects one contained run, manual or scheduled, from its ledger events (Workflow #338
     /// R1). A run with a fact before a later Runtime start or takeover without a terminal is
-    /// `interrupted_unterminated`. Read-only.
+    /// `interrupted_unterminated`; RUN-LEASE-END: so is a run without a terminal whose lease was
+    /// released or expired. Read-only.
     pub fn contained_run_status(
         &self,
         key: RunKey,

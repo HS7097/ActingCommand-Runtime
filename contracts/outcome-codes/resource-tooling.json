@@ -1491,8 +1491,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.65",
-      "description": "Workflow #463 S3-11 fix round 2 (contracts/standard-pack-trial.md, \"The end\"): the read of the trial's run (request_id), as run show reads it, is interrupted_unterminated: the Runtime started or took over after the run's first fact and the run has no terminal, so it has no end to record. No record was written, the answer carries no next (nothing is there to collect), and nothing is sent again.",
-      "common_causes": "The Runtime restarted, or another Runtime took over, while the trial's run was going on.",
+      "description": "Workflow #463 S3-11 fix round 2 (contracts/standard-pack-trial.md, \"The end\"): the read of the trial's run (request_id), as run show reads it, is interrupted_unterminated: the Runtime started or took over after the run's first fact, or the run's lease was released or expired, and the run has no terminal, so it has no end to record. No record was written, the answer carries no next (nothing is there to collect), and nothing is sent again.",
+      "common_causes": "The Runtime restarted, or another Runtime took over, while the trial's run was going on; or the run's lease ended without the run writing its terminal.",
       "handling": "Nothing to collect: read the run's facts (run show) to see how far it got, and try the package again under the owner's authorization when that is wanted."
     },
     "trial_terminal_unrecorded": {

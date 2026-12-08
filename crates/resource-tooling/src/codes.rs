@@ -198,8 +198,9 @@ actingcommand_contract::outcome_codes! {
         /// package on its instance (keys `request_id`, `trial_collect_problem`).
         TrialCollectMismatch => "trial_collect_mismatch": error / none,
         /// Workflow #463 S3-11 fix round 2: the trial's run was interrupted: the Runtime started or
-        /// took over after its first fact and it has no terminal (`interrupted_unterminated`), so it
-        /// has no end to record (key `request_id`); no record was written.
+        /// took over after its first fact, or (RUN-LEASE-END) its lease was released or expired,
+        /// and it has no terminal (`interrupted_unterminated`), so it has no end to record (key
+        /// `request_id`); no record was written.
         TrialRunInterrupted => "trial_run_interrupted": error / none,
         /// Workflow #463 S3-11 fix round 2: the read of the trial's run names its terminal (key
         /// `run_state`, the end it names), but the ledger's record of that terminal was not found
