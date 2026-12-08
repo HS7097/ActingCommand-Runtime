@@ -1148,12 +1148,14 @@ writer keeps no frame facts and answers no frame view.
   rules of ended runs, the epoch's end as the run's end ("Settled" above; W lists the open
   runs of the current owner epoch only). Within the current epoch an open run holds its
   frames and the frames of its instance captured after it; the pass's line names how many
-  runs are open and the oldest of them, so a run that never ends is seen. (An open run
+  runs are open and the oldest of them, so a run that never ends while its lease is held
+  is seen. (An open run
   holds the frames of its instance captured from 30 s before its first frame on.)
   RUN-LEASE-END: a run without a terminal whose lease ended ("Settled" above) is not
-  open: it holds no frame of its instance, and no pass's line counts it, so such a run
-  holds them at most as long as its lease lives; its own frames still wait for their
-  entry to close.
+  open: it holds no other frame of its instance, and no pass's line counts it, so such a
+  run holds the frames of others at most as long as its lease lives. Its own frames still
+  wait for their entry to close, which without a terminal is its epoch's end (review of
+  12-08, item 1: a known limit; the run is not named by the pass's line then).
 - **The pace** (§1.5). Each answer carries its statement's SQLite virtual-machine steps
   (the unit is steps, not rows). A statement starts no earlier than the one before plus
   its steps at `ledger_observer.frame_query_steps_per_second` (500 000), read after each
