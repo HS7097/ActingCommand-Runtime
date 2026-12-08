@@ -101,9 +101,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The --facts file of actinglab replay is not one complete instance fact answer of a Runtime: the result of actingctl facts --instance or of MCP ac_facts with scope instance (scope, read_at_unix_ms, snapshot, records_total, records_kept), read without key_prefix so that it holds every record, with a valid snapshot, within 4 MiB.",
-      "common_causes": "The answer was read with --key-prefix, is of another scope, or was edited.",
-      "handling": "Read the instance's facts again without a key prefix and save the answer unchanged."
+      "description": "The --facts file of actinglab replay is not one complete instance fact answer of a Runtime: the result of actingctl facts --instance or of MCP ac_facts with scope instance (scope, read_at_unix_ms, snapshot, records_total, records_kept), read without key_prefix so that it holds every record, within 4 MiB, whose snapshot is a valid view of the instance (InstanceFactView: instance_alias, server_id, game_id, records) that binds a server and a game, which a select step compares with its package's.",
+      "common_causes": "The answer was read with --key-prefix, is of another scope or of another shape, or was edited; the Runtime that answered binds the instance to no server and no game (no policy section).",
+      "handling": "Read the instance's facts again without a key prefix from a Runtime whose configuration binds the instance to its server and game, and save the answer unchanged."
     },
     "replay_scan_refused": {
       "category": "error",

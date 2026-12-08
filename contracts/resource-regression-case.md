@@ -51,6 +51,7 @@ operation's rule and bound ("The operation").
 | `scene_construction.scene_sha256` | yes | 64 lowercase hexadecimal characters | **evaluated**: the SHA-256 of the scene file's bytes |
 | `source` | no | any | kept as read, not checked: where the scene came from |
 | `incident`, `issue` | no | any | not checked: why the case exists |
+| `template_variants` | no | 1 to 4 template variant names (`[a-z0-9_-]`, 1 to 32 bytes, not starting with `-`), none twice, in order: those of the instance whose frame the scene comes from, by the rule of its key ([runtime-config.md](runtime-config.md), "Template variants") | **checked**: each a name under which the package holds an image (`member_invalid` at its place otherwise, nothing evaluated); **evaluated**: each template read as for such an instance, and named in the verdict (the coordinator's rulings of 12-08) |
 | `expect` | yes | an object declaring at least one expectation | |
 | `expect.observe.page` | with `observe` | a page id, or `null` for no page | **evaluated** |
 | `expect.observe.candidates` | no | any | not run, `not_evaluated` |
@@ -127,7 +128,10 @@ directory that is not there is `package_missing`, any other refusal `package_ref
 
 0. **The case's package** (fix round 1). The case's `package_id` is the one its package's control
    declares; otherwise `package_id_mismatch` (at `/package_id`, its `mismatch` naming the case's
-   and the package's, `null` when the control declares none), and nothing is evaluated.
+   and the package's, `null` when the control declares none), and nothing is evaluated. Then (the
+   coordinator's rulings of 12-08) each name of `template_variants` is one under which the package
+   holds an image (`member_invalid` at `/template_variants/<index>` otherwise, and nothing is
+   evaluated); steps 4 and 5 read the templates for those names, as a run of such an instance does.
 1. **The scene against its construction.** The SHA-256 of the scene's bytes is `scene_sha256`
    (`scene_sha256_mismatch`; fix round 1: its `mismatch` names the case's value and the bytes'),
    the scene is a PNG (`scene_unreadable`) of the canvas's size (`canvas_size_mismatch`). A scene
@@ -196,9 +200,10 @@ is of another schema). Neither reads a command line or writes anything.
 
 ## The verdict
 
-A case answers `{id, package_id, verdict, checks, warnings?}`:
+A case answers `{id, package_id, template_variants?, verdict, checks, warnings?}`:
 
-- `id` and `package_id` as the case gives them as text, else `null`;
+- `id` and `package_id` as the case gives them as text, else `null`; `template_variants` the names
+  the case gives, only when it gives them;
 - `checks`: each `{at, result, problem?, reason?, page?, target?, mismatch?, detail?}`: `at` its
   JSON pointer (`""` the whole document), `result` `passed`, `failed` or `not_run`, `problem` the
   word of a failure, `reason` the word of a check not run, `page` `{expected, recognized,

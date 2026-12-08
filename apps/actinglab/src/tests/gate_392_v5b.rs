@@ -38,7 +38,8 @@
 // searched in exactly its own 8 x 8, so that a checkerboard and its inverse never match (a score of
 // 0) and an image matches itself (a score of 1); the layout probe, which searches the whole frame,
 // meets an exact match only where the image itself lies. No Runtime, no device, no OCR model, no
-// clock.
+// clock. The checked package's helpers are `pub(super)` for the gate of a regression case's
+// template variants (the coordinator's rulings of 12-08, B; `gate_lab_gaps_b.rs`).
 
 use super::*;
 use crate::cli_module::{self, serve};
@@ -72,9 +73,9 @@ const ENTRY_PAGE: &str = "neutral/entry_page";
 /// The page that has the entry marker and forbids the badge.
 const PLAIN_PAGE: &str = "neutral/plain_page";
 /// The variant that holds the badge inverted, as the variant frame shows it, and not the mark.
-const HANDSET: &str = "handset_a";
+pub(super) const HANDSET: &str = "handset_a";
 /// The variant that holds the badge and the mark as the package's own images.
-const TABLET: &str = "tablet_b";
+pub(super) const TABLET: &str = "tablet_b";
 
 /// The pixels of an 8 x 8 checkerboard of black and white, black at its top left, or white there
 /// when `inverted`.
@@ -90,7 +91,7 @@ fn checkerboard(inverted: bool) -> Vec<u8> {
 }
 
 /// `pixels` (RGB, row by row) as a PNG of `width` x `height`.
-fn png(width: u32, height: u32, pixels: Vec<u8>) -> Vec<u8> {
+pub(super) fn png(width: u32, height: u32, pixels: Vec<u8>) -> Vec<u8> {
     Frame::from_pixels(
         width,
         height,
@@ -135,7 +136,7 @@ fn scene_png(badge_inverted: bool) -> Vec<u8> {
 
 /// The path, inside a package, of the image of the template at `template_path` below the variant
 /// `name`.
-fn variant_entry(name: &str, template_path: &str) -> String {
+pub(super) fn variant_entry(name: &str, template_path: &str) -> String {
     format!("resources/template_variants/{name}/{template_path}")
 }
 
@@ -268,8 +269,8 @@ fn package_bytes(extra: &[(String, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// The side of the two templates of the checked package.
-const CHECKED_SIDE: usize = 16;
-const ICON_ASSET: &str = "recognition/assets/icon.png";
+pub(super) const CHECKED_SIDE: usize = 16;
+pub(super) const ICON_ASSET: &str = "recognition/assets/icon.png";
 const PLATE_ASSET: &str = "recognition/assets/plate.png";
 
 /// A square of `side` pixels drawn by `draw` (across, down), as a PNG.
@@ -285,7 +286,7 @@ fn image(side: usize, draw: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
 
 /// Four flat quadrants of `side`, bright at the top left and the bottom right when
 /// `bright_first`.
-fn quadrants(side: usize, bright_first: bool) -> Vec<u8> {
+pub(super) fn quadrants(side: usize, bright_first: bool) -> Vec<u8> {
     image(side, move |across, down| {
         if ((across < side / 2) == (down < side / 2)) == bright_first {
             [230, 230, 230]
@@ -310,7 +311,7 @@ fn stripes() -> Vec<u8> {
 /// mark and the template `plate`; its one operation from `home` to `terminal` is a `target_center`
 /// click on the template `icon` its guard found; the icon and the plate, 16 x 16; and the files
 /// `extra`.
-fn checked_package_bytes(extra: &[(String, Vec<u8>)]) -> Vec<u8> {
+pub(super) fn checked_package_bytes(extra: &[(String, Vec<u8>)]) -> Vec<u8> {
     let space = json!({"width": 160, "height": 90});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",

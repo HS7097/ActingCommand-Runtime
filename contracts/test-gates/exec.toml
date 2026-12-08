@@ -712,7 +712,7 @@ tests = [
 ]
 incident = ["#396"]
 
-# Workflow #308 SEL-L6a: a whole package replays over a saved frame sequence with the production interpreter (the entry check, each step's operation, destinations, guarded inputs and reached page, the run's end); an operation whose to names several pages names them and the page reached; a multi-frame consensus takes its samples from the sequence; a select step evaluates the given fact snapshot at the instant it was read; actinglab replay asks nothing and exits by how the run ended; without an OCR model a package with an OCR target is refused with lab_ocr_unavailable; offline observe lists an operation with several destinations
+# Workflow #308 SEL-L6a: a whole package replays over a saved frame sequence with the production interpreter (the entry check, each step's operation, destinations, guarded inputs and reached page, the run's end); an operation whose to names several pages names them and the page reached; a multi-frame consensus takes its samples from the sequence; a select step evaluates the given fact snapshot at the instant it was read; actinglab replay asks nothing and exits by how the run ended; without an OCR model a package with an OCR target is refused with lab_ocr_unavailable; offline observe lists an operation with several destinations. The coordinator's rulings of 12-08, A1 to A3: --facts takes the answer the Lab's facts gives (its snapshot the instance's view) and the replay names the instance's alias; a view that binds no server and no game, or only one, and an answer of the former shape are refused with replay_facts_invalid
 [[gate]]
 key = "51"
 coverage = "Y"
@@ -722,6 +722,7 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_308_l6a::l6a_t3_a_multi_frame_consensus_takes_its_samples_from_the_sequence",
     "actingcommand-execution-kernel::lib::contained_task::gate_308_l6a::l6a_t4_a_select_step_evaluates_the_facts_snapshot_at_the_instant_it_was_read",
     "actingcommand-actinglab::replay_frames::replay_frames_runs_a_package_without_asking_and_exits_by_how_the_run_ended",
+    "actingcommand-actinglab::replay_frames::replay_facts_refuses_a_view_without_its_server_and_game_and_the_former_shape",
     "actingcommand-actinglab::replay_frames::replay_frames_without_an_ocr_model_reports_ocr_unavailable_before_evaluating",
     "actingcommand-actinglab::replay_frames::observe_lists_an_operation_with_several_destinations",
 ]

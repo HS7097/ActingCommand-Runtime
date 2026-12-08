@@ -28,6 +28,12 @@
 //!   OCR; it answers the case's verdict. [`run_regression_case`] admits a package directory and
 //!   calls it. `actinglab resource regression` runs a checkout's cases with the same parts; nothing
 //!   here reads a command line or writes a file.
+//! - **Template variants** (the coordinator's rulings of 12-08, B1 and B2): a case may name, in its
+//!   optional top-level `template_variants`, the template variants of the instance whose frame its
+//!   scene comes from, held to the rule of that instance key (1 to 4 names, none twice). The runner
+//!   reads the package's templates for them, as a run of such an instance does, and refuses a name
+//!   under which the package holds no image (`member_invalid`); the verdict names them. A case
+//!   without the member is read and run as before.
 
 use crate::codes::{
     LabCode, RegressionNotRun, RegressionProblem, RegressionResult, RegressionVerdict,
@@ -35,7 +41,10 @@ use crate::codes::{
 use crate::ocr::LabOcr;
 use crate::{package_base, scene_in_base};
 use actingcommand_contract::outcome::{Detail, Outcome, VocabularyToken};
-use actingcommand_contract::{ContainedTaskRequest, LabErrorClass, LabResult};
+use actingcommand_contract::{
+    ContainedTaskRequest, LabErrorClass, LabResult, MAX_INSTANCE_TEMPLATE_VARIANTS,
+    MAX_TEMPLATE_VARIANT_NAME_BYTES, template_variant_name,
+};
 use actingcommand_execution_kernel::{
     ExternallyVerifiedBundle, ReadonlyRecognitionEngine, RecognizeResponse,
 };
@@ -46,6 +55,7 @@ use actingcommand_recognition_pack::RecognitionEvaluator;
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -69,10 +79,12 @@ const SCENE_AT: &str = "/scene";
 const SCENE_SHA256_AT: &str = "/scene_construction/scene_sha256";
 const CANVAS_AT: &str = "/scene_construction/canvas";
 const PACKAGE_AT: &str = "/package_id";
+/// The coordinator's rulings of 12-08, B1: where a case names its template variants.
+const TEMPLATE_VARIANTS_AT: &str = "/template_variants";
 
 /// The members of a case's top level the contract names. Fix round 1: the top level is open; any
 /// other member is read past with the warning `case_member_unknown`.
-const TOP_MEMBERS: [&str; 9] = [
+const TOP_MEMBERS: [&str; 10] = [
     "schema_version",
     "id",
     "package_id",
@@ -82,6 +94,7 @@ const TOP_MEMBERS: [&str; 9] = [
     "incident",
     "issue",
     "expect",
+    "template_variants",
 ];
 /// The members of `scene_construction`, `canvas` and a rectangle (#463 RC-2: each an open object,
 /// as the top level is), and of `expect`, `expect.observe` and an entry of `expect.recognize`
@@ -123,6 +136,9 @@ pub struct RegressionCase {
     scene: String,
     construction: Construction,
     expectations: Expectations,
+    /// The coordinator's rulings of 12-08, B1: the template variants its scene's templates are
+    /// read for, in order; empty when the case names none.
+    template_variants: Vec<String>,
     /// Fix round 1: `case_member_unknown` for each member of its top level the contract does not
     /// name (#463 RC-2: and of `scene_construction`, its `canvas` and each rectangle, once per
     /// place and name, in the order read), first among the warnings of its verdict.
@@ -182,6 +198,9 @@ pub struct RegressionPackage {
     ocr: LabOcr,
     /// Fix round 1: the `package_id` the package's control declares, `None` when it declares none.
     package_id: Option<String>,
+    /// The coordinator's rulings of 12-08, B2: the template variants the package carries, each a
+    /// name under which it holds at least one image of its templates.
+    variants: BTreeSet<String>,
 }
 
 /// One check of a case: where in the case (a JSON pointer, `""` the whole document), its result,
@@ -262,6 +281,10 @@ pub struct RegressionCaseVerdict {
     pub id: Option<String>,
     /// The case's `package_id`, when its `case.json` gives one as text.
     pub package_id: Option<String>,
+    /// The coordinator's rulings of 12-08, B2: the template variants the case was read for, in its
+    /// order, when it names them; absent from the answer otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub template_variants: Vec<String>,
     #[serde(serialize_with = "token")]
     pub verdict: RegressionVerdict,
     pub checks: Vec<RegressionCheck>,
@@ -371,6 +394,7 @@ pub fn read_regression_case(case_json: &[u8]) -> Result<RegressionCase, Regressi
             return Err(RegressionCaseVerdict {
                 id: text_of("id"),
                 package_id: text_of("package_id"),
+                template_variants: Vec::new(),
                 verdict: RegressionVerdict::NotRun,
                 checks: Vec::new(),
                 warnings: vec![RegressionWarning { outcome: warning }],
@@ -384,22 +408,35 @@ pub fn read_regression_case(case_json: &[u8]) -> Result<RegressionCase, Regressi
     let scene = reader.file_name(&document, "", "scene");
     let construction = reader.construction(&document);
     let expectations = reader.expectations(&document);
-    match (id, package_id, scene, construction, expectations) {
-        (Some(id), Some(package_id), Some(scene), Some(construction), Some(expectations))
-            if reader.problems.is_empty() =>
-        {
-            Ok(RegressionCase {
-                id,
-                package_id,
-                scene,
-                construction,
-                expectations,
-                warnings: reader.warnings,
-            })
-        }
+    let template_variants = reader.template_variants(&document);
+    match (
+        id,
+        package_id,
+        scene,
+        construction,
+        expectations,
+        template_variants,
+    ) {
+        (
+            Some(id),
+            Some(package_id),
+            Some(scene),
+            Some(construction),
+            Some(expectations),
+            Some(template_variants),
+        ) if reader.problems.is_empty() => Ok(RegressionCase {
+            id,
+            package_id,
+            scene,
+            construction,
+            expectations,
+            template_variants,
+            warnings: reader.warnings,
+        }),
         _ => Err(RegressionCaseVerdict {
             id: text_of("id"),
             package_id: text_of("package_id"),
+            template_variants: Vec::new(),
             verdict: RegressionVerdict::Failed,
             checks: reader.problems,
             warnings: reader.warnings,
@@ -428,6 +465,7 @@ impl RegressionCase {
     /// reading it.
     pub fn refused(&self, check: RegressionCheck) -> RegressionCaseVerdict {
         RegressionCaseVerdict {
+            template_variants: self.template_variants.clone(),
             warnings: self.warnings.clone(),
             ..RegressionCaseVerdict::refused(
                 Some(self.id.clone()),
@@ -449,6 +487,7 @@ impl RegressionCase {
         RegressionCaseVerdict {
             id: Some(self.id.clone()),
             package_id: Some(self.package_id.clone()),
+            template_variants: self.template_variants.clone(),
             verdict: verdict_of(&checks),
             checks,
             warnings: all,
@@ -495,7 +534,8 @@ impl RegressionPackage {
     /// Fix round 1: the package `bundle` already loaded, with its evaluator and its page set, which
     /// must agree, the `package_id` its control declares, and `ocr` for the expectations that need
     /// text recognition. A package without an evaluator or a page set, or whose two do not agree,
-    /// is `package_refused`.
+    /// is `package_refused`. The coordinator's rulings of 12-08, B2: and the template variants it
+    /// carries (`LoadedBundle::template_variant_coverage`), each with at least one image.
     pub fn from_bundle(bundle: &LoadedBundle, ocr: &LabOcr) -> Result<Self, RegressionCheck> {
         let evaluator = bundle.evaluator().cloned().ok_or_else(|| {
             package_refused("the package gives no recognition evaluator".to_owned())
@@ -512,20 +552,35 @@ impl RegressionPackage {
             .and_then(|control| control.get("package_id"))
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let variants: BTreeSet<String> = bundle
+            .template_variant_coverage()
+            .map(|coverage| {
+                coverage
+                    .variants
+                    .into_iter()
+                    .filter(|variant| variant.covers > 0)
+                    .map(|variant| variant.name)
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(Self {
             evaluator,
             detector,
             ocr: ocr.clone(),
             package_id,
+            variants,
         })
     }
 
     /// The verdict of `case` with its scene `scene_png` on this package: fix round 1, the case's
     /// `package_id` against the one the package declares (a case of another package evaluates
-    /// nothing); the scene against its construction (a scene that does not hold evaluates
-    /// nothing), the warning `resource_regression_scene_outside_rects` when pixels outside the
-    /// rectangles are not the canvas colour, then each expectation in the order of the case: the
-    /// page, the targets, and the expectations not evaluated.
+    /// nothing); the coordinator's rulings of 12-08, B2: each template variant the case names
+    /// against those the package carries (a name under which it holds no image is `member_invalid`
+    /// at its place and evaluates nothing); the scene against its construction (a scene that does
+    /// not hold evaluates nothing), the warning `resource_regression_scene_outside_rects` when
+    /// pixels outside the rectangles are not the canvas colour, then each expectation in the order
+    /// of the case, with the templates read for the case's variants: the page, the targets, and the
+    /// expectations not evaluated.
     pub fn run(&self, case: &RegressionCase, scene_png: &[u8]) -> RegressionCaseVerdict {
         if self.package_id.as_deref() != Some(case.package_id.as_str()) {
             let declared = self
@@ -542,6 +597,26 @@ impl RegressionPackage {
             )
             .with_mismatch(case.package_id.clone(), self.package_id.clone());
             return case.verdict(vec![refused], Vec::new());
+        }
+        // The coordinator's rulings of 12-08, B2: a name the package holds no image under (a
+        // misspelt one) is never read past as a run of such an instance would read past it.
+        let unheld = case
+            .template_variants
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| !self.variants.contains(name.as_str()))
+            .map(|(index, name)| {
+                RegressionCheck::failed(
+                    &format!("{TEMPLATE_VARIANTS_AT}/{index}"),
+                    RegressionProblem::MemberInvalid,
+                    Some(format!(
+                        "the package holds no image under the template variant {name:?}"
+                    )),
+                )
+            })
+            .collect::<Vec<_>>();
+        if !unheld.is_empty() {
+            return case.verdict(unheld, Vec::new());
         }
         let scene = match case.construction.scene(scene_png) {
             Ok(scene) => scene,
@@ -571,7 +646,16 @@ impl RegressionPackage {
                 return case.verdict(vec![refused], warnings);
             }
         };
-        let engine = ReadonlyRecognitionEngine::new(self.evaluator.clone(), Vec::new());
+        // The coordinator's rulings of 12-08, B1: the templates read for the case's variants, as
+        // the package is prepared for an instance that names them; without any, as admitted.
+        let evaluator = if case.template_variants.is_empty() {
+            self.evaluator.clone()
+        } else {
+            self.evaluator
+                .clone()
+                .with_template_variants(&case.template_variants)
+        };
+        let engine = ReadonlyRecognitionEngine::new(evaluator, Vec::new());
         let mut checks = Vec::new();
         if let Some(expected) = &case.expectations.page {
             checks.push(self.page_check(&engine, expected, &scene));
@@ -838,6 +922,7 @@ impl RegressionCaseVerdict {
         Self {
             id,
             package_id,
+            template_variants: Vec::new(),
             verdict: RegressionVerdict::Failed,
             checks: vec![check],
             warnings: Vec::new(),
@@ -1310,6 +1395,67 @@ impl Reader {
             target: target?,
             passed: passed?,
         })
+    }
+
+    /// The coordinator's rulings of 12-08, B1: the optional `template_variants` of the top level,
+    /// the template variants of the instance whose frame the scene comes from, held to the rule of
+    /// that instance key: a list of 1 to [`MAX_INSTANCE_TEMPLATE_VARIANTS`] variant names
+    /// (`template_variant_name`), none twice. Empty when the case names none; each problem is
+    /// `member_invalid` at its place (the list, or the name).
+    fn template_variants(&mut self, document: &Map<String, Value>) -> Option<Vec<String>> {
+        let Some(value) = document.get("template_variants") else {
+            return Some(Vec::new());
+        };
+        let Some(items) = value
+            .as_array()
+            .filter(|items| (1..=MAX_INSTANCE_TEMPLATE_VARIANTS).contains(&items.len()))
+        else {
+            self.fail(
+                TEMPLATE_VARIANTS_AT,
+                RegressionProblem::MemberInvalid,
+                format!(
+                    "template_variants is no list of 1 to {MAX_INSTANCE_TEMPLATE_VARIANTS} \
+                     template variant names"
+                ),
+            );
+            return None;
+        };
+        let mut names: Vec<String> = Vec::new();
+        let mut valid = true;
+        for (index, item) in items.iter().enumerate() {
+            let item_at = format!("{TEMPLATE_VARIANTS_AT}/{index}");
+            match item.as_str() {
+                Some(name) if !template_variant_name(name) => {
+                    valid = false;
+                    self.fail(
+                        &item_at,
+                        RegressionProblem::MemberInvalid,
+                        format!(
+                            "a template variant name is 1 to {MAX_TEMPLATE_VARIANT_NAME_BYTES} \
+                             bytes of [a-z0-9_-], not starting with -; {name:?} is not"
+                        ),
+                    );
+                }
+                Some(name) if names.iter().any(|given| given.as_str() == name) => {
+                    valid = false;
+                    self.fail(
+                        &item_at,
+                        RegressionProblem::MemberInvalid,
+                        format!("the template variant {name:?} is named twice"),
+                    );
+                }
+                Some(name) => names.push(name.to_owned()),
+                None => {
+                    valid = false;
+                    self.fail(
+                        &item_at,
+                        RegressionProblem::MemberInvalid,
+                        "a template variant name is no text".to_owned(),
+                    );
+                }
+            }
+        }
+        valid.then_some(names)
     }
 }
 
