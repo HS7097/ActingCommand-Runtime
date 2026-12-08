@@ -19,13 +19,34 @@
 // - `pu_a_refusal_before_any_write_still_hands_the_hold_back`: a refusal before anything is written
 //   (the pause of one instance refused) ends as before: refused, the other instance's pause handed
 //   back at once, nothing placed, nothing unfinished.
+// Fix round 1 (the coordinator's ruling on the review of C3):
+// - `pu_s1_a_device_held_elsewhere_refuses_every_resume_until_it_is_free`: the shape of 12-08, the
+//   instance's own status showing nothing while another instance's run holds the device it shares
+//   (`FakeRuntime::device_held_at_resume`): every resume refused, asked again each round, handed
+//   back once the device is free; done;
+// - `pu_s1_an_instance_released_by_hand_while_owed_ends_at_op_resume`: another hand lifts the owed
+//   instance's pause; `op resume` asks nothing and ends the operation done;
+// - `pu_s2_an_instance_held_again_is_recorded_and_carried_through_op_resume`: the Runtime holds an
+//   instance again at its resume: `held_again` in the done release, and, with another instance
+//   owed, carried by `op resume` into the evidence it ends with;
+// - `pu_s2_op_resume_with_no_runtime_ends_the_placement_and_keeps_the_hold`: the Runtime gone while
+//   the release is owed: `op resume` refuses `runtime_not_running`, the operation ends, the hold
+//   stays and `next` names `release_hold`;
+// - `pu_s3_a_runtime_gone_during_the_wait_still_says_what_was_placed`: the Runtime goes away during
+//   the release's first wait: refused `runtime_not_running` as before, and the step `place` names
+//   what was placed and checked;
+// - `pu_m1_only_a_placement_owing_its_release_lets_the_runtime_start`: the watchdog's tick and the
+//   Lab's start pass a placement that owes only its release, and still stand aside for one whose
+//   items are not all placed and for a journal they cannot read or do not recognise.
 // Every id is neutral; no game is named.
 
 use super::fixture::{
     BuildSpec, C1, FakeHost, code, live_root, run, speaks, tree, word, write_json,
 };
 use crate::agent_channel::Answer as Answered;
+use crate::codes::ActingctlCode;
 use crate::rescue::{self, Context};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_lab_ops::initiator::Initiator;
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -48,6 +69,15 @@ const CONTROL: &[u8] = br#"{"neutral": 1}"#;
 /// (`install.hot.idle_wait_ms`, 600 s by default); and in the second: past it.
 const LEASE_WITHIN_MS: u64 = 20_000;
 const LEASE_PAST_MS: u64 = 3_600_000;
+/// Fix round 1 (S1, the shape of 12-08): how long (fake ms) another instance's run holds the device
+/// from the release's first resume, within the hot idle wait.
+const DEVICE_HELD_MS: u64 = 60_000;
+/// The Runtime's own wait of a resume's reconnect turn, and the release's pause between rounds.
+const CLAIM_WAIT_MS: u64 = actingcommand_contract::CONNECTION_PREPARATION_CLAIM_WAIT_MS;
+const POLL_MS: u64 = 500;
+/// The watchdog's tick clock, and an hour.
+const TICK_T0: u64 = 1_800_000_000_000;
+const HOUR_MS: u64 = 3_600_000;
 
 /// Writes a neutral bundle zip of [`GAME`] to `path`: `bundle.json` with the pack [`PACK`] and the
 /// table [`TABLE`], the pack's `control.json`, the table and `interfaces.json` declaring
@@ -277,6 +307,155 @@ fn sorted(list: &Value) -> Vec<String> {
     names
 }
 
+/// Every step of `kind` of the journal, in order.
+fn steps_of(journal: &Value, kind: &str) -> Vec<Value> {
+    journal["steps"]
+        .as_array()
+        .map(|steps| {
+            steps
+                .iter()
+                .filter(|step| step["kind"] == kind)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Every program the host ran since its log held `from` lines (the steps it logged left out).
+fn programs_since(host: &FakeHost, from: usize) -> Vec<String> {
+    host.log.borrow()[from..]
+        .iter()
+        .filter(|line| !line.starts_with("step "))
+        .cloned()
+        .collect()
+}
+
+/// Fix round 1: a root `<base>\<name>` whose placement of the bundle owes the release of A (a run
+/// takes A at the release's first resume and holds it past the hot idle wait): its host, the root
+/// and the operation's id.
+fn owing(base: &Path, name: &str) -> (FakeHost, PathBuf, String) {
+    let host = FakeHost::new(&base.join(format!("{name}-work")));
+    let (root, _) = prepared(base, name, &host);
+    boot(&host, &["neutral.a"]);
+    host.runtime
+        .leased_at_resume
+        .borrow_mut()
+        .insert("neutral.a".to_owned(), LEASE_PAST_MS);
+    let zip = base.join(format!("neutral-{name}.zip"));
+    write_bundle(&zip);
+    let (owed, exit) = place(&host, &root, &zip);
+    assert_eq!(exit, 2, "{owed}");
+    assert_eq!(top_code(&owed), "install_operation_interrupted", "{owed}");
+    let operation_id = current(&root).expect("the placement unfinished");
+    (host, root, operation_id)
+}
+
+/// M1: a machine for the watchdog's tick (as `gate_inst1_update`'s), booted a day before it:
+/// nothing runs under the root, and a start it asks for fails before any process exists.
+struct TickMachine;
+
+impl crate::watchdog::start::TickSeams for TickMachine {
+    fn now_unix_ms(&self) -> u64 {
+        TICK_T0
+    }
+
+    fn monotonic(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    fn pause(&self, _interval: std::time::Duration) {}
+
+    fn host_probe(
+        &self,
+        _root_plain: &Path,
+    ) -> Result<crate::watchdog::observe::HostProbe, Outcome> {
+        Ok(crate::watchdog::observe::HostProbe {
+            processes: Vec::new(),
+            boot_unix_ms: Some(TICK_T0 - 24 * HOUR_MS),
+        })
+    }
+
+    fn spawn(
+        &self,
+        _target: &crate::watchdog::start::Target<'_>,
+        _entry: &Path,
+        _log_file: fs::File,
+        _log: &Path,
+        _from_task: bool,
+    ) -> Result<
+        (
+            &'static str,
+            Box<dyn crate::watchdog::start::StartedProcess>,
+        ),
+        crate::watchdog::start::Attempt,
+    > {
+        Err(crate::watchdog::start::Attempt {
+            method: "wmi",
+            result: Err(Outcome::new(ActingctlCode::WmiStartFailed)),
+            spawned: false,
+        })
+    }
+
+    fn answering_owner(&self, _state_root: &Path) -> Option<crate::watchdog::decide::LiveOwner> {
+        None
+    }
+}
+
+/// M1: the owner journal of a Runtime that ended without a close an hour before the tick (it
+/// crashed), which the watchdog would start, in the state root `state_root`.
+fn crashed_owner(state_root: &Path) {
+    let record = json!({
+        "schema_version": "actingcommand.runtime-owner.v2",
+        "revision": 1,
+        "owner_epoch": "epoch_neutral",
+        "pid": 100,
+        "started_at_unix_ms": TICK_T0 - HOUR_MS,
+        "active": true,
+        "active_instances": [],
+        "closed_at_unix_ms": null,
+        "resource_disposition": "in_use",
+    });
+    fs::write(state_root.join("owner.lock"), format!("{record}\n")).expect("the owner journal");
+}
+
+/// M1: with the Runtime of `root` crashed (its owner journal in `state_root`), the Lab's start of
+/// the root (`actingctl start`, `restart`, `up` on an A/B root) up to its first refusal, and the
+/// watchdog's tick.
+fn gates(root: &Path, state_root: &Path) -> (Option<Outcome>, Outcome) {
+    crashed_owner(state_root);
+    let start =
+        crate::runtime_start::start_refusal_for_test(root, &root.join("actingd.config.json"));
+    let tick = crate::watchdog::tick_for_test(&TickMachine, root);
+    (start, tick)
+}
+
+/// M1: row 7a″ stands aside for the unfinished operation `operation_id` of `root`: the tick answers
+/// `watchdog_installer_unfinished` naming it and the Lab's start refuses with it.
+fn stands_aside(root: &Path, state_root: &Path, operation_id: &str) {
+    assert_eq!(
+        crate::install::unfinished_operation(root),
+        Some(Some(operation_id.to_owned()))
+    );
+    let (start, tick) = gates(root, state_root);
+    let start = start.expect("the start refuses");
+    assert_eq!(start.code().as_str(), "start_runtime_refused", "{start}");
+    assert_eq!(
+        start.causes()[0].outcome().code().as_str(),
+        "watchdog_installer_unfinished",
+        "{start}"
+    );
+    assert_eq!(
+        tick.code().as_str(),
+        "watchdog_installer_unfinished",
+        "{tick}"
+    );
+    assert_eq!(
+        tick.value("install_operation_id"),
+        Some(&json!(operation_id)),
+        "{tick}"
+    );
+}
+
 // C3b: A and B bound to the game; a run takes A at the release's first resume and holds it for
 // `LEASE_WITHIN_MS`, within the hot idle wait. The release asks A once (refused: the run holds it),
 // hands B back, waits while A's status shows the lease and asks A again once it is free: the
@@ -355,12 +534,13 @@ fn pu_a_busy_instance_freed_within_the_wait_is_released() {
 // kept and `next` names `op resume` of the operation. A stays paused with the hold. The operation
 // stays unfinished (`current.json` names it), its step `release_hold` started and owing A, and
 // `op status` reads both. Once the run let A go, `op resume` hands A's pause back and ends the
-// operation done.
+// operation done; fix round 1 (S2): it runs the release alone, the game root as the placement left
+// it, no check after the placement run again, every item's evidence as it was.
 #[test]
 fn pu_an_instance_busy_past_the_wait_leaves_the_release_owed_for_op_resume() {
     let temp = TempDir::new().expect("tempdir");
     let host = FakeHost::new(&temp.path().join("work"));
-    let (root, _) = prepared(temp.path(), "owed", &host);
+    let (root, game_root) = prepared(temp.path(), "owed", &host);
     boot(&host, &["neutral.a"]);
     host.runtime
         .leased_at_resume
@@ -459,6 +639,11 @@ fn pu_an_instance_busy_past_the_wait_leaves_the_release_owed_for_op_resume() {
     assert_eq!(read["evidence"]["unreleased"], json!(["neutral.a"]));
 
     // The run lets A go; `op resume` hands A back and ends the operation.
+    let placed_tree = tree(&game_root);
+    let items = steps_of(&journal, "pack_item");
+    assert_eq!(items.len(), 3, "{journal}");
+    let checked = steps_of(&journal, "post_check");
+    let logged = host.log.borrow().len();
     host.runtime.leased_until.borrow_mut().clear();
     let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": operation_id}));
     assert_eq!(exit, 0, "{resumed}");
@@ -478,6 +663,17 @@ fn pu_an_instance_busy_past_the_wait_leaves_the_release_owed_for_op_resume() {
     let release = step_of(&journal, "release_hold");
     assert_eq!(release["state"], "done", "{journal}");
     assert_eq!(release["evidence"]["resumed"], json!(["neutral.a"]));
+
+    // S2: the release alone ran again: nothing placed again, no check run again.
+    assert_eq!(tree(&game_root), placed_tree, "the game root as placed");
+    assert_eq!(steps_of(&journal, "pack_item"), items, "{journal}");
+    assert_eq!(steps_of(&journal, "post_check"), checked, "{journal}");
+    let ran = programs_since(&host, logged);
+    assert!(
+        ran.iter()
+            .all(|line| !line.contains("check-config") && !line.contains("standard-pack")),
+        "{ran:?}"
+    );
 }
 
 // The branches before anything is written stay as they were: A and B bound to the game, B's pause
@@ -520,5 +716,358 @@ fn pu_a_refusal_before_any_write_still_hands_the_hold_back() {
         if step["kind"] == "pack_item" {
             assert_eq!(step["state"], "planned", "{journal}");
         }
+    }
+}
+
+// S1, the shape of 12-08: A bound to the game shares its device with an instance of another game,
+// whose run holds the device for `DEVICE_HELD_MS` from the release's first resume, within the hot
+// idle wait. A's own status shows nothing (no lease, nothing queued), so the release asks A every
+// round and the Runtime refuses each ask `lease_queue_expired` after its own wait; once the device
+// is free the next ask hands A back: the placement is done, its hold not kept, the operation ended.
+// The number of refused asks agrees with the Runtime's wait and the 500 ms between rounds.
+#[test]
+fn pu_s1_a_device_held_elsewhere_refuses_every_resume_until_it_is_free() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, _) = prepared(temp.path(), "device", &host);
+    boot(&host, &["neutral.a"]);
+    host.runtime
+        .device_held_at_resume
+        .borrow_mut()
+        .insert("neutral.a".to_owned(), DEVICE_HELD_MS);
+    let zip = temp.path().join("neutral-device.zip");
+    write_bundle(&zip);
+
+    let before = journals(&root);
+    let (placed, exit) = place(&host, &root, &zip);
+    assert_eq!(exit, 0, "{placed}");
+    assert_eq!(top_code(&placed), "install_command_done", "{placed}");
+    assert!(
+        !placed.to_string().contains("runtime_not_running"),
+        "{placed}"
+    );
+    assert_eq!(
+        step_names(&placed),
+        ["plan", "place", "schedule"],
+        "{placed}"
+    );
+    assert_eq!(
+        placed["steps"][1]["result"]["hold"]["kept"],
+        json!(false),
+        "{placed}"
+    );
+
+    // A's own status never showed a lease; every ask was refused until the device was free.
+    assert!(host.runtime.leased_until.borrow().is_empty());
+    let asks = calls_of(&host, "resume ");
+    let (last, refused) = asks.split_last().expect("the release asked");
+    assert_eq!(last, "resume neutral.a", "{asks:?}");
+    assert!(
+        refused.iter().all(|ask| ask == "resume neutral.a refused"),
+        "{asks:?}"
+    );
+    let refusals = u64::try_from(refused.len()).expect("a count");
+    assert!(refusals >= 2, "{asks:?}");
+    assert!(
+        refusals * (CLAIM_WAIT_MS + 2 * POLL_MS) >= DEVICE_HELD_MS,
+        "{asks:?}"
+    );
+    assert!((refusals - 1) * CLAIM_WAIT_MS < DEVICE_HELD_MS, "{asks:?}");
+    assert_eq!(host.runtime.pause_of("neutral.a"), None);
+
+    let (_, journal) = new_journal(&root, &before);
+    assert_eq!(current(&root), None, "nothing is unfinished");
+    assert_eq!(
+        journal["result"]["code"], "install_command_done",
+        "{journal}"
+    );
+    let release = step_of(&journal, "release_hold");
+    assert_eq!(release["state"], "done", "{journal}");
+    assert_eq!(release["evidence"]["resumed"], json!(["neutral.a"]));
+}
+
+// S1: the release owed A (a run held it past the wait); then another hand lifts A's pause (a
+// person's resume through the Runtime). `op resume` finds A no longer paused with the hold's reason,
+// asks the Runtime nothing and ends the operation done, `current.json` retired.
+#[test]
+fn pu_s1_an_instance_released_by_hand_while_owed_ends_at_op_resume() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, root, operation_id) = owing(temp.path(), "by-hand");
+    for instance in host.runtime.instances.borrow_mut().iter_mut() {
+        if instance.alias == "neutral.a" {
+            instance.pause = None;
+        }
+    }
+    let asked = calls_of(&host, "resume ").len();
+
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": operation_id}));
+    assert_eq!(exit, 0, "{resumed}");
+    assert_eq!(top_code(&resumed), "install_command_done", "{resumed}");
+    assert_eq!(
+        calls_of(&host, "resume ").len(),
+        asked,
+        "nothing more asked"
+    );
+    assert_eq!(current(&root), None, "nothing is unfinished");
+    let journal = journal_of(&root, &operation_id);
+    assert!(!journal["finished_at_unix_ms"].is_null(), "{journal}");
+    assert_eq!(
+        journal["result"]["code"], "install_command_done",
+        "{journal}"
+    );
+    assert_eq!(step_of(&journal, "release_hold")["state"], "done");
+}
+
+// S2: the Runtime holds B again at its resume (`instance.added`, as for an entry its start left
+// unapplied). With A handed back at once, the placement is done and its release records B in
+// `held_again`, not as resumed. With A owed instead (a run holds it past the wait), the owed release
+// records B held again, and `op resume`, once A is free, carries B into the evidence the release
+// ends with, beside A resumed.
+#[test]
+fn pu_s2_an_instance_held_again_is_recorded_and_carried_through_op_resume() {
+    let temp = TempDir::new().expect("tempdir");
+    for owed in [false, true] {
+        let name = if owed { "again-owed" } else { "again" };
+        let host = FakeHost::new(&temp.path().join(format!("{name}-work")));
+        let (root, _) = prepared(temp.path(), name, &host);
+        boot(&host, &["neutral.a", "neutral.b"]);
+        host.runtime
+            .holds_at_release
+            .borrow_mut()
+            .push("neutral.b".to_owned());
+        if owed {
+            host.runtime
+                .leased_at_resume
+                .borrow_mut()
+                .insert("neutral.a".to_owned(), LEASE_PAST_MS);
+        }
+        let zip = temp.path().join(format!("neutral-{name}.zip"));
+        write_bundle(&zip);
+
+        let before = journals(&root);
+        let (placed, exit) = place(&host, &root, &zip);
+        let (operation_id, journal) = new_journal(&root, &before);
+        if owed {
+            assert_eq!(exit, 2, "{placed}");
+            assert_eq!(
+                top_code(&placed),
+                "install_operation_interrupted",
+                "{placed}"
+            );
+            let release = step_of(&journal, "release_hold");
+            assert_eq!(
+                release["evidence"]["unreleased"],
+                json!(["neutral.a"]),
+                "{journal}"
+            );
+            assert_eq!(
+                release["evidence"]["held_again"][0]["alias"], "neutral.b",
+                "{journal}"
+            );
+            host.runtime.leased_until.borrow_mut().clear();
+            let (resumed, exit) =
+                rescue_line(&host, &root, "op resume", json!({"op": operation_id}));
+            assert_eq!(exit, 0, "{resumed}");
+            assert_eq!(top_code(&resumed), "install_command_done", "{resumed}");
+        } else {
+            assert_eq!(exit, 0, "{placed}");
+            assert_eq!(top_code(&placed), "install_command_done", "{placed}");
+        }
+
+        assert_eq!(current(&root), None, "{name}: nothing is unfinished");
+        let journal = journal_of(&root, &operation_id);
+        let release = step_of(&journal, "release_hold");
+        assert_eq!(release["state"], "done", "{name}: {journal}");
+        assert_eq!(
+            release["evidence"]["resumed"],
+            json!(["neutral.a"]),
+            "{name}: {journal}"
+        );
+        let held_again = &release["evidence"]["held_again"];
+        assert_eq!(
+            held_again.as_array().map(Vec::len),
+            Some(1),
+            "{name}: {journal}"
+        );
+        assert_eq!(held_again[0]["alias"], "neutral.b", "{name}: {journal}");
+        assert_eq!(
+            held_again[0]["reason"], "instance.added",
+            "{name}: {journal}"
+        );
+        assert_eq!(host.runtime.pause_of("neutral.a"), None, "{name}");
+        assert_eq!(
+            host.runtime.pause_of("neutral.b").as_deref(),
+            Some("instance.added"),
+            "{name}"
+        );
+    }
+}
+
+// S2: the release owed A, then the Runtime went away (it crashed, or the machine restarted). `op
+// resume` finds no Runtime: it refuses `runtime_not_running` and ends the operation, `current.json`
+// retired; A stays paused with the hold, which the answer keeps, `next` naming `release_hold`.
+#[test]
+fn pu_s2_op_resume_with_no_runtime_ends_the_placement_and_keeps_the_hold() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, root, operation_id) = owing(temp.path(), "gone");
+    let reason = host
+        .runtime
+        .pause_of("neutral.a")
+        .expect("A paused by the hold");
+    host.runtime.running.set(false);
+
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": operation_id}));
+    assert_eq!(exit, 1, "{resumed}");
+    assert_eq!(top_code(&resumed), "install_command_refused", "{resumed}");
+    assert_eq!(
+        top_value(&resumed, "install_refusal"),
+        "runtime_not_running",
+        "{resumed}"
+    );
+    assert_eq!(resumed["hold"]["kept"], json!(true), "{resumed}");
+    assert_eq!(resumed["hold"]["reason"], json!(reason), "{resumed}");
+    assert!(resumed["next"]["release_hold"].is_array(), "{resumed}");
+    assert_eq!(
+        host.runtime.pause_of("neutral.a").as_deref(),
+        Some(reason.as_str())
+    );
+    assert_eq!(current(&root), None, "the operation ended");
+    let journal = journal_of(&root, &operation_id);
+    assert!(!journal["finished_at_unix_ms"].is_null(), "{journal}");
+    assert_eq!(
+        journal["result"]["code"], "install_command_refused",
+        "{journal}"
+    );
+}
+
+// S3: A bound; another instance's run holds its device past the wait, and the Runtime goes away
+// during the release's first wait (right after it refused A the second time). The release refuses
+// `runtime_not_running` as before, the hold kept on A and the operation ended; the answer's step
+// `place` still names the three items placed and the checks, which passed.
+#[test]
+fn pu_s3_a_runtime_gone_during_the_wait_still_says_what_was_placed() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, _) = prepared(temp.path(), "gone-early", &host);
+    boot(&host, &["neutral.a"]);
+    host.runtime
+        .device_held_at_resume
+        .borrow_mut()
+        .insert("neutral.a".to_owned(), LEASE_PAST_MS);
+    host.runtime.gone_after_refused.set(Some(2));
+    let zip = temp.path().join("neutral-gone-early.zip");
+    write_bundle(&zip);
+
+    let before = journals(&root);
+    let (stopped, exit) = place(&host, &root, &zip);
+    assert_eq!(exit, 1, "{stopped}");
+    assert_eq!(top_code(&stopped), "install_command_refused", "{stopped}");
+    assert_eq!(
+        top_value(&stopped, "install_refusal"),
+        "runtime_not_running",
+        "{stopped}"
+    );
+    assert_eq!(
+        calls_of(&host, "resume "),
+        ["resume neutral.a refused", "resume neutral.a refused"]
+    );
+    assert_eq!(stopped["hold"]["kept"], json!(true), "{stopped}");
+    let reason = stopped["hold"]["reason"]
+        .as_str()
+        .expect("the hold's reason")
+        .to_owned();
+    assert_eq!(
+        host.runtime.pause_of("neutral.a").as_deref(),
+        Some(reason.as_str())
+    );
+    assert_eq!(step_names(&stopped), ["plan", "place"], "{stopped}");
+    let placing = &stopped["steps"][1]["result"];
+    assert_eq!(placing["game"], GAME, "{stopped}");
+    assert_eq!(
+        placing["placed"].as_array().map(Vec::len),
+        Some(3),
+        "{stopped}"
+    );
+    assert_eq!(placing["checks"]["failed"], json!([]), "{stopped}");
+
+    let (_, journal) = new_journal(&root, &before);
+    assert_eq!(current(&root), None, "the operation ended");
+    assert_eq!(
+        journal["result"]["code"], "install_command_refused",
+        "{journal}"
+    );
+    assert_eq!(step_of(&journal, "release_hold")["state"], "started");
+}
+
+// M1: row 7a″ and a placement. One that placed and checked its items and owes only the release of
+// its hold is no unfinished operation for the watchdog: its tick, with the Runtime crashed, goes on
+// past the row, and the Lab's start is not refused by it. One stopped after its first item stands
+// aside as before; so does one whose journal cannot be read, and one whose release is started with
+// nothing recorded of what it owes (a stop during the release): neither is guessed to pass.
+#[test]
+fn pu_m1_only_a_placement_owing_its_release_lets_the_runtime_start() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = temp.path();
+
+    // Only the release owed: it passes.
+    let (_, root, _) = owing(base, "owing");
+    assert_eq!(crate::install::unfinished_operation(&root), None);
+    let (start, tick) = gates(&root, &base.join("owing-state"));
+    assert!(
+        start
+            .as_ref()
+            .is_none_or(|start| !start.to_string().contains("watchdog_installer_unfinished")),
+        "{start:?}"
+    );
+    assert_ne!(
+        tick.code().as_str(),
+        "watchdog_installer_unfinished",
+        "{tick}"
+    );
+    assert_ne!(tick.code().as_str(), "watchdog_installer_busy", "{tick}");
+
+    // Stopped after its first item, the others not placed: it stands aside.
+    let host = FakeHost::new(&base.join("half-work"));
+    let (root, _) = prepared(base, "half", &host);
+    boot(&host, &["neutral.a"]);
+    let zip = base.join("neutral-half.zip");
+    write_bundle(&zip);
+    host.crash_after.set(Some(2));
+    let (stopped, _) = place(&host, &root, &zip);
+    assert_eq!(
+        top_code(&stopped),
+        "install_operation_interrupted",
+        "{stopped}"
+    );
+    let operation_id = current(&root).expect("the placement unfinished");
+    let journal = journal_of(&root, &operation_id);
+    assert!(
+        steps_of(&journal, "pack_item")
+            .iter()
+            .any(|step| step["state"] == "planned"),
+        "{journal}"
+    );
+    stands_aside(&root, &base.join("half-state"), &operation_id);
+
+    // Owing its release, but its journal unreadable, or its release recorded without what it owes:
+    // it stands aside.
+    for name in ["unreadable", "unrecorded"] {
+        let (_, root, operation_id) = owing(base, name);
+        let path = root
+            .join("install")
+            .join("operations")
+            .join(format!("{operation_id}.json"));
+        if name == "unreadable" {
+            fs::write(&path, b"{").expect("spoil the journal");
+        } else {
+            let mut journal = journal_of(&root, &operation_id);
+            for step in journal["steps"].as_array_mut().expect("the steps") {
+                if step["kind"] == "release_hold" {
+                    step["evidence"] = Value::Null;
+                }
+            }
+            write_json(&path, &journal);
+        }
+        stands_aside(&root, &base.join(format!("{name}-state")), &operation_id);
     }
 }
