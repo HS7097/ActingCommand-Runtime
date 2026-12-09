@@ -376,8 +376,11 @@ kind writes `"given_by": "rule"` in its declaration, and no `default` and no `de
   (`validation_failed` naming `--variable`, `argument_problem` `value_missing`). A regression case
   of `resource regression` (and of `standard-pack adopt`) runs only the recognition engine and reads
   no variable; `standard-pack check` and `package bundle` run no package. The Lab's recording trial
-  runs stay as they are: they run only the package `record stop` generates in memory, which never
-  writes `given_by`.
+  runs (the mark-time self-test, the self-checks of `record stop` and the offline simulation of the
+  package it generates in memory) take no `--variable`: that package writes `given_by` for a paged
+  choice (Workflow #500 SEEK-REC) and for a select whose wanted says so (LAB-SELECT-B,
+  [lab-recording.md](lab-recording.md), "A variable a rule gives"), and the Lab hands each such
+  variable the name its demonstration pressed as the rule's value.
 - **A package the fact refresh runs.** A package bound as an instance's recognition maintenance
   package (`instances[].recognition_package`), which the fact refresh runs with no rule, must not
   declare such a variable: its qualification as a reader refuses it with the `reader_problem` word

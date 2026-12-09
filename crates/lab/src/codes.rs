@@ -514,6 +514,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// no end mark: its scan never reads the list to its end, so it cannot decide the empty
         /// decision that ends the loop (the kernel's `loop scan_end=absent`).
         LoopScanEndAbsent => "loop_scan_end_absent",
+        /// LAB-SELECT-B: `empty_ends_run: true` beside a `first` that is no select step, which has
+        /// no empty decision to end the run with.
+        LoopEmptyFirst => "loop_empty_first",
         /// `first`'s click declares a retry.
         LoopFirstRetry => "loop_first_retry",
         /// #482 R2: `reads` beside a `first` that is no select step, whose decision alone reads a

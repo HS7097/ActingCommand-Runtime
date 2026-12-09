@@ -5727,6 +5727,9 @@
         "loop_scan_end_absent": {
           "description": "#482 L1: first is a select step that scrolls straight to the wanted item and declares no end mark: its scan never reads the list to its end, so it cannot decide the empty decision that ends the loop (the kernel's loop scan_end=absent)."
         },
+        "loop_empty_first": {
+          "description": "LAB-SELECT-B: empty_ends_run true beside a first that is no select step, which has no empty decision to end the run with."
+        },
         "loop_first_retry": {
           "description": "first's click declares a retry."
         },

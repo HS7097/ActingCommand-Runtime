@@ -60,8 +60,8 @@ use super::model::{
 use super::ready::press_frame;
 use super::select::{
     Decided, NAME_UNREAD, PRESS_MISMATCH, PRESSED_ABSENT, SELECT_REJECTION_ID, SELF_TEST_ERROR,
-    SelectChecked, SelectFrame, SelectProbe, decide, mirrored_outcome, on_empty_key,
-    select_invalid,
+    SelectChecked, SelectFrame, SelectProbe, decide, mirrored_outcome, on_empty_key, rule_value,
+    select_invalid, trial_values,
 };
 use super::steps::{live_primary, step_ref};
 use super::store::{blocked, invalid, with_details};
@@ -143,7 +143,8 @@ pub struct RecordReviewScan {
 #[serde(rename_all = "snake_case")]
 pub enum ScanAbsentEnd {
     /// The scan reads the list to its declared end, decides empty and the run ends normally with
-    /// the select's `on_empty` key.
+    /// the select's `on_empty` key (LAB-SELECT-B: so does a select that opens each round of a loop
+    /// that declares `empty_ends_run`).
     EndsNormally,
     /// The scan declares no end: the list stops moving before the early stop holds and the run
     /// fails with the kernel's code.
@@ -197,11 +198,14 @@ pub(crate) fn seeks_page(select: &SelectSpec) -> bool {
 /// #500 SEEK-REC: the value a rule hands the variable of each paged choice of `plan` in a run of
 /// the whole package the Lab simulates offline (a paged choice's variable has no default): its
 /// pressed name, as the demonstration pressed it, `(name, ["<pressed>"])` each; none for a package
-/// without a paged choice, which is simulated as before.
+/// without a paged choice, which is simulated as before. LAB-SELECT-B: and of each select whose
+/// wanted says a rule gives its variable (`given_by: "rule"`), which has no default either.
 pub(crate) fn rule_given_values(plan: &Plan) -> Vec<(String, Value)> {
     plan.select_steps()
         .into_iter()
-        .filter(|(_, select)| seeks_page(&select.declaration))
+        .filter(|(_, select)| {
+            seeks_page(&select.declaration) || select.declaration.wanted.rule_given()
+        })
         .map(|(_, select)| {
             let spec = &select.declaration;
             (spec.wanted.name.clone(), json!([spec.pressed_name()]))
@@ -486,12 +490,13 @@ pub(crate) fn first_screen(step: &PlanStep) -> Option<&RecordedFrame> {
 }
 
 /// #463 S2-9a: `record review`'s sheet of `step`'s scrolling select, of the recording of the task
-/// `task_id`; `None` for any other step. #463 S2-9b: with `when_absent`; #482 L1: of a step that
-/// opens each round of the recording's loop (`opens_loop`), the loop's end.
+/// `task_id`; `None` for any other step. #463 S2-9b: with `when_absent`; #482 L1: of a step whose
+/// empty decision ends the recording's loop it opens (`ends_loop`), the loop's end (LAB-SELECT-B:
+/// not of one whose loop declares `empty_ends_run`, whose empty decision ends the run).
 pub(crate) fn review_sheet(
     step: &RecordingStep,
     task_id: &str,
-    opens_loop: bool,
+    ends_loop: bool,
 ) -> Option<RecordReviewScan> {
     let select = step.select.as_ref()?;
     let state = select.scan.as_ref()?;
@@ -502,21 +507,21 @@ pub(crate) fn review_sheet(
         screens: state.screens.clone(),
         numbers: state.numbers.clone(),
         outcome: state.outcome.clone(),
-        when_absent: when_absent(task_id, &select.declaration, scan, opens_loop),
+        when_absent: when_absent(task_id, &select.declaration, scan, ends_loop),
         pages: state.pages.clone(),
     })
 }
 
 /// #463 S2-9b: what a run of the scrolling select `spec` (its scan `scan`) does when the wanted item
-/// is in no row: with an end mark it ends normally with the `on_empty` key (#482 L1: where it opens
-/// each round of the loop, `opens_loop`, the loop ends); straight to the wanted item without one it
-/// fails `selection_scan_early_stop_unreached`; `None` for the kind `end` without an end mark,
-/// which generates no package.
+/// is in no row: with an end mark it ends normally with the `on_empty` key (#482 L1: where its
+/// empty decision ends the loop it opens, `ends_loop`, the loop ends); straight to the wanted item
+/// without one it fails `selection_scan_early_stop_unreached`; `None` for the kind `end` without an
+/// end mark, which generates no package.
 fn when_absent(
     task_id: &str,
     spec: &SelectSpec,
     scan: &SelectScanSpec,
-    opens_loop: bool,
+    ends_loop: bool,
 ) -> Option<ScanWhenAbsent> {
     let kind = scan.stop?;
     let end_declared = scan.end.is_some();
@@ -535,7 +540,7 @@ fn when_absent(
             ),
         });
     }
-    if end_declared && opens_loop {
+    if end_declared && ends_loop {
         return Some(ScanWhenAbsent {
             kind,
             end_declared,
@@ -1749,12 +1754,15 @@ fn offline_refusal(forward: &[&ScanScreen], failure: Value) -> Value {
 /// captures it (the frame dispatched and its settle, then each viewport and its settle), with the
 /// package's variables at their defaults, an empty fact snapshot at `now_unix_ms`, and the step's
 /// sealed policy or `document`. A failure of the run is its outcome, with the kernel's code and
-/// detail (LAB-SCAN-GEOM A4: and its values, [`kernel_failure`]).
+/// detail (LAB-SCAN-GEOM A4: and its values, [`kernel_failure`]). LAB-SELECT-B: each variable a
+/// rule gives reads its value of `given`, the pressed name ([`trial_values`]): the entry refuses a
+/// run that holds none, whatever the policy reads.
 fn offline_entry(
     prepared: &PreparedContainedTask,
     operation: &str,
     forward: &[&LoadedFrame],
     document: Option<&Value>,
+    given: &[(String, Value)],
     now_unix_ms: u64,
 ) -> LabResult<Result<ScanDryRunDecided, Value>> {
     let mut frames = Vec::with_capacity(forward.len() * 2);
@@ -1772,7 +1780,7 @@ fn offline_entry(
         },
         records: Vec::new(),
     };
-    let parameters = prepared.default_run_values();
+    let parameters = trial_values(prepared, given)?;
     let run = match document {
         None => dry_run_scan_decide(
             prepared,
@@ -2196,6 +2204,8 @@ pub(crate) fn check_scan_select(
         pages: None,
     };
     let instant = recording.record_started_at_unix_ms;
+    // LAB-SELECT-B: a variable a rule gives is tried at the pressed name.
+    let given = rule_value(&spec);
     let mut rejections = Vec::new();
     let reject = |rejections: &mut Vec<MarkRejection>, reason: &str, detail: Value| {
         rejections.push(MarkRejection::new(SELECT_REJECTION_ID, reason, detail));
@@ -2220,6 +2230,7 @@ pub(crate) fn check_scan_select(
             &reading.operation,
             &loaded.frame,
             None,
+            &given,
             instant,
         )? {
             Ok(decided) => decided,
@@ -2473,6 +2484,7 @@ pub(crate) fn check_scan_select(
             &measured_on.operation,
             &loaded,
             pressed_document.as_ref(),
+            &given,
             instant,
         )?;
         let steps = match &measured {
@@ -2516,6 +2528,7 @@ pub(crate) fn check_scan_select(
                     &checked.operation,
                     &loaded,
                     pressed_document.as_ref(),
+                    &given,
                     instant,
                 )?,
             };
@@ -2542,7 +2555,7 @@ pub(crate) fn check_scan_select(
                         &spec,
                         &screens,
                         &loaded,
-                        instant,
+                        (given.as_slice(), instant),
                     )? {
                         None => None,
                         Some(judged) => {
@@ -2652,7 +2665,9 @@ fn judge_live_frame(
     (document, bare, executed): (Option<&Value>, Option<&Value>, Option<RecordPoint>),
     instant: u64,
 ) -> LabResult<Result<LiveDecision, Refusals>> {
-    let default = match decide(prepared, operation, frame, None, instant)? {
+    // LAB-SELECT-B: a variable a rule gives is tried at the pressed name (a paged choice's is not).
+    let given = rule_value(spec);
+    let default = match decide(prepared, operation, frame, None, &given, instant)? {
         Ok(decided) => decided,
         Err(failure) => {
             return Ok(Err(vec![(
@@ -2679,15 +2694,17 @@ fn judge_live_frame(
     }
     let pressed = match document {
         None => default.kind,
-        Some(document) => match decide(prepared, operation, frame, Some(document), instant)? {
-            Ok(decided) => decided.kind,
-            Err(failure) => {
-                return Ok(Err(vec![(
-                    SELF_TEST_ERROR,
-                    json!({"frame_id": frame_id, "failure": failure}),
-                )]));
+        Some(document) => {
+            match decide(prepared, operation, frame, Some(document), &given, instant)? {
+                Ok(decided) => decided.kind,
+                Err(failure) => {
+                    return Ok(Err(vec![(
+                        SELF_TEST_ERROR,
+                        json!({"frame_id": frame_id, "failure": failure}),
+                    )]));
+                }
             }
-        },
+        }
     };
     let mut click_rect = None;
     if primary {
@@ -2696,9 +2713,11 @@ fn judge_live_frame(
             let Some(bare) = bare else {
                 return Ok(None);
             };
-            Ok(decide(prepared, operation, frame, Some(bare), instant)?
-                .ok()
-                .and_then(|decided| decided.kind.slot()))
+            Ok(
+                decide(prepared, operation, frame, Some(bare), &given, instant)?
+                    .ok()
+                    .and_then(|decided| decided.kind.slot()),
+            )
         };
         if let Some(mut detail) = demonstrated_failure(spec, &default, executed, unchecked)? {
             detail["frame_id"] = json!(frame_id);
@@ -2753,14 +2772,15 @@ struct AbsentJudgement {
 /// that no screen of `screens` shows, with that name's constant policy: it must decide empty over
 /// complete coverage (`scan_absent_not_empty`; a failure of the run is `self_test_error`). `None`
 /// when every name is on a screen, and (#463 S2-9b) for a scan without an end mark, which judges
-/// an absent item only where the list stops moving, beyond the recorded screens.
+/// an absent item only where the list stops moving, beyond the recorded screens. LAB-SELECT-B: the
+/// package's variables a rule gives read their values of `given` ([`offline_entry`]).
 fn judge_absent(
     (prepared, operation): (&PreparedContainedTask, &str),
     (plan, step): (&Plan, &PlanStep),
     spec: &SelectSpec,
     screens: &[ScanScreen],
     loaded: &[&LoadedFrame],
-    instant: u64,
+    (given, instant): (&[(String, Value)], u64),
 ) -> LabResult<Option<AbsentJudgement>> {
     let (_, scan) = rows_and_scan(spec)?;
     if without_end(scan) {
@@ -2771,7 +2791,7 @@ fn judge_absent(
     };
     let document = select_policy_document(plan, step, spec, &name);
     Ok(Some(
-        match offline_entry(prepared, operation, loaded, Some(&document), instant)? {
+        match offline_entry(prepared, operation, loaded, Some(&document), given, instant)? {
             Err(failure) => AbsentJudgement {
                 run: None,
                 refusal: Some((SELF_TEST_ERROR, json!({"absent": name, "failure": failure}))),
@@ -2967,6 +2987,11 @@ pub(crate) fn scan_select_checks(
         .then(|| select_policy_document(plan, step, spec, spec.pressed_name()));
     let decisions = live_checks(prepared, plan, (step, spec), cache, failures)?;
     item["frames"] = json!(decisions);
+    // LAB-SELECT-B: the select's own variable a rule gives is tried at the pressed name, and the
+    // offline entry, which refuses a run without a value of any such variable of the package, is
+    // handed every one's pressed name, as the offline simulation is.
+    let given = rule_value(spec);
+    let package_given = rule_given_values(plan);
 
     let mut screens = Vec::with_capacity(state.screens.len());
     // #463 S2-9b: the names read on the first screen and those after a forward swipe.
@@ -2975,7 +3000,7 @@ pub(crate) fn scan_select_checks(
         let ids = std::slice::from_ref(&screen.frame.frame_id);
         let frame_id = Some(screen.frame.frame_id.as_str());
         let loaded = loaded_of(cache, &screen.frame)?;
-        match decide(prepared, &operation, &loaded.frame, None, instant)? {
+        match decide(prepared, &operation, &loaded.frame, None, &given, instant)? {
             Err(failure) => {
                 failures.fail(
                     on(ids),
@@ -3027,6 +3052,7 @@ pub(crate) fn scan_select_checks(
         &operation,
         &loaded,
         pressed_document.as_ref(),
+        &package_given,
         instant,
     )? {
         // LAB-SCAN-GEOM A4: the screen the kernel failed on, with its values, as at mark time.
@@ -3064,7 +3090,7 @@ pub(crate) fn scan_select_checks(
         spec,
         &state.screens,
         &loaded,
-        instant,
+        (package_given.as_slice(), instant),
     )? {
         if let Some((reason, detail)) = judged.refusal {
             failures.fail(on(ids.as_slice()), mismatch(step, first_id, reason, detail))?;
@@ -3081,8 +3107,13 @@ pub(crate) fn scan_select_checks(
     }
     // #463 S2-9b: without an end mark a run with the package's default values finds its item only
     // on the screens it reaches, which the demonstration must show. #463 SEL-F: of a fixed select,
-    // the first name it looks for, where its scan stops early.
-    let default = spec.wanted.first();
+    // the first name it looks for, where its scan stops early. LAB-SELECT-B: of a select whose
+    // variable a rule gives, the value it is tried at, the pressed name.
+    let default = if spec.wanted.rule_given() {
+        spec.pressed_name()
+    } else {
+        spec.wanted.first()
+    };
     if without_end(scan) && !shown.contains(default) {
         failures.fail(
             on(ids.as_slice()),
@@ -3170,8 +3201,9 @@ fn first_decision_failed(message: String, mut details: Value) -> LabError {
 /// and tap follow on frames no recording holds), an empty one the run's normal end,
 /// `{status: "would_end_empty", operation_label, outcome_key, frames}` (#482 L1: on the select that
 /// opens each round of the loop, the loop's end, `{status: "would_end_loop", operation_label,
-/// frames}`); anything else is
+/// frames}`; LAB-SELECT-B: not where the loop declares `empty_ends_run`); anything else is
 /// `record_artifact_admission_failed`, met by `failures` (step 1, its forward screens).
+/// LAB-SELECT-B: every variable of the package a rule gives is handed its pressed name.
 pub(crate) fn scan_first_decision(
     prepared: &PreparedContainedTask,
     plan: &Plan,
@@ -3206,6 +3238,7 @@ pub(crate) fn scan_first_decision(
         &operation,
         &loaded,
         None,
+        &rule_given_values(plan),
         plan.generated_at_unix_ms,
     )? {
         Ok(decided) => decided,
@@ -3234,8 +3267,9 @@ pub(crate) fn scan_first_decision(
             "position": position,
             "frames": ids
         }),
-        // #482 L1: on the select that opens each round of the loop, the loop's end.
-        ScanDecision::Empty if plan.opens_loop(first) => json!({
+        // #482 L1: on the select that opens each round of the loop, the loop's end (LAB-SELECT-B:
+        // unless the loop declares `empty_ends_run`, the run's end below).
+        ScanDecision::Empty if plan.empty_ends_loop(first) => json!({
             "status": "would_end_loop",
             "operation_label": operation,
             "frames": ids

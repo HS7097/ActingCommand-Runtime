@@ -912,8 +912,10 @@ package itself looks for, which is no variable ("A select the package fixes" bel
   1024 names; `match`, the `ocr_aliases` mapping's `max_distance` (0 to 8) and `minimum_margin` (1
   to 9); `wanted`, the wanted value: its `name` (the same grammar, its own in the recording) and its
   `default` (one of the names), or (#463 SEL-F) in place of `default` its `fixed`, the names the
-  package itself looks for ("A select the package fixes" below); `pressed`, the name the agent
-  presses now as a demonstration (absent: the default, or the first of `fixed`); `on_empty_key`,
+  package itself looks for ("A select the package fixes" below), or (LAB-SELECT-B) in place of both
+  `given_by: "rule"` ("A variable a rule gives" below); `pressed`, the name the agent
+  presses now as a demonstration (absent: the default, or the first of `fixed`; given with
+  `given_by`); `on_empty_key`,
   the key of the run's normal end when the wanted name is on no slot
   (`^[a-z0-9][a-z0-9_]{0,127}$`, default `<task_id>_not_found`, so a second select of the recording
   gives its own: the default would be the first one's, `on_empty_key_taken`); `confirm`,
@@ -1364,6 +1366,33 @@ change as the converted package.** Otherwise:
 
 So the resource side converts the package, takes the placement and every rule value of the name
 out of its root in the same change, and places them together.
+
+### A variable a rule gives
+
+LAB-SELECT-B (request form only). A select of fixed slots or a scrolling one may say that a rule
+gives its variable's value ([package-variables.md](package-variables.md), "A variable a rule
+gives"), the way a paged choice's is given ("A paged choice: straight to the wanted page"):
+
+```json
+"wanted": {"name": "list_item", "given_by": "rule"}, "pressed": "item_a"
+```
+
+- **The member.** `wanted.given_by: "rule"` in place of `default` and `fixed`, with `pressed`, the
+  demonstrated name (no default stands for it). `given_by` beside a `default` or `fixed`, and
+  `given_by` without `pressed`, are `validation_failed` (exit 2), nothing written. Every other
+  member and rule of the select is as above. A paged choice may give the member too: its variable
+  is one a rule gives already, and its self-test, its checks and its variable are its own, as
+  before.
+- **What `record stop` generates**: the variable `ordered` as a default's variable is written (its
+  options, `min_count` 1, `max_count` `min(32, names)`), with `given_by: "rule"` and no `default`;
+  the policy document is the variable form. A package of it needs `package` 26; `record stop`
+  writes no revision.
+- **The value the Lab tries it with.** The mark-time self-test, the self-checks of `record stop`
+  (the first decision, item 8, a scrolling select's offline entry and its absent name) and the
+  offline simulation of the package hand the variable the pressed name as the rule's value, as a
+  run is handed its rule's; a run that holds no value of it is the kernel's
+  `contained_task_variable_value_missing`, before any input. The public record's `wanted` is
+  `{name, given_by}`.
 
 ### Checks on a card
 
@@ -3521,7 +3550,8 @@ how many.
 
 - **A public recording** records each select entry as a new object, built apart from the answers'
   entry and of these named members only: `step`, `record_index`, `op`, `layout`, `wanted` (`{name,
-  default}`; #463 SEL-F: `{name, fixed}` of a select the package fixes), `pressed`,
+  default}`; #463 SEL-F: `{name, fixed}` of a select the package fixes; LAB-SELECT-B: `{name,
+  given_by}` of one whose variable a rule gives), `pressed`,
   `on_empty_key`, `frames` (the decisions on the step's own live frames,
   each `{frame_id, pressed {result}, default {result}}`, a decision by its kind alone, or
   `{frame_id, result: "undetermined"}` without an OCR model) and, of a scrolling select, `scan`
@@ -4602,7 +4632,8 @@ kernel's loop rules the recording decides are refused by their words, `record_lo
 `not_declared`, `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_condition`,
 `loop_member`, `loop_optional`, `loop_scan_end_absent` (#482 L1, in place of `loop_select_on_empty`:
 a is a select step that scrolls straight to the wanted item without an end mark, which never reads
-its list to an end, the kernel's `loop scan_end=absent`), `loop_first_retry`,
+its list to an end, the kernel's `loop scan_end=absent`), `loop_empty_first` (LAB-SELECT-B:
+`empty_ends_run: true` and a is no select step), `loop_first_retry`,
 `loop_continue`. `record stop` judges them again; the kernel's other rules are its admission's
 (`record_artifact_admission_failed`).
 
@@ -4614,6 +4645,21 @@ stop` generates a's select without `on_empty` and without its `scheduling_outcom
 an empty first decision at step 1 is `{status: "would_end_loop", operation_label, frame|frames}`,
 and `record review`'s `when_absent.run` of such a scan `ends_loop`. A recording without a loop, or
 whose loop does not open at a select, generates the bytes it generated before.
+
+LAB-SELECT-B (request form only; no flag): the loop may say that a's empty decision ends the whole
+run, `loop.empty_ends_run: true`, the kernel's LOOP-EMPTY ([linear-steps.md](linear-steps.md), "A
+bounded loop", item 3 of "A round"). `record stop` then generates a's select as any select that ends
+a run: with `on_empty` and its `scheduling_outcome` mapping on a's page, the loop page; its key is
+`on_empty_key` or `<task_id>_not_found` and keeps every rule of the key ("Selecting in a list":
+`on_empty_key_reserved`, `on_empty_key_taken`, `on_empty_key_of_ending`, refused when the select is
+declared on the stopped recording and again at `record stop`); `on_empty_key` in `lab.selects[]` and
+the provenance is that key; an empty first decision at step 1 is `would_end_empty` with the key, and
+`record review`'s `when_absent.run` of such a scan `ends_normally`. A run whose a decides empty, in
+any round, ends there with the key and runs no step after the loop. A package of it needs `package`
+40 (LOOP-EMPTY); `record stop` writes no revision. Without the member (or with `false`) a's empty
+decision ends the loop as above, and the package is the one generated before, byte for byte; a key
+given on a's select is then still read by nothing. `empty_ends_run: true` where a is no select step
+is `loop_empty_first`.
 
 #482 R2 (since 0.12.112): the loop may name the readings each round reads for itself
 ([linear-steps.md](linear-steps.md), "What a round reads"): `--loop-reads <id,…>` beside the four

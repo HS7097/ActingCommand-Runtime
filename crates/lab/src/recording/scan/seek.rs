@@ -1202,6 +1202,7 @@ pub(super) fn check(
             &reading.operation,
             &loaded.frame,
             None,
+            &[],
             instant,
         )? {
             Ok(decided) => decided,
@@ -1431,7 +1432,7 @@ pub(super) fn checks(
         let ids = std::slice::from_ref(&screen.frame.frame_id);
         let frame_id = Some(screen.frame.frame_id.as_str());
         let loaded = loaded_of(cache, &screen.frame)?;
-        match decide(prepared, &operation, &loaded.frame, None, instant)? {
+        match decide(prepared, &operation, &loaded.frame, None, &[], instant)? {
             Err(failure) => failures.fail(
                 on(ids),
                 mismatch(step, frame_id, SELF_TEST_ERROR, json!({"failure": failure})),

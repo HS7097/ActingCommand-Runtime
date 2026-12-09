@@ -45,7 +45,11 @@
 // - `geom_a_kernel_refusal_for_another_reason_carries_its_values` (6)
 // (2: the byte-for-byte and table tests above and in gate_463_s29b and gate_500_seek_rec, as they
 // were.)
+// LAB-SELECT-B (contracts/lab-recording.md, "A variable a rule gives"; the brief's test 4 for a
+// scrolling select):
+// - `b2_a_scrolling_select_whose_variable_a_rule_gives_is_tried_at_the_pressed_name`
 
+use crate::recording::crosscheck::admit;
 use crate::recording::generate::{
     DEFAULT_APPLICATION_ARRIVAL_TIMEOUT_MS, DEFAULT_ARRIVAL_TIMEOUT_MS, StopSettings,
     plan as generate_plan,
@@ -62,6 +66,7 @@ use crate::{
 };
 use actingcommand_contract::{InputFrameReference, LabError, LabResult};
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
+use actingcommand_execution_kernel::{OfflineDecision, simulate_contained_task};
 use actingcommand_pack_containment::{
     ContainmentLimits, ContentContainer, expand_content_container,
 };
@@ -1982,5 +1987,74 @@ fn geom_a_kernel_refusal_for_another_reason_carries_its_values() {
         ("gap_px", json!(25)),
     ] {
         assert_eq!(failure["values"][key], value, "{key}: {detail}");
+    }
+}
+
+// LAB-SELECT-B (contracts/lab-recording.md, "A variable a rule gives"), the brief's test 4 for a
+// scrolling select: S2-9a's demonstration, its select's wanted saying a rule gives its variable,
+// `delta` pressed. The mark stands: the kernel's offline entry, which refuses a run without the
+// variable's value, decides `delta` (position 3) over complete coverage and `lima` empty, and on
+// each live frame the decision read with the package's own policy is the pressed name's. record
+// stop generates the variable `ordered` with given_by rule and no default, min_count 1 and
+// max_count 12 (the names); its first decision, step 1's tap, which the offline simulation makes
+// only when it is handed the value, is `would_click`; item 8's offline entry decides `delta`; the
+// kernel's admission takes the package. A run the rule gives nothing is the kernel's to refuse:
+// the offline simulation refuses it before any capture, contained_task_variable_value_missing with
+// the variable's name.
+#[test]
+fn b2_a_scrolling_select_whose_variable_a_rule_gives_is_tried_at_the_pressed_name() {
+    let bench = folded(None);
+    let mut select = scrolling();
+    select["wanted"] = json!({"name": "list_item", "given_by": "rule"});
+    select["pressed"] = json!("delta");
+
+    let marked = bench.marked(on_press(select));
+
+    let select = serde_json::to_value(&marked.select).expect("select JSON");
+    assert_eq!(select["self_test"]["status"], "passed", "{select}");
+    let pressed = json!({"result": "selected", "name": "delta", "position": 3});
+    let outcome = &select["scan"]["outcome"];
+    assert_eq!(outcome["coverage"], "complete", "{select}");
+    assert_eq!(outcome["pressed"], pressed, "{select}");
+    assert_eq!(
+        outcome["absent"],
+        json!({"name": "lima", "coverage": "complete", "decision": {"result": "empty"}}),
+        "{select}"
+    );
+    let frames = select["self_test"]["frames"]
+        .as_array()
+        .expect("the frames");
+    assert!(!frames.is_empty(), "{select}");
+    for frame in frames {
+        assert_eq!(frame["default"]["result"], "selected", "{frame}");
+        assert_eq!(frame["default"], frame["pressed"], "{frame}");
+    }
+
+    let lab = bench.stopped();
+
+    assert_eq!(lab["lab_status"], "generated", "{lab}");
+    let entries = package(&lab);
+    let control: Value = serde_json::from_slice(entries.get("control.json").expect("control.json"))
+        .expect("control JSON");
+    let variable = &control["variables"][0];
+    assert_eq!(variable["name"], "list_item", "{variable}");
+    assert_eq!(variable["type"], "ordered", "{variable}");
+    assert_eq!(variable["min_count"], 1, "{variable}");
+    assert_eq!(variable["max_count"], 12, "{variable}");
+    assert_eq!(variable["given_by"], "rule", "{variable}");
+    assert_eq!(variable.get("default"), None, "{variable}");
+    assert_eq!(lab["first_decision"]["status"], "would_click", "{lab}");
+    assert_eq!(lab["selects"][0]["scan"]["pressed"], pressed, "{lab}");
+    let prepared = admit(&entries, &bench.ocr)
+        .unwrap_or_else(|error| panic!("admission: {} {:?}", error.code, error.details));
+    let frame = Frame::from_png(start(), CaptureBackendName::AdbScreencap).expect("the start");
+    let simulated = simulate_contained_task(&prepared, vec![frame]).expect("a simulation");
+    assert_eq!(simulated.capture_count, 0, "{:?}", simulated.decision);
+    match &simulated.decision {
+        OfflineDecision::Refused { code, detail, .. } => {
+            assert_eq!(code.as_str(), "contained_task_variable_value_missing");
+            assert_eq!(detail.as_deref(), Some("variable_name=list_item"));
+        }
+        other => panic!("a refused run, got {other:?}"),
     }
 }

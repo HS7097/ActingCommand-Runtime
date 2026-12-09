@@ -310,7 +310,10 @@ pub struct InsertBeforeSpec {
 /// `first`'s. #482 R2: and, optionally, the ids of the recording's readings a round reads for
 /// itself (`reads`, `contracts/linear-steps.md`, "What a round reads"), generated as the loop's
 /// `reads`; absent on a loop without them (`reads: null` is none), so that it is byte for byte what
-/// it was.
+/// it was. LAB-SELECT-B (request form only): and, optionally, whether the empty decision of the
+/// select step `first` ends the whole run with that select's `on_empty` key (`empty_ends_run:
+/// true`; `contracts/linear-steps.md`, "A bounded loop", LOOP-EMPTY) in place of ending the loop;
+/// absent (or `false`) it ends the loop, as before, and nothing is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordingLoop {
@@ -322,6 +325,16 @@ pub struct RecordingLoop {
     pub continue_mark: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reads: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_ends_run: Option<bool>,
+}
+
+impl RecordingLoop {
+    /// LAB-SELECT-B: whether the empty decision of the select step that opens each round ends the
+    /// whole run (`empty_ends_run: true`); otherwise it ends the loop.
+    pub fn empty_ends_run(&self) -> bool {
+        self.empty_ends_run == Some(true)
+    }
 }
 
 /// #506 T3: the most rounds a loop may declare (`contracts/linear-steps.md`, "A bounded loop").
@@ -1916,7 +1929,10 @@ pub struct SelectMatchSpec {
 /// (`contracts/lab-recording.md`, "A select the package fixes"): exactly one of `default` and
 /// `fixed`; `fixed`, 1 to `min(32, names)` names each once in an order of preference, is the item
 /// the package itself looks for: no variable, the policy document comparing the name with those
-/// literals. A select without `fixed` is written byte for byte as before.
+/// literals. A select without `fixed` is written byte for byte as before. LAB-SELECT-B
+/// (`contracts/lab-recording.md`, "A variable a rule gives"): or neither, `given_by: "rule"` in
+/// their place: a rule gives the variable's value, which has no default, and `pressed` names the
+/// demonstrated name; a select without it is written byte for byte as before.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SelectWantedSpec {
@@ -1925,9 +1941,25 @@ pub struct SelectWantedSpec {
     pub default: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixed: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_by: Option<SelectGivenBy>,
+}
+
+/// LAB-SELECT-B: who gives the value of a select's variable in place of a default: `"rule"`, the
+/// rule that dispatches the run (`contracts/package-variables.md`, "A variable a rule gives").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectGivenBy {
+    Rule,
 }
 
 impl SelectWantedSpec {
+    /// LAB-SELECT-B: whether the request says that a rule gives the variable's value
+    /// (`given_by: "rule"`), so that the package declares it with `given_by` and no default.
+    pub fn rule_given(&self) -> bool {
+        self.given_by.is_some()
+    }
+
     /// #463 SEL-F: the names a run handed no value looks for, in their order: `fixed`, else the
     /// default alone.
     pub fn looked_for(&self) -> Vec<&str> {
