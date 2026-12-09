@@ -283,8 +283,9 @@ impl ScanSource for Device {
                 reposition: true,
                 toward_start: false,
             } => LONG,
-            // Workflow #500 SEEK: no scan of this gate seeks its page.
-            ScanDragMotion::Seek { toward_start } => {
+            // Workflow #500 SEEK: no scan of this gate seeks its page (nor, `package` revision 42,
+            // drags within one).
+            ScanDragMotion::Seek { toward_start } | ScanDragMotion::WithinPage { toward_start } => {
                 if toward_start {
                     -self.step
                 } else {

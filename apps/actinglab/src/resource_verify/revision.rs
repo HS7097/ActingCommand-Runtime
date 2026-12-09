@@ -114,6 +114,8 @@
 //!   `applications.json` whose entry of a server writes `system_application_ids`, whatever it
 //!   holds, read from its bytes by the contract crate's `applications_write_system_ids`, as
 //!   `pack-catalog.json`'s version is; a table without the member needs nothing.
+//! - **A seek's drag within its sought page**, 42: the member `within_page` of a scan's `seek`,
+//!   whatever it holds, in a pack of either mode, a row of [`ROWS`].
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -249,6 +251,9 @@ const LOOP_ON_EMPTY_REVISION: u64 = 40;
 /// Revision 41: an `interrupts.json` entry whose `result` is `person_required` (#479 PERSON), a
 /// row of [`ROWS`].
 const PERSON_REQUIRED_REVISION: u64 = 41;
+/// Revision 42: a seek's drag within its sought page, the member `within_page` of a scan's `seek`
+/// (a row of [`ROWS`]).
+const WITHIN_PAGE_REVISION: u64 = 42;
 const LOOP: &str = "loop";
 const LOOP_FIRST: &str = "first";
 const OPERATION_ID: &str = "id";
@@ -384,12 +389,12 @@ const fn when(
 /// (Workflow #455 TK-1) 26, (Workflow #503 LIST-A) 27, (Workflow #503 LIST-B) 29, (Workflow #503
 /// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33, (Workflow #506 S2) 34 and
 /// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
-/// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and the
-/// register sections they
+/// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and (the
+/// drag within a sought page) 42, and the register sections they
 /// cite, and the B train's sections, put into a revision: each with its file, its place, what it
 /// holds, its condition and its revision (`contracts/resource-verify.md`, "The `package` revision",
 /// lists them with their sources).
-const ROWS: [Row; 71] = [
+const ROWS: [Row; 72] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -824,6 +829,17 @@ const ROWS: [Row; 71] = [
         Place::Under("interrupts"),
         Holds::Text("person_required"),
         PERSON_REQUIRED_REVISION,
+    ),
+    // 42 (contracts/selection-graph.md, "A scan that seeks its page", "The drag within the sought
+    // page"): a seek's `within_page`, the member of the object a scan's `seek` holds, whatever it
+    // holds and in a pack of either mode (a select step with a scan runs in both): every Runtime
+    // before it refuses the member at its kernel's reader of `seek`, which denies unknown members
+    // (`contained_task_program_invalid`).
+    row(
+        TASK,
+        "within_page",
+        Place::Under("seek"),
+        WITHIN_PAGE_REVISION,
     ),
 ];
 
