@@ -11,7 +11,7 @@
 //! `ending_problem`.
 
 use super::generate::done_key;
-use super::looped::loop_page_taken;
+use super::looped::empty_ends_loop_at;
 use super::model::{LabRecording, MarkRequest, RecordingEnding};
 use super::select::{empty_end_key, on_empty_key_valid};
 use super::steps::Session;
@@ -191,8 +191,8 @@ pub(crate) fn ending_key_problem(
         ));
     }
     // #482 L1: the step that opens each round of the recording's loop, whose select declares no
-    // `on_empty`.
-    let opening = loop_page_taken(recording).map(|(_, first)| first);
+    // `on_empty` (LAB-SELECT-B: none where the loop declares `empty_ends_run`).
+    let opening = empty_ends_loop_at(recording);
     if let Some(step) = recording
         .steps
         .iter()

@@ -23,6 +23,11 @@
 //! readings each round reads for itself (`reads`, `--loop-reads <id,…>`), which `record stop`
 //! generates as the loop's `reads`; the kernel's rules of them are judged with the others
 //! ([`loop_reads_hold`]).
+//!
+//! LAB-SELECT-B (`contracts/lab-recording.md`, "Declaring a loop after stop"; request form only): a
+//! loop whose first step is a select may say that that select's empty decision ends the whole run
+//! (`empty_ends_run: true`), which `record stop` generates as the select's `on_empty` and its
+//! mapping on the loop page ([`empty_ends_loop_at`]).
 
 use super::generate::effective_steps;
 use super::marks::validate_mark_id;
@@ -241,6 +246,22 @@ pub(crate) fn loop_page_taken(recording: &LabRecording) -> Option<(u32, u32)> {
     Some((effective.get(places.returning)?.index, declared.first))
 }
 
+/// #482 L1: the serial number of the step whose select's empty decision ends the recording's loop,
+/// the loop's first step, where the recording declares a loop that holds ([`loop_page_taken`]);
+/// such a select declares no `on_empty`. LAB-SELECT-B: `None` too where the loop declares
+/// `empty_ends_run`: its first step's empty decision ends the run with that select's `on_empty`
+/// key, as any select's does.
+pub(crate) fn empty_ends_loop_at(recording: &LabRecording) -> Option<u32> {
+    if recording
+        .step_loop
+        .as_ref()
+        .is_some_and(RecordingLoop::empty_ends_run)
+    {
+        return None;
+    }
+    loop_page_taken(recording).map(|(_, first)| first)
+}
+
 /// The kernel's loop admission rules (`contracts/linear-steps.md`, "A bounded loop") the recording
 /// decides, in the kernel's order, each refused by its word: `loop_bounds` (`first` and `last`
 /// are steps recorded on the path, `first` not after `last`), `loop_page` (`first` has a page: it
@@ -251,8 +272,11 @@ pub(crate) fn loop_page_taken(recording: &LabRecording) -> Option<(u32, u32)> {
 /// (`first`, `last` and the step after `last` are not optional), `loop_scan_end_absent` (#482 L1:
 /// a select `first` reads its whole list, so that its empty decision, the loop's exit, can be made:
 /// not a scrolling select straight to the wanted item without an end mark, the kernel's `loop
-/// scan_end=absent`; every other select `first` is generated without `on_empty`, the kernel's
-/// `loop_select_on_empty` holding so, [`super::select::ends_run_empty`]), `loop_first_retry`
+/// scan_end=absent`; every other select `first` is generated without `on_empty`, its empty decision
+/// the loop's exit, [`super::select::ends_run_empty`]; the kernel's `loop_select_on_empty`, which
+/// refused one with `on_empty` until 0.12.111, is gone since LOOP-EMPTY), `loop_empty_first`
+/// (LAB-SELECT-B: `empty_ends_run: true` only where a select step is `first`, whose empty decision
+/// then ends the run with its `on_empty` key, the kernel's LOOP-EMPTY), `loop_first_retry`
 /// (`first`'s click declares no retry) and `loop_continue` (`continue`
 /// names a mark the package declares: an own mark of an effective step other than the step that
 /// takes the loop page, a mark of a page transition or of an ending). The rest of the kernel's rules
@@ -410,6 +434,19 @@ pub(crate) fn loop_places(
                  nothing is left to choose, the decision that ends a loop it opens; record the \
                  list's end once and declare its end mark, or let another step open each round; \
                  nothing was written",
+                declared.first
+            ),
+        ));
+    }
+    // LAB-SELECT-B: a loop whose first step is no select has no empty decision to end the run.
+    if declared.empty_ends_run() && effective[first].select.is_none() {
+        return Err(refused(
+            LoopProblem::LoopEmptyFirst,
+            step,
+            format!(
+                "the loop gives empty_ends_run true, and step {} is no select step: only the empty \
+                 decision of a select step that opens each round can end the run; let a select \
+                 step open the loop, or leave empty_ends_run out; nothing was written",
                 declared.first
             ),
         ));

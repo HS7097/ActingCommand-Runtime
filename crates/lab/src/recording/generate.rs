@@ -293,14 +293,17 @@ impl Plan {
             .is_some_and(|looped| looped.places.returning == index)
     }
 
-    /// #482 L1: whether `step` is the loop's first step, which opens each round: its select's empty
-    /// decision ends the loop, not the run, so it declares no `on_empty`
-    /// ([`super::select::ends_run_empty`]).
-    pub(crate) fn opens_loop(&self, step: &PlanStep) -> bool {
+    /// #482 L1: whether `step` is the loop's first step, which opens each round, and its select's
+    /// empty decision ends the loop, not the run, so that it declares no `on_empty`
+    /// ([`super::select::ends_run_empty`]). LAB-SELECT-B: not where the loop declares
+    /// `empty_ends_run`: that select's empty decision ends the run with its `on_empty` key.
+    pub(crate) fn empty_ends_loop(&self, step: &PlanStep) -> bool {
         self.step_loop.as_ref().is_some_and(|looped| {
-            self.steps
-                .get(looped.places.first)
-                .is_some_and(|first| first.number == step.number)
+            !looped.declared.empty_ends_run()
+                && self
+                    .steps
+                    .get(looped.places.first)
+                    .is_some_and(|first| first.number == step.number)
         })
     }
 
@@ -691,7 +694,8 @@ fn optional_positions(steps: &[PlanStep], game: Option<&str>, lacks: &mut Lacks)
 /// the usual ending's nor another select step's, and its wanted value's name is its own. Each is
 /// `record_select_invalid` with its word. #463 S2-1: every rule a select step breaks is a failed
 /// pre-check, by step and in that order. #482 L1: the select of the step at `opening`, which opens
-/// each round of the loop, declares no `on_empty`, so its key keeps none of these rules.
+/// each round of the loop and whose empty decision ends it (LAB-SELECT-B: none where the loop
+/// declares `empty_ends_run`), declares no `on_empty`, so its key keeps none of these rules.
 fn select_rules(steps: &[PlanStep], task_id: &str, opening: Option<usize>, lacks: &mut Lacks) {
     let done = done_key(task_id);
     let mut keys = BTreeMap::new();
@@ -1502,7 +1506,14 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
     select_rules(
         &steps,
         &recording.task_id,
-        looped.map(|places| places.first),
+        looped
+            .filter(|_| {
+                !recording
+                    .step_loop
+                    .as_ref()
+                    .is_some_and(RecordingLoop::empty_ends_run)
+            })
+            .map(|places| places.first),
         &mut lacks,
     );
     // #463 S2-8': a press step whose swipes are folded into it and which declares no scrolling
@@ -2194,8 +2205,8 @@ fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
     }
     // #463 R1: only a select step records its select: the declaration, the name its demonstration
     // pressed, its `on_empty` key (#463 S2-9b: `null` for a select that declares none, #482 L1: the
-    // one that opens each round of the loop among them) and the decisions of its mark-time
-    // self-test. #463 PRIV-SCAN fix round 1 (`contracts/lab-recording.md`, "What a public
+    // one whose empty decision ends the loop it opens among them) and the decisions of its
+    // mark-time self-test. #463 PRIV-SCAN fix round 1 (`contracts/lab-recording.md`, "What a public
     // recording records of a select"): a public recording records the self-test of named members
     // only, each decision by its kind without the row it chose ([`public_self_test`]); a local one
     // as before.
@@ -2213,7 +2224,7 @@ fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
                 "on_empty_key": empty_end_key(
                     &plan.task_id,
                     &select.declaration,
-                    plan.opens_loop(step)
+                    plan.empty_ends_loop(step)
                 ),
                 "marked_at_unix_ms": select.marked_at_unix_ms,
                 "self_test": self_test
@@ -2987,7 +2998,16 @@ pub(crate) fn fixed_policy_members(wanted: &str, fixed: &[&str]) -> [(&'static s
 fn choice_variable_json(plan: &Plan, select: &SelectSpec) -> Value {
     // #500 SEEK-REC: a paged choice's variable is one key a rule gives.
     if super::scan::seeks_page(select) {
-        return rule_variable_declaration(&plan.locale, &select.names, &select.wanted.name);
+        return rule_variable_declaration(&plan.locale, &select.names, &select.wanted.name, 1);
+    }
+    // LAB-SELECT-B: a variable a rule gives as the select's wanted says, its count as a default's.
+    if select.wanted.rule_given() {
+        return rule_variable_declaration(
+            &plan.locale,
+            &select.names,
+            &select.wanted.name,
+            most_names(&select.names),
+        );
     }
     variable_declaration(
         &plan.locale,
@@ -2997,11 +3017,26 @@ fn choice_variable_json(plan: &Plan, select: &SelectSpec) -> Value {
     )
 }
 
+/// The most names a value of a select's variable holds: `min(32, names)`.
+fn most_names(names: &[SelectNameSpec]) -> u64 {
+    u64::try_from(names.len())
+        .unwrap_or(MAX_GOAL_ORDERED_COUNT)
+        .min(MAX_GOAL_ORDERED_COUNT)
+}
+
 /// #500 SEEK-REC (`contracts/lab-recording.md`, "A paged choice: straight to the wanted page"):
 /// the variable of a paged choice: `ordered` as [`variable_declaration`] writes one (its name, its
 /// title, its options the names), but one key at a time (`min_count` and `max_count` 1, the one key
 /// its scan seeks the page of) and given by a rule (`given_by: "rule"`), so with no default.
-fn rule_variable_declaration(locale: &str, names: &[SelectNameSpec], wanted: &str) -> Value {
+/// LAB-SELECT-B (`contracts/lab-recording.md`, "A variable a rule gives"): one function, which
+/// writes the variable of a select whose wanted says a rule gives it too, `max_count` then the
+/// count a variable with a default holds, `min(32, names)`.
+fn rule_variable_declaration(
+    locale: &str,
+    names: &[SelectNameSpec],
+    wanted: &str,
+    max_count: u64,
+) -> Value {
     let text = |value: &str| {
         let mut text = Map::new();
         text.insert(locale.to_owned(), json!(value));
@@ -3024,7 +3059,7 @@ fn rule_variable_declaration(locale: &str, names: &[SelectNameSpec], wanted: &st
         "title": text(wanted),
         "options": options,
         "min_count": 1,
-        "max_count": 1,
+        "max_count": max_count,
         "given_by": "rule"
     })
 }
@@ -3055,16 +3090,13 @@ pub(crate) fn variable_declaration(
             json!({"value": name.id, "title": text(title)})
         })
         .collect::<Vec<_>>();
-    let max_count = u64::try_from(names.len())
-        .unwrap_or(MAX_GOAL_ORDERED_COUNT)
-        .min(MAX_GOAL_ORDERED_COUNT);
     json!({
         "name": wanted,
         "type": "ordered",
         "title": text(wanted),
         "options": options,
         "min_count": 1,
-        "max_count": max_count,
+        "max_count": most_names(names),
         "default": [default]
     })
 }
@@ -3096,8 +3128,9 @@ fn package_policy_document(plan: &Plan, step: &PlanStep, select: &SelectSpec) ->
 /// #463 R1: the `select` of a select step's operation: its layout, its policy document, its
 /// `on_empty` key (#463 S2-9b: none for a scrolling select straight to the wanted item without an
 /// end mark, beside whose scan the kernel refuses it; #482 L1: none for the select that opens each
-/// round of the loop, whose empty decision is the loop's exit, the kernel's `loop_select_on_empty`)
-/// and, when declared, its confirmation.
+/// round of the loop, whose empty decision is the loop's exit; LAB-SELECT-B: but one of a loop that
+/// declares `empty_ends_run`, whose empty decision ends the run, the kernel's LOOP-EMPTY, `package`
+/// 40) and, when declared, its confirmation.
 fn select_json(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> Value {
     let mut declaration = Map::new();
     declaration.insert("layout_id".into(), json!(plan.select_layout_id(step)));
@@ -3105,7 +3138,7 @@ fn select_json(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> Value {
         "policy".into(),
         json!({"path": plan.select_policy_path(step)}),
     );
-    if let Some(key) = empty_end_key(&plan.task_id, select, plan.opens_loop(step)) {
+    if let Some(key) = empty_end_key(&plan.task_id, select, plan.empty_ends_loop(step)) {
         declaration.insert("on_empty".into(), json!({"outcome_key": key}));
     }
     if let Some(confirm) = select.confirm {
@@ -3908,6 +3941,7 @@ pub(crate) fn render(
     // `on_empty`: no run ends normally there, and its page mapped beside no `on_empty` would be a
     // terminal page on the path, which the kernel's admission refuses. #482 L1: so for the select
     // that opens each round of the loop, whose empty decision ends the loop, not the run.
+    // LAB-SELECT-B: a loop that declares `empty_ends_run` maps its page, the loop page, to the key.
     let mut mappings = vec![json!({
         "outcome_key": done_key(&plan.task_id),
         "effect": "no_designated_effect",
@@ -3916,8 +3950,11 @@ pub(crate) fn render(
     let mut layouts = Vec::new();
     let mut policies = Vec::new();
     for (step, select) in plan.select_steps() {
-        if let Some(key) = empty_end_key(&plan.task_id, &select.declaration, plan.opens_loop(step))
-        {
+        if let Some(key) = empty_end_key(
+            &plan.task_id,
+            &select.declaration,
+            plan.empty_ends_loop(step),
+        ) {
             mappings.push(json!({
                 "outcome_key": key,
                 "effect": "no_designated_effect",

@@ -25,17 +25,34 @@
 // The scripted OCR provider reads one block per marker pixel inside the requested region at
 // confidence 0.9. No device is used; the tests sleep nowhere and read no clock. Every expected
 // value comes from the brief's and the contracts' lines and the values above.
+//
+// LAB-SELECT-B (contracts/lab-recording.md, "Declaring a loop after stop" and "A variable a rule
+// gives"; the Lab alone, the kernel and every interface revision unchanged): the loop's
+// `empty_ends_run: true` makes the empty decision of the select that opens each round end the run
+// with its `on_empty` key (the kernel's LOOP-EMPTY), and a select's `wanted.given_by: "rule"` makes
+// its variable one a rule gives, which the Lab tries at the pressed name. Beside the frames above:
+// the shop with ALPHA in both slots (the wanted default `item_b` in none). A kernel run takes the
+// device below: each capture shows the screen of the inputs sent so far, and the run's fact
+// snapshot holds the values the device is given, overlaid as the host overlays them; its clock is
+// the scripted clock of `scripted_clock.rs`, which moves only by the run's pauses.
 
 use crate::codes::{LabCode, LoopProblem};
 use crate::recording::crosscheck::admit;
 use crate::recording::store::{old_record_path, recording_path};
+use crate::scripted_clock::ScriptedClock;
 use crate::{
     ClickEffect, CommitClickRequest, LAB_RECORD_MARK_SCHEMA, LabOcr, MarkOutcome, MarkRequest,
     PlanClickRequest, RecordRect, RecordStartOptions, RecordStopOptions, RecordingLock,
     record_commit_click, record_mark, record_plan_click, record_start, record_stop,
 };
-use actingcommand_contract::LabError;
+use actingcommand_contract::{
+    InputAction, InstanceFactContext, InstanceFactSnapshot, LabError, TaskOutcome,
+};
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
+use actingcommand_execution_kernel::{
+    ContainedTaskRuntime, ContainedTaskTrace, InputFrameContext, ObservedFrame, OfflineDecision,
+    RunParameters, SelectionState, SelectionStateRequest, simulate_contained_task_at,
+};
 use actingcommand_pack_containment::{
     ContainmentLimits, ContentContainer, expand_content_container,
 };
@@ -48,6 +65,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 const INSTANCE: &str = "neutral.instance";
@@ -645,4 +663,466 @@ fn l1_giving_up_the_loop_gives_back_the_package_generated_before() {
         without_generation_time(recording.package(&regenerated)),
         package
     );
+}
+
+// ---- LAB-SELECT-B ----------------------------------------------------------------------------
+
+// The usual ending's key, an on_empty key of the agent's, and the instant of a kernel run's fact
+// snapshot.
+const DONE: &str = "neutral_task_done";
+const SOLD_OUT: &str = "neutral_task_sold_out";
+const NOW_UNIX_MS: u64 = 1_700_000_000_000;
+
+// A loop as `declared` gives it, whose first step's empty decision ends the run.
+fn ending_run(first: u32, last: u32, continue_mark: Option<&str>) -> Value {
+    let mut value = declared(first, last, continue_mark);
+    value["empty_ends_run"] = json!(true);
+    value
+}
+
+// The select above whose wanted says a rule gives its variable, `item_a` pressed.
+fn rule_given_select() -> Value {
+    let mut select = select();
+    select["wanted"] = json!({"name": "list_item", "given_by": "rule"});
+    select
+}
+
+// The shop with the marker `markers[k]` in slot k, as `screen` draws the two names.
+fn shop_showing(markers: [u8; 2]) -> Vec<u8> {
+    let width = WIDTH as usize;
+    let mut values = vec![BACKGROUND; width * HEIGHT as usize];
+    for (slot, marker) in markers.iter().enumerate() {
+        values[30 * width + 12 + 40 * slot] = *marker;
+    }
+    for row in SHOP_AREA.y..SHOP_AREA.y + SHOP_AREA.height {
+        for column in SHOP_AREA.x..SHOP_AREA.x + SHOP_AREA.width {
+            values[row as usize * width + column as usize] = 140;
+        }
+    }
+    let pixels = values
+        .iter()
+        .flat_map(|value| [*value; 3])
+        .collect::<Vec<_>>();
+    Frame::from_pixels(
+        WIDTH,
+        HEIGHT,
+        pixels,
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("fixture frame")
+    .encode_png_fast()
+    .expect("fixture PNG")
+}
+
+// Whether the point `(x, y)` lies in `rect`.
+fn inside(rect: RecordRect, x: i32, y: i32) -> bool {
+    x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height
+}
+
+// A device for the kernel's interpreter (`PreparedContainedTask::run`): each capture shows the
+// screen of the inputs sent so far, the last screen once they are spent; each input is kept and
+// performs nothing; a select step's fact snapshot holds `values`, overlaid at `NOW_UNIX_MS` as the
+// host overlays a run's values. Its clock moves only by the run's pauses.
+struct Device {
+    screens: Vec<Vec<u8>>,
+    inputs: Vec<InputAction>,
+    values: RunParameters,
+    clock: ScriptedClock,
+}
+
+impl Device {
+    fn new(screens: Vec<Vec<u8>>, values: RunParameters) -> Self {
+        Self {
+            screens,
+            inputs: Vec::new(),
+            values,
+            clock: ScriptedClock::started(),
+        }
+    }
+}
+
+impl ContainedTaskRuntime for Device {
+    type Error = &'static str;
+
+    fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
+        let index = self.inputs.len().min(self.screens.len().saturating_sub(1));
+        let png = self.screens.get(index).ok_or("no screen")?.clone();
+        Frame::from_png(png, CaptureBackendName::AdbScreencap)
+            .map(ObservedFrame::from)
+            .map_err(|_| "a screen that does not decode")
+    }
+
+    fn selection_state(
+        &mut self,
+        request: SelectionStateRequest,
+    ) -> Result<SelectionState, Self::Error> {
+        let mut snapshot = InstanceFactSnapshot {
+            snapshot_id: "lab.select.b".to_owned(),
+            ledger_position: 1,
+            context: InstanceFactContext {
+                instance_id: INSTANCE.to_owned(),
+                server_id: request.server,
+                game_id: request.game,
+            },
+            records: Vec::new(),
+        };
+        self.values.overlay(&mut snapshot, NOW_UNIX_MS);
+        Ok(SelectionState::Snapshot {
+            snapshot,
+            now_unix_ms: NOW_UNIX_MS,
+        })
+    }
+
+    fn input(
+        &mut self,
+        action: InputAction,
+        _frame: Option<InputFrameContext>,
+    ) -> Result<(), Self::Error> {
+        self.inputs.push(action);
+        Ok(())
+    }
+
+    fn record(&mut self, _trace: ContainedTaskTrace) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn monotonic_now(&mut self) -> Instant {
+        self.clock.now()
+    }
+
+    fn pause(&mut self, duration: Duration) {
+        self.clock.pause(duration);
+    }
+}
+
+// The usual ending's mapping and the mapping of the select's page, step 2's, to `key`.
+fn keyed_mappings(key: &str) -> Value {
+    json!([
+        {"outcome_key": DONE, "effect": "no_designated_effect", "terminal_pages": ["step_06"]},
+        {"outcome_key": key, "effect": "no_designated_effect", "terminal_pages": ["step_02"]}
+    ])
+}
+
+// The brief's test 1: on the stopped recording, the loop of steps 1 to 4 that goes on while the
+// list's mark shows, its first step a click, takes no empty_ends_run (record_loop_invalid,
+// loop_empty_first, nothing written); the loop of steps 2 to 3, the select step 2 opening each
+// round, takes it. record stop generates the entry task's loop as before, and the select operation
+// with its on_empty, the default not-found key, and that key's mapping on the select's page, the
+// loop page; the key in lab.selects and the provenance; the kernel's admission takes the package;
+// and the kernel's interpreter, run over the list and then the shop with the wanted default
+// `item_b` in no slot, presses step 1 alone and ends the run Completed on the loop page with the
+// key after two steps: the step after the loop never runs.
+#[test]
+fn b1_a_loop_whose_empty_ends_the_run_generates_on_empty_and_a_run_ends_with_its_key() {
+    let recording = Recording::new();
+    recording.stopped();
+    let before = recording.recording_bytes();
+    let error = recording
+        .mark(json!({"loop": ending_run(1, 4, Some(LIST_MARK))}))
+        .expect_err("a loop whose first step is no select step");
+    let details = error.details.clone().expect("details");
+    assert_eq!(problem(error), LoopProblem::LoopEmptyFirst.as_str());
+    assert_eq!(details["step"], 1, "{details}");
+    assert_eq!(recording.recording_bytes(), before, "nothing written");
+
+    let marked = recording.marked(json!({"loop": ending_run(2, 3, None)}));
+
+    assert_eq!(marked["status"], "loop_declared", "{marked}");
+    assert_eq!(marked["loop"], ending_run(2, 3, None), "{marked}");
+    assert_eq!(recording.recording()["loop"], ending_run(2, 3, None));
+    let lab = recording.stop();
+    assert_eq!(lab["lab_status"], "regenerated", "{lab}");
+    let entries = recording.package(&lab);
+    let task = task(&entries);
+    assert_eq!(
+        task["loop"],
+        json!({"first": SELECT_OPERATION, "last": "step_03_click",
+               "rounds": {"at_most": ROUNDS}, "round_ms": ROUND_MS}),
+        "{task}"
+    );
+    let select = operation(&task, SELECT_OPERATION);
+    assert_eq!(
+        select["select"],
+        json!({"layout_id": "layout/step_02",
+               "policy": {"path": "policies/step_02_select.json"},
+               "on_empty": {"outcome_key": NOT_FOUND}}),
+        "{select}"
+    );
+    assert_eq!(
+        task["scheduling_outcome"]["mappings"],
+        keyed_mappings(NOT_FOUND),
+        "{task}"
+    );
+    assert_eq!(lab["selects"][0]["on_empty_key"], NOT_FOUND, "{lab}");
+    assert_eq!(
+        task["provenance"]["steps"][1]["select"]["on_empty_key"], NOT_FOUND,
+        "{task}"
+    );
+    let prepared = admit(&entries, &recording.ocr)
+        .unwrap_or_else(|error| panic!("admission: {} {:?}", error.code, error.details));
+    let list = screen(false, false, &[(LIST_AREA, 200)]);
+    let mut device = Device::new(
+        vec![list, shop_showing([ALPHA, ALPHA])],
+        prepared.default_run_values(),
+    );
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("the run: {error:?}"));
+
+    assert_eq!(outcome.outcome, TaskOutcome::Success, "{outcome:?}");
+    assert_eq!(
+        outcome.selected_scheduling_outcome.as_deref(),
+        Some(NOT_FOUND),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.final_page.as_deref(),
+        Some("neutral/step_02"),
+        "{outcome:?}"
+    );
+    assert_eq!(outcome.executed_steps, 2, "{outcome:?}");
+    assert_eq!(device.inputs.len(), 1, "{:?}", device.inputs);
+}
+
+// The brief's test 2: the loop of steps 2 to 3 without empty_ends_run generates its select without
+// on_empty, as L1's first test pins; declared with the member it generates another package;
+// declared again with empty_ends_run false, and again without the member, it generates the first
+// package byte for byte but for its generation time.
+#[test]
+fn b1_without_empty_ends_run_the_loop_is_generated_byte_for_byte_as_before() {
+    let recording = Recording::new();
+    recording.stopped();
+    recording.marked(json!({"loop": declared(2, 3, None)}));
+    let entries = recording.package(&recording.stop());
+    assert_eq!(
+        operation(&task(&entries), SELECT_OPERATION)["select"].get("on_empty"),
+        None
+    );
+    let package = without_generation_time(entries);
+
+    recording.marked(json!({"loop": ending_run(2, 3, None)}));
+    let with_member = without_generation_time(recording.package(&recording.stop()));
+    assert_ne!(with_member, package);
+
+    let mut not_given = declared(2, 3, None);
+    not_given["empty_ends_run"] = json!(false);
+    recording.marked(json!({"loop": not_given}));
+    let given_false = without_generation_time(recording.package(&recording.stop()));
+    assert_eq!(given_false, package);
+
+    recording.marked(json!({"loop": declared(2, 3, None)}));
+    assert_eq!(recording.recording()["loop"], declared(2, 3, None));
+    let again = without_generation_time(recording.package(&recording.stop()));
+    assert_eq!(again, package);
+}
+
+// The brief's test 3: on the stopped recording whose loop of steps 2 to 3 gives empty_ends_run,
+// the select of step 2 declared again with each form of on_empty_key is taken or refused as on the
+// same recording without a loop: a key out of its grammar (on_empty_key_invalid) and the usual
+// ending's key (on_empty_key_reserved) are record_select_invalid, nothing written; a key of its own
+// is the select's on_empty and the mapping of its page; no key is the default not-found key; and
+// lab.selects carries the key alike.
+#[test]
+fn b1_each_form_of_the_on_empty_key_is_taken_or_refused_as_outside_a_loop() {
+    let plain = Recording::new();
+    plain.stopped();
+    let looped = Recording::new();
+    looped.stopped();
+    looped.marked(json!({"loop": ending_run(2, 3, None)}));
+    let declared_again = |key: Option<&str>| {
+        let mut select = select();
+        if let Some(key) = key {
+            select["on_empty_key"] = json!(key);
+        }
+        json!({"step": 2, "select": select})
+    };
+
+    for (key, word) in [
+        ("Sold Out", "on_empty_key_invalid"),
+        (DONE, "on_empty_key_reserved"),
+    ] {
+        for recording in [&plain, &looped] {
+            let before = recording.recording_bytes();
+            let error = recording
+                .mark(declared_again(Some(key)))
+                .expect_err("a key the select does not take");
+            assert_eq!(
+                error.code,
+                LabCode::RecordSelectInvalid.as_str(),
+                "{key}: {} {:?}",
+                error.message,
+                error.details
+            );
+            let details = error.details.expect("details");
+            assert_eq!(details["select_problem"], word, "{key}: {details}");
+            assert_eq!(
+                details["outcome"]["values"]["select_problem"], word,
+                "{key}: {details}"
+            );
+            assert_eq!(
+                recording.recording_bytes(),
+                before,
+                "{key}: nothing written"
+            );
+        }
+    }
+
+    for (key, expected) in [(Some(SOLD_OUT), SOLD_OUT), (None, NOT_FOUND)] {
+        let mut mappings = Vec::new();
+        for recording in [&plain, &looped] {
+            recording.marked(declared_again(key));
+            let lab = recording.stop();
+            assert_eq!(lab["lab_status"], "regenerated", "{lab}");
+            let task = task(&recording.package(&lab));
+            let select = operation(&task, SELECT_OPERATION);
+            assert_eq!(
+                select["select"]["on_empty"],
+                json!({"outcome_key": expected}),
+                "{select}"
+            );
+            assert_eq!(lab["selects"][0]["on_empty_key"], expected, "{lab}");
+            mappings.push(task["scheduling_outcome"]["mappings"].clone());
+        }
+        assert_eq!(mappings[0], keyed_mappings(expected), "{expected}");
+        assert_eq!(mappings[1], mappings[0], "{expected}");
+    }
+}
+
+// The brief's test 4 for fixed slots: a recording of two steps, the shop's select (step 1), whose
+// wanted says a rule gives its variable and which presses item_a, then the next screen. The
+// mark-time self-test passes, the decision on the shop frame read with the package's own policy
+// being the pressed name's, slot 0: the self-test tried the variable at the pressed name. record
+// stop generates the variable `ordered` with given_by rule and no default, min_count 1 and
+// max_count 2 (two names); the first decision is the tap inside slot 0, which the offline
+// simulation makes only when it is handed the value, and item 8's decisions the same; the kernel's
+// admission takes the package, and its interpreter, the run handed ["item_a"], taps inside slot 0
+// once and completes on the next screen. A run the rule gives nothing is the kernel's to refuse:
+// the offline simulation refuses it before any capture, contained_task_variable_value_missing with
+// the variable's name.
+#[test]
+fn b2_a_fixed_slot_select_whose_variable_a_rule_gives_is_tried_at_the_pressed_name() {
+    let recording = Recording::new();
+    let shop = screen(false, true, &[(SHOP_AREA, 140)]);
+    let next = screen(true, false, &[]);
+    let marked = recording.marked(json!({"frame": recording.frame("shop", &shop),
+                                         "add": [color(SHOP_MARK, SHOP_AREA)],
+                                         "select": rule_given_select()}));
+    let selected = json!({"result": "selected", "slot": 0});
+    let self_test = &marked["select"]["self_test"];
+    assert_eq!(self_test["status"], "passed", "{marked}");
+    assert_eq!(self_test["frames"][0]["default"], selected, "{marked}");
+    assert_eq!(self_test["frames"][0]["pressed"], selected, "{marked}");
+    recording.press_open_step();
+    recording.marked(json!({"frame": recording.frame("next", &next),
+                           "add": [template("ui/next", PATCH)]}));
+
+    let lab = recording.stop();
+
+    assert_eq!(lab["lab_status"], "generated", "{lab}");
+    let entries = recording.package(&lab);
+    let control: Value = serde_json::from_slice(entries.get("control.json").expect("control.json"))
+        .expect("control JSON");
+    let variable = &control["variables"][0];
+    assert_eq!(variable["name"], "list_item", "{variable}");
+    assert_eq!(variable["type"], "ordered", "{variable}");
+    assert_eq!(variable["min_count"], 1, "{variable}");
+    assert_eq!(variable["max_count"], 2, "{variable}");
+    assert_eq!(variable["given_by"], "rule", "{variable}");
+    assert_eq!(variable.get("default"), None, "{variable}");
+    assert_eq!(
+        variable["options"].as_array().map(Vec::len),
+        Some(2),
+        "{variable}"
+    );
+    let decision = &lab["first_decision"];
+    assert_eq!(decision["status"], "would_click", "{lab}");
+    assert_eq!(decision["operation_label"], "step_01_select", "{lab}");
+    assert_eq!(decision["slot"], 0, "{lab}");
+    let checked = &lab["selects"][0];
+    assert_eq!(
+        checked["wanted"],
+        json!({"name": "list_item", "given_by": "rule"}),
+        "{checked}"
+    );
+    assert_eq!(checked["frames"][0]["default"], selected, "{checked}");
+    let prepared = admit(&entries, &recording.ocr)
+        .unwrap_or_else(|error| panic!("admission: {} {:?}", error.code, error.details));
+    let given = prepared
+        .given_variable_values(&[("list_item".to_owned(), json!(["item_a"]))])
+        .expect("the pressed name is a value of the variable");
+    let mut device = Device::new(
+        vec![shop.clone(), next],
+        prepared.default_run_parameters().with_variables(given),
+    );
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("the run: {error:?}"));
+
+    assert_eq!(outcome.outcome, TaskOutcome::Success, "{outcome:?}");
+    assert_eq!(
+        outcome.final_page.as_deref(),
+        Some("neutral/step_02"),
+        "{outcome:?}"
+    );
+    match device.inputs.as_slice() {
+        [InputAction::Tap { x, y }] => assert!(inside(SLOTS[0], *x, *y), "({x}, {y})"),
+        other => panic!("one tap, got {other:?}"),
+    }
+
+    let frame = Frame::from_png(shop, CaptureBackendName::AdbScreencap).expect("the shop frame");
+    let simulated =
+        simulate_contained_task_at(&prepared, vec![frame], NOW_UNIX_MS).expect("a simulation");
+    assert_eq!(simulated.capture_count, 0, "{:?}", simulated.decision);
+    match &simulated.decision {
+        OfflineDecision::Refused { code, detail, .. } => {
+            assert_eq!(code.as_str(), "contained_task_variable_value_missing");
+            assert_eq!(detail.as_deref(), Some("variable_name=list_item"));
+        }
+        other => panic!("a refused run, got {other:?}"),
+    }
+}
+
+// The brief's test 5: a select whose wanted gives given_by rule beside a default, beside fixed
+// names, or without a pressed name is validation_failed, and nothing is written.
+#[test]
+fn b2_given_by_beside_a_default_or_fixed_names_or_without_pressed_is_refused() {
+    let recording = Recording::new();
+    let frame = recording.frame("shop", &screen(false, true, &[(SHOP_AREA, 140)]));
+    let mut with_default = rule_given_select();
+    with_default["wanted"]["default"] = json!("item_b");
+    let mut with_fixed = rule_given_select();
+    with_fixed["wanted"]["fixed"] = json!(["item_b"]);
+    let mut without_pressed = rule_given_select();
+    without_pressed
+        .as_object_mut()
+        .expect("the select")
+        .remove("pressed")
+        .expect("the pressed name");
+    let before = recording.recording_bytes();
+
+    for (what, select) in [
+        ("a default", with_default),
+        ("fixed names", with_fixed),
+        ("no pressed name", without_pressed),
+    ] {
+        let error = recording
+            .mark(json!({"frame": frame.as_str(),
+                         "add": [color(SHOP_MARK, SHOP_AREA)],
+                         "select": select}))
+            .expect_err(what);
+        assert_eq!(error.code, "validation_failed", "{what}: {}", error.message);
+        assert!(
+            error.message.contains("given_by"),
+            "{what}: {}",
+            error.message
+        );
+        assert_eq!(
+            recording.recording_bytes(),
+            before,
+            "{what}: nothing written"
+        );
+    }
 }
