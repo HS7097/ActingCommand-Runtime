@@ -527,6 +527,9 @@ mod gate_469_d4b;
 // failure evidence (the foreground gate's refusal, a handset's start gate) commits its terminal,
 // settles as before and hands no ladder a trigger.
 mod gate_sched_terminal;
+// A press step of four presses runs to its end on one seed of the host's, and a seed asked for
+// again fails only its own run.
+mod gate_press_seed;
 // Workflow #437 ORD-1c (0.12.60; register §1.373): the host passes the order within one device: the
 // member in front, the queue waits and the configured default limit.
 mod gate_ord1c;

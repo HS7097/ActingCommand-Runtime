@@ -5895,9 +5895,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task sampling seed reused.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run asked for an action seed it had been handed already (operation derive_contained_task_action_seed). Only that run ends, not severe, before the input the seed was asked for is sent: its failure terminal is written and its lease ended as for any failure of a run in its course, and the Runtime, its other instances and later runs go on.",
+      "common_causes": "A kernel path that asks for the seed of one start of a step a second time in one run. A start asks once: a draw made again after the observation before its input ran past its sampling deadline takes the first draw, a press step's later presses draw from its seed with their numbers mixed in, a scan's drags with their indexes; a package's retry and a page graph's new attempt are new starts and ask afresh. Earlier Runtimes, 0.12.147 among them, asked again at every press of a press step after its first, and at that draw made again (a press step's first press, a linear click or non-scan select step, a page graph's click or non-scan select step).",
+      "handling": "Nothing to undo: the next run asks afresh. Report the package and the step whose start the run recorded last, with the run's records: a path that asks twice is a fault of the Runtime to fix."
     },
     "contained_task_selection_record_unreturned": {
       "category": "error",

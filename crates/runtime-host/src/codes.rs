@@ -827,6 +827,10 @@ actingcommand_contract::outcome_codes! {
         ContainedTaskResourceReadingRunKindUnsupported => "contained_task_resource_reading_run_kind_unsupported": error / none,
         ContainedTaskSamplingSeedEncodeFailed => "contained_task_sampling_seed_encode_failed": error / none,
         ContainedTaskSamplingSeedMissing => "contained_task_sampling_seed_missing": error / none,
+        /// Error. A run asked for an action seed it had been handed already (operation
+        /// `derive_contained_task_action_seed`): only that run fails, not severe, before the
+        /// input the seed was asked for is sent; its failure terminal is written and its lease
+        /// ended as for any failure of a run in its course, and the Runtime goes on.
         ContainedTaskSamplingSeedReused => "contained_task_sampling_seed_reused": error / none,
         ContainedTaskSelectionRecordUnreturned => "contained_task_selection_record_unreturned": error / none,
         ContainedTaskStabilityBaselineInvalid => "contained_task_stability_baseline_invalid": error / none,
@@ -3232,6 +3236,8 @@ pub(crate) mod test_spellings {
             FailStartAfterClaimForTest => "fail_start_after_claim_for_test",
             FailStartAfterStartEventForTest => "fail_start_after_start_event_for_test",
             InjectInstanceWorkerPanicForTest => "inject_instance_worker_panic_for_test",
+            // A test makes a seed of a run count as handed out already.
+            InjectTestActionSeedReuse => "inject_test_action_seed_reuse",
             InjectTestContainedTaskOcrFailurePersistence => "inject_test_contained_task_ocr_failure_persistence",
             InjectTestContainedTaskStabilityEventAppendFailure => "inject_test_contained_task_stability_event_append_failure",
             InjectTestContainedTaskStabilityPersistenceFailure => "inject_test_contained_task_stability_persistence_failure",

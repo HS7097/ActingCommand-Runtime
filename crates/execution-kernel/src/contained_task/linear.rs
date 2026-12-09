@@ -105,7 +105,11 @@
 //! a click step's input followed by its post-input wait and the arrival of the step's own page
 //! ([`PreparedContainedTask::run_linear_presses`]); a press whose page does not come ends the run
 //! as a click step's last attempt does. A count of 0 presses nothing. Nothing reads the count the
-//! screen shows. A task without the member is admitted and run as before.
+//! screen shows. A task without the member is admitted and run as before. The step starts once and
+//! asks the runtime for its action seed once, by its first press's first draw, as a click step's
+//! attempt does; a draw made again after a sampling timeout before that press takes the same draw,
+//! and each later press draws from that seed with its own number mixed in ([`PressDraw`]), so a
+//! runtime that hands the seed of each step start out once is never asked for it again.
 //!
 //! Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"; register §1.572; the
 //! coordinator's rulings in the work order of board #506): a third form of `presses`,
@@ -127,12 +131,11 @@ use super::{
     ContainedTaskRuntime, ContainedTaskTimingContext, ContainedTaskTrace, DEFAULT_TASK_TIMEOUT_MS,
     ExtraRounds, InputRecheck, KeyInputSupport, MAX_DECLARED_INTERVAL_MS, MAX_STEP_TIMEOUT_MS,
     MAX_STEPS, MAX_TASK_TIMEOUT_MS, ObservationFailure, PaceClock, PageCandidates, PageObservation,
-    PostAdmissionOcrCollector, PreparedContainedTask, RecheckedInput, SampleRetries,
-    SharedInterruptShown, StepKey, StepPacing, TaskControl, TaskOperation, TaskProgram,
+    PointDraw, PostAdmissionOcrCollector, PreparedContainedTask, RecheckedInput, SampleRetries,
+    SharedInterruptShown, StepDraw, StepKey, StepPacing, TaskControl, TaskOperation, TaskProgram,
     UnrecordedScreenEnd, budget_elapsed_since, budget_now, budget_observation_now,
     invariant_broken, is_geometry_change, is_turned_frame, pace_pause, paced_step,
     resolve_page_reference, runtime_touch_choice, sample_budget_invalid, selection,
-    step_point_draw,
 };
 use crate::codes::{ConfirmationProblem, ExecutionKernelCode, ExecutionKernelLocation};
 use crate::{InputFrameContext, RunOperationPolicy};
@@ -298,6 +301,52 @@ pub(super) enum LinearPresses {
     Constant(u32),
     Parameter { fact_key: String, minus: u32 },
     Maximum,
+}
+
+/// The space a press step's later presses mix their numbers into ([`press_seed`]), apart from the
+/// one a scan's drags mix theirs into.
+const PRESS_SEED_SPACE: u64 = 0x7072_6573_7365_7321;
+
+/// The action seed of the `press`-th press (from 2) of a press step whose seed is `seed`: the seed
+/// mixed with the press's number (SplitMix64), so each press draws its own points and a replay
+/// draws the same ones.
+fn press_seed(seed: u64, press: u32) -> u64 {
+    let mut value = seed ^ PRESS_SEED_SPACE ^ u64::from(press).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+/// How a press step draws the points of its presses (`contracts/linear-steps.md`, "Pressing on one
+/// page", "One seed per step"): the step starts once, so its first draw asks the runtime for the
+/// step's action seed and touch keys ([`StepDraw`]), as a click step's attempt does; the first
+/// press draws with them, and a draw made again after a sampling timeout before any press takes
+/// that draw again. Each later press draws with the same touch keys from the step's seed with its
+/// own number mixed in ([`press_seed`]), asking the runtime for nothing. A step whose count is 1
+/// (the maximum's one press among them) draws as before.
+#[derive(Default)]
+struct PressDraw {
+    /// The step's draw, asked for by the first draw of its one start.
+    step: StepDraw,
+    /// The press being made, from 1.
+    press: u32,
+}
+
+impl PressDraw {
+    /// The draw of the press being made.
+    fn draw<R: ContainedTaskRuntime>(
+        &mut self,
+        runtime: &mut R,
+        step_index: u32,
+        operation_label: &str,
+    ) -> Result<PointDraw, ContainedTaskRunError<R::Error>> {
+        let step = self.step.draw(runtime, step_index, operation_label)?;
+        if self.press > 1 {
+            let press = self.press;
+            return Ok(step.with_seed(step.action_seed.map(|seed| press_seed(seed, press))));
+        }
+        Ok(step)
+    }
 }
 
 /// A maximal run of consecutive optional operations (Workflow #339 §3.1). The operation before
@@ -2175,6 +2224,7 @@ impl PreparedContainedTask {
                         step_timing,
                         None,
                         gate,
+                        None,
                     )? {
                         return Self::linear_not_met(
                             runtime,
@@ -2199,6 +2249,7 @@ impl PreparedContainedTask {
                         step_timing,
                         Some(key),
                         gate,
+                        None,
                     )? {
                         return Self::linear_not_met(
                             runtime,
@@ -2533,7 +2584,9 @@ impl PreparedContainedTask {
     /// shows when the step begins, which an earlier step of the plan opens (fix round 1). Workflow
     /// #506 S1: a press step that opens a round of the loop (`round`) judges the round's condition
     /// before its first press, on the frame that press decides on; where it does not hold no press
-    /// is made, the step finishes on its page and the loop ends there.
+    /// is made, the step finishes on its page and the loop ends there. The step's action seed is
+    /// asked for once, by its first press's first draw, which a draw made again takes; each later
+    /// press draws from it with its own number mixed in ([`PressDraw`]).
     fn run_linear_presses<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -2580,11 +2633,14 @@ impl PreparedContainedTask {
             post_input_delay: Duration::from_millis(operation.post_delay_ms.unwrap_or(0))
                 .max(window_min),
         };
+        // One seed per step: the first press asks for it, each later one draws from it.
+        let mut draw = PressDraw::default();
         for press in 1..=count {
             // The guard's deadline is fixed at each press, as at a click step's start.
             let step_timing = run
                 .timing
                 .with_deadline(budget_observation_now(runtime, pace) + run.step_timeout);
+            draw.press = press;
             if let LinearDecided::NotMet(fresh) = self.linear_input(
                 runtime,
                 run,
@@ -2594,6 +2650,7 @@ impl PreparedContainedTask {
                 step_timing,
                 None,
                 round.filter(|_| press == 1),
+                Some(&mut draw),
             )? {
                 return Self::linear_not_met(
                     runtime,
@@ -3018,6 +3075,10 @@ impl PreparedContainedTask {
     /// Workflow #506 S1: with `round`, the step opens a round of the loop, and the loop's
     /// `continue`, where it declares one, is judged on each frame the guard is about to judge,
     /// before it: where it does not hold, nothing is sent and the frame decided on is returned.
+    /// With `press`, the input is a press of a press step, drawn as its press's number says
+    /// ([`PressDraw`]); every other click draws from the step's seed. Either asks the runtime for
+    /// the seed at most once in the step's start ([`StepDraw`]): a draw made again after the
+    /// sampling deadline check below takes the first one.
     #[allow(clippy::too_many_arguments)]
     fn linear_input<R: ContainedTaskRuntime>(
         &self,
@@ -3029,6 +3090,7 @@ impl PreparedContainedTask {
         step_timing: ContainedTaskTimingContext,
         key: Option<StepKey>,
         round: Option<RoundGate<'_>>,
+        mut press: Option<&mut PressDraw>,
     ) -> Result<LinearDecided, ContainedTaskRunError<R::Error>> {
         let deadline = run.timing.deadline();
         // Workflow #386 SR-1 (scheduling model §2.1 items 1-3): the guard's observation whose
@@ -3039,6 +3101,8 @@ impl PreparedContainedTask {
             SampleRetries::new(run.pacing, ExecutionKernelLocation::ObservationBeforeInput);
         let mut step_timing = step_timing;
         let mut again: Option<PageObservation> = None;
+        // One seed per step start: a click's first draw asks for it, a draw made again takes it.
+        let mut step_draw = StepDraw::default();
         if attempt == 1 {
             let gap = runtime
                 .step_action_gap()
@@ -3117,8 +3181,13 @@ impl PreparedContainedTask {
                 // Workflow #463 KP-1: the key's action; no point is drawn.
                 Some(key) => (key.action(), None),
                 None => {
-                    // Workflow #406 T12: the step's seed and the touch keys in effect.
-                    let draw = step_point_draw(runtime, step_index, &operation.id)?;
+                    // Workflow #406 T12: the step's seed and the touch keys in effect, asked for
+                    // once in the step's start; a press step's later press draws from that seed
+                    // with its number mixed in.
+                    let draw = match press.as_deref_mut() {
+                        None => step_draw.draw(runtime, step_index, &operation.id)?,
+                        Some(press) => press.draw(runtime, step_index, &operation.id)?,
+                    };
                     let click = operation.click.as_ref().ok_or_else(|| {
                         ContainedTaskError::new(
                             ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
@@ -3212,6 +3281,8 @@ impl PreparedContainedTask {
             SampleRetries::new(run.pacing, ExecutionKernelLocation::ObservationBeforeInput);
         let mut step_timing = step_timing;
         let mut again: Option<PageObservation> = None;
+        // One seed per step start: the tap's first draw asks for it, a draw made again takes it.
+        let mut step_draw = StepDraw::default();
         let gap = runtime
             .step_action_gap()
             .map_err(ContainedTaskRunError::operation::<R>)?;
@@ -3298,10 +3369,11 @@ impl PreparedContainedTask {
                 }
             };
             // Workflow #308 SEL-L4b: a scan drew the step's seed for its moves; its tap reuses
-            // it. Workflow #406 T12: with the touch keys in effect.
+            // it. Workflow #406 T12: with the touch keys in effect. Every other tap draws the
+            // step start's one draw.
             let draw = match selected.draw {
                 Some(draw) => draw,
-                None => step_point_draw(runtime, step_index, &operation.id)?,
+                None => step_draw.draw(runtime, step_index, &operation.id)?,
             };
             let (action, sampling) = selected.draw_input::<R::Error>(
                 &self.control.resolution,

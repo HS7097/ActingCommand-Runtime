@@ -215,6 +215,23 @@ configuration (a kernel test runtime; the Lab when no root configuration names t
 Lab's draw" below) draws each box uniformly with `xorshift64_uniform_rect_v1`, or presses its
 center without a seed, as before.
 
+**One seed per step.** The Runtime derives a step's action seed from the run's seed and the action
+the step's start is recorded under, and hands each seed out once per run. Each start of a step asks
+for it once: a draw made again in that start, after the observation before its input ran past its
+sampling deadline and was made again, takes the first draw, which was never sent; a press step's
+later presses draw from it with their numbers mixed in ([linear-steps.md](linear-steps.md),
+"Pressing on one page", "One seed per step"), a scan's drags with their indexes. A package's retry
+of a step and a page graph's new attempt record a new start, whose seed is asked for afresh. A run
+that asks again for a seed it was handed ends there, before the input the seed was asked for is
+sent: `contained_task_sampling_seed_reused` (operation `derive_contained_task_action_seed`), not
+severe, the run's failure terminal written and its lease ended as for any failure of a run in its
+course; the Runtime, its other instances and later runs go on. One exception: where the second
+ask comes from the handler of a shared interrupt page whose entry ends the run with a `result`
+(`application_update_required`, `person_required`; [package-reference.md](package-reference.md),
+"Shared interrupt pages"), the run ends with that result's code, as for any failure of such a
+handler short of fatal, and this failure is its `related` link. A run whose own seed is missing
+(`contained_task_sampling_seed_missing`) still stops the Runtime, as before.
+
 **The Lab's draw** (Workflow #406 T4; plan-405-406 Q20, Q14; Alice 2026-10-19 「Lab的资源制作应当包含所有可用后端的识别以及触控」;
 [v012-register.md](v012-register.md) §1.138). The Lab draws the points of the boxes it presses
 as a package run draws them, from its own seed:

@@ -2510,6 +2510,8 @@ impl RuntimeHost {
             #[cfg(test)]
             frame_extent_fault_for_test: AtomicBool::new(false),
             #[cfg(test)]
+            action_seed_reuse_for_test: AtomicU64::new(0),
+            #[cfg(test)]
             ppocr_seal_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             fence_failure_for_test: AtomicBool::new(false),
@@ -6142,6 +6144,17 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// The `ask`-th action seed runs ask for from now on (from 1) counts as handed out already in
+    /// its run, as a kernel that asked for that step's seed a second time would find it. No
+    /// kernel path asks twice, so only this hook reaches the check that refuses it.
+    #[cfg(test)]
+    pub(crate) fn inject_action_seed_reuse_for_test(&self, ask: u64) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestActionSeedReuse)?
+            .action_seed_reuse_for_test
+            .store(ask, Ordering::Release);
+        Ok(())
+    }
+
     /// #411 A36c: runs `action` once, after the next PP-OCR diagnostic stream has written its
     /// report and before its seal reads the staged bytes back. Nothing else runs between the two,
     /// so only this hook reaches that point.
@@ -7940,6 +7953,10 @@ struct HostShared {
     // Workflow #387 D1c-G, test only: the next task frame's geometry reads a zero width.
     #[cfg(test)]
     frame_extent_fault_for_test: AtomicBool,
+    // Test only: how many action seeds runs ask for from now on before the one that counts as
+    // handed out already in its run (that one included); 0, none.
+    #[cfg(test)]
+    action_seed_reuse_for_test: AtomicU64,
     // #411 A36c, test only: runs once between the writes of the next PP-OCR diagnostic stream
     // and its seal.
     #[cfg(test)]

@@ -6041,3 +6041,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_sched_terminal::sched_terminal_5_a_gate_refused_run_counts_once_toward_a_burst",
 ]
 incident = []
+
+# One seed per press step, through the host (the coordinator's ruling of 12-09, S1, S2 and S5; contracts/linear-steps.md, "Pressing on one page", "One seed per step"; contracts/resource-declarations.md, "One seed per step"; no new code, no ledger word, no configuration key, no interface revision). The host hands a run's step its action seed once and refuses a seed of the run asked for again; that refusal ends only its run. On a linear_steps zip of game neutral, server test, 2 x 1 (shop red, reward blue, done white; open from shop to reward, plus pressing 4 times on reward with a trusted box over the whole frame, leave from reward to done), run directly on one instance whose display is observed: (1) the run is Completed on done after three steps and six inputs, the Runtime not halted; plus's four effect intents are of one action, the first drew from the seed the host derives for it (xorshift64_uniform_rect_v1/action of the run's seed and the action id), the four drew from pairwise different seeds, and the device received the four inputs they intend between open's and leave's. (2) With the second seed asked after a test hook counting as handed out already (plus's at its first press), the run fails with contained_task_sampling_seed_reused, its projection not fatal, its one task.failed carrying that code; open's input went out and plus's did not (one input, one effect intent); the Runtime is not halted, and the next direct run of the same instance on the same host completes after its six inputs. Fix round 1 (the ruling's revision, T3): (2) also finds that task.failed's terminal fact a failed one whose failure_severe is false.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_press_seed::press_seed_h1_a_press_step_of_four_runs_to_its_end_on_one_seed_of_the_hosts",
+    "actingcommand-runtime-host::lib::tests::gate_press_seed::press_seed_h2_a_seed_asked_for_again_fails_only_its_run_and_the_next_run_completes",
+]
+incident = []

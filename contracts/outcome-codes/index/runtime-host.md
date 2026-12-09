@@ -274,7 +274,7 @@ hand. The [summary](README.md) says what each column means. 1248 codes.
 | `contained_task_resource_reading_run_kind_unsupported` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports contained task resource reading run kind unsupported. |
 | `contained_task_sampling_seed_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports contained task sampling seed encode failed. |
 | `contained_task_sampling_seed_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports contained task sampling seed missing. |
-| `contained_task_sampling_seed_reused` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports contained task sampling seed reused. |
+| `contained_task_sampling_seed_reused` | error | none | 0.12.0 | active | pending | written | A run asked for an action seed it had been handed already (operation derive_contained_task_action_seed). |
 | `contained_task_selection_record_unreturned` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports contained task selection record unreturned. |
 | `contained_task_stability_baseline_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports contained task stability baseline invalid. |
 | `contained_task_stability_baseline_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports contained task stability baseline missing. |
