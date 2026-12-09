@@ -2188,7 +2188,9 @@ fn ctx_2_a_package_path_mismatch_fails_only_its_run_and_the_next_dispatch_runs()
         .retry_at_unix_ms
         .unwrap_or(observed_at)
         .max(context.admission().activity.next_eligible_unix_ms);
-    let (next, _, _) = fixture.admit(rerun_at, 8, &named);
+    // The fixture task's trigger is an hourly clock or a fact this fixture never records, and
+    // the first dispatch served this hour's occurrence: it is due again from the next one.
+    let (next, _, _) = fixture.admit(rerun_at.max(POLICY_NOW_UNIX_MS + 3_600_000), 8, &named);
     let receipt = fixture
         .host
         .run_scheduled_contained_task(&next, &named)
