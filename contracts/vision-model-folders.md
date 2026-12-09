@@ -312,7 +312,12 @@ the plans in the detector's order while their recognitions fit it, and `served` 
 recognitions of every kept box, which the kernel compares with `limit`. A request that names lines
 without name boxes, or lines outside their bounds (`max` 1 to 3, `line_height` at least 8), is
 refused as an invalid request; a result that answers strips or boxes below the floor to a request
-without lines is an invalid response.
+without lines is an invalid response. OCR-BAND: the lines may also name `band_height`, 8 to
+`line_height` (another value an invalid request); a box of one line (under 1.25 lines, not below
+the floor) taller than it is then recognized by its middle `band_height` rows alone, its full
+width, and answered as a cut box of one strip, the band, one recognition; every other box is
+planned as without it, a cut box's strips not narrowed ([selection-graph.md](selection-graph.md),
+"A band of one line").
 
 ## Identity
 

@@ -1231,3 +1231,86 @@ fn g2_the_lines_of_a_shared_read_derive_last() {
     });
     assert_eq!(shared, expected.to_string());
 }
+
+/// OCR-BAND (contracts/selection-graph.md, "A band of one line"): a shared read's `lines` may write
+/// `band_height`, unsigned; its bounds are the recognition pack's. On the task of G2's test under
+/// task schema `0.9` the declaration gate admits lines with it and without it, and refuses a member
+/// `lines` still does not know (`UnknownField` at `…/lines/band`), the member that is no unsigned
+/// integer (`InvalidType` at `…/lines/band_height`, a text and `null` alike) and lines that leave
+/// out `line_height` beside it (`MissingField`). The derivation writes the lines with the member as
+/// declared, last.
+#[test]
+fn band_a_shared_read_declares_the_band_of_its_lines_and_derives_it() {
+    let read_with = |lines: Value| {
+        let mut read = shared_read(json!({"mode": "full_frame"}));
+        read["lines"] = lines;
+        let mut layout = anchored_layout();
+        layout["shared_ocr"] = read;
+        layout
+    };
+    let gate = |lines: Value| {
+        let mut bundle = anchored_bundle(read_with(lines));
+        bundle.data["schema_version"] = json!("0.9");
+        declaration_file_requests(&[bundle]).map(|_| ())
+    };
+
+    for lines in [
+        json!({"max": 2, "line_height": 21, "band_height": 17}),
+        json!({"max": 2, "line_height": 21}),
+    ] {
+        gate(lines.clone()).unwrap_or_else(|error| panic!("{lines}: {}", error.message));
+    }
+    for (lines, field_path, reason) in [
+        (
+            json!({"max": 2, "line_height": 21, "band_height": 17, "band": 3}),
+            "/candidate_layouts/0/shared_ocr/lines/band",
+            ResourceDeclarationReason::UnknownField,
+        ),
+        (
+            json!({"max": 2, "line_height": 21, "band_height": "17"}),
+            "/candidate_layouts/0/shared_ocr/lines/band_height",
+            ResourceDeclarationReason::InvalidType,
+        ),
+        (
+            json!({"max": 2, "line_height": 21, "band_height": null}),
+            "/candidate_layouts/0/shared_ocr/lines/band_height",
+            ResourceDeclarationReason::InvalidType,
+        ),
+        (
+            json!({"max": 2, "band_height": 17}),
+            "/candidate_layouts/0/shared_ocr/lines/line_height",
+            ResourceDeclarationReason::MissingField,
+        ),
+    ] {
+        let error = gate(lines.clone()).expect_err("lines of another shape");
+        assert_eq!(error.code, "resource_declaration_invalid", "{lines}");
+        let issue = declaration_issue(error);
+        assert_eq!(
+            (issue.field_path.as_str(), issue.reason),
+            (field_path, reason),
+            "{lines}"
+        );
+    }
+
+    let targets = HashMap::from([
+        (
+            "ui/row_marker".to_string(),
+            json!({"type": "template", "id": "ui/row_marker"}),
+        ),
+        (
+            "state/row_open".to_string(),
+            json!({"type": "color", "id": "state/row_open"}),
+        ),
+    ]);
+    let banded = read_with(json!({"max": 2, "line_height": 21, "band_height": 17}));
+    let derived = derive_candidate_layouts(&targets, &[anchored_bundle(banded)], "fixture")
+        .expect("derived layout");
+    let shared = serde_json::to_string(&derived[0]["shared_ocr"]).expect("derived JSON");
+    let expected = json!({
+        "region": "full_frame", "languages": ["en"], "timeout_ms": 5000,
+        "model_ref": "neutral-ocr-model", "model_sha256": "a".repeat(64),
+        "blocks": "detect", "line_merge": {"gap_factor": 0},
+        "lines": {"max": 2, "line_height": 21, "band_height": 17}
+    });
+    assert_eq!(shared, expected.to_string());
+}

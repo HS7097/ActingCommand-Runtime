@@ -285,7 +285,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `person_required` of an `interrupts.json` entry's `result`, which every Runtime before it
 ///   refuses as `malformed`; a root without it keeps its revision. The drag within a sought page
 ///   raises it to 42: a seek's `within_page`, which every Runtime before it refuses at its
-///   kernel's reader of `seek`; a pack without it keeps its revision, so [3, 42].
+///   kernel's reader of `seek`; a pack without it keeps its revision. OCR-BAND is of the same 42:
+///   a shared read's `lines.band_height`, which every Runtime before it refuses at its declaration
+///   gate (`UnknownField` at `…/shared_ocr/lines/band_height`); lines without it keep their
+///   revision, so [3, 42].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429

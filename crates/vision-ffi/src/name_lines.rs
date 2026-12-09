@@ -5,7 +5,10 @@
 //! layout's shared read declares its name boxes to hold, and how the text provider reads a served
 //! block by them, between the cap's count and the recognizer. A block lower than half a line is
 //! not read; a block at least 1.25 lines high and of no more lines than declared is cut into its
-//! lines, each recognized on its own; every other block is recognized whole, as before.
+//! lines, each recognized on its own; every other block is recognized whole, as before. With a
+//! declared `band_height` (`package` revision 42), a block of one line taller than the band is
+//! recognized by its middle `band_height` rows alone, so that the rows of a neighbouring line its
+//! box holds never reach the recognizer.
 //!
 //! The two factors are constants measured on 11-19 on the list that started the work (a shop of
 //! four columns whose card names hold one line or two): a name of two lines detected as one block
@@ -30,18 +33,25 @@ pub const OCR_NAME_LINE_FLOOR_MILLI: u64 = 500;
 /// The lowest strip a cut makes: a cut that would make a lower one is not made, and the block is
 /// read whole.
 pub const OCR_NAME_LINE_STRIP_MIN: u32 = 8;
+/// The least band a name box may declare, in pixels of the picture the provider is given (the
+/// contract crate's bound, written once); its most is the declared line height.
+pub const OCR_NAME_BAND_HEIGHT_MIN: u32 =
+    actingcommand_contract::candidate_projection::NAME_BOX_BAND_HEIGHT_MIN;
 
 /// The lines a shared read's name boxes hold: at most `max` lines of `line_height` pixels of the
-/// picture the provider is given.
+/// picture the provider is given, and, when declared, the `band_height` rows in the middle of a
+/// block of one line that the recognizer is given of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OcrNameLines {
     pub max: u8,
     pub line_height: u32,
+    pub band_height: Option<u32>,
 }
 
 impl OcrNameLines {
-    /// `max` in 1..=[`OCR_NAME_LINES_MAX`] and `line_height` at least
-    /// [`OCR_NAME_LINE_HEIGHT_MIN`], else `InvalidRequest`.
+    /// `max` in 1..=[`OCR_NAME_LINES_MAX`], `line_height` at least [`OCR_NAME_LINE_HEIGHT_MIN`]
+    /// and a declared `band_height` in [`OCR_NAME_BAND_HEIGHT_MIN`]..=`line_height`, else
+    /// `InvalidRequest`.
     pub fn validate(self) -> VisionFfiResult<()> {
         if !(1..=OCR_NAME_LINES_MAX).contains(&self.max)
             || self.line_height < OCR_NAME_LINE_HEIGHT_MIN
@@ -52,6 +62,19 @@ impl OcrNameLines {
                 format!(
                     "OCR request lines must declare max in 1..={OCR_NAME_LINES_MAX} and a \
                      line_height of at least {OCR_NAME_LINE_HEIGHT_MIN}"
+                ),
+            ));
+        }
+        if let Some(band_height) = self.band_height
+            && !(OCR_NAME_BAND_HEIGHT_MIN..=self.line_height).contains(&band_height)
+        {
+            return Err(VisionFfiError::fatal_with_code(
+                VisionFfiErrorCode::InvalidRequest,
+                "ocr",
+                format!(
+                    "OCR request lines must declare a band_height in \
+                     {OCR_NAME_BAND_HEIGHT_MIN}..=line_height ({})",
+                    self.line_height
                 ),
             ));
         }
@@ -67,13 +90,14 @@ pub enum OcrNameLinePlan {
     /// Recognized whole, as without lines.
     Whole,
     /// Cut into these strips, top to bottom, the block's full width each, each recognized on its
-    /// own.
+    /// own; a block of one line narrowed to its band is this with the band as its one strip.
     Cut(Vec<VisionRect>),
 }
 
 impl OcrNameLinePlan {
     /// The recognitions the plan takes, which count against the folder's `detector.max_boxes`: a
-    /// block read whole one, a cut block its strips, a block below the floor none.
+    /// block read whole one, a cut block its strips (a narrowed block its one band), a block below
+    /// the floor none.
     pub fn recognitions(&self) -> u32 {
         match self {
             Self::BelowFloor => 0,
@@ -94,8 +118,12 @@ impl OcrNameLinePlan {
 /// around it, it goes to the row with the least ink ([`row_ink`]), the equal position when no row
 /// has less, and of rows with equally least ink the one closest to it (the upper one at the same
 /// distance); the row of a cut is the first row of the lower strip. A cut that would make a strip
-/// lower than [`OCR_NAME_LINE_STRIP_MIN`] pixels is not made: the block is read whole. Every other
-/// block is read whole, as without lines.
+/// lower than [`OCR_NAME_LINE_STRIP_MIN`] pixels is not made: the block is read whole. A block
+/// under [`OCR_NAME_LINE_CUT_MILLI`] thousandths, one line, is read by its band when `lines`
+/// declares `band_height` and the block is taller than it ([`middle_band`]). Every other block is
+/// read whole, as without lines: a block that is cut is cut as without a band and its strips are
+/// not narrowed, and a block of more lines than `max`, or of 1.25 lines or more under `max` 1, is
+/// not narrowed either.
 pub fn ocr_name_line_plan(
     frame: &VisionFrameView<'_>,
     rect: VisionRect,
@@ -109,7 +137,19 @@ pub fn ocr_name_line_plan(
     if tall < line * OCR_NAME_LINE_FLOOR_MILLI {
         return OcrNameLinePlan::BelowFloor;
     }
-    if line == 0 || tall < line * OCR_NAME_LINE_CUT_MILLI || lines.max < 2 || width == 0 {
+    if line == 0 || width == 0 {
+        return OcrNameLinePlan::Whole;
+    }
+    // One line: read whole, or by its band.
+    if tall < line * OCR_NAME_LINE_CUT_MILLI {
+        return lines
+            .band_height
+            .and_then(|band_height| middle_band(rect, height, band_height))
+            .map_or(OcrNameLinePlan::Whole, |band| {
+                OcrNameLinePlan::Cut(vec![band])
+            });
+    }
+    if lines.max < 2 {
         return OcrNameLinePlan::Whole;
     }
     // round(height / line_height): a block of more lines than `max` is read whole, as without
@@ -149,6 +189,20 @@ pub fn ocr_name_line_plan(
         });
     }
     OcrNameLinePlan::Cut(strips)
+}
+
+/// The band of the block `rect`, `height` pixels high, of one line: its full width and its middle
+/// `band_height` rows, from row `floor((height - band_height) / 2)` of the block. `None` when the
+/// block is no taller than the band, which is then read whole.
+fn middle_band(rect: VisionRect, height: u32, band_height: u32) -> Option<VisionRect> {
+    let spare = height.checked_sub(band_height).filter(|spare| *spare > 0)?;
+    let y = rect.y.checked_add(i32::try_from(spare / 2).ok()?)?;
+    Some(VisionRect {
+        x: rect.x,
+        y,
+        width: rect.width,
+        height: i32::try_from(band_height).ok()?,
+    })
 }
 
 /// Of the rows of a block within `reach` of the row `equal`, its first row and the rows past its

@@ -116,6 +116,9 @@
 //!   `pack-catalog.json`'s version is; a table without the member needs nothing.
 //! - **A seek's drag within its sought page**, 42: the member `within_page` of a scan's `seek`,
 //!   whatever it holds, in a pack of either mode, a row of [`ROWS`].
+//! - **A band of one line of a shared read's name boxes**, 42 (OCR-BAND): the member `band_height`
+//!   of a `shared_ocr`'s `lines`, whatever it holds, in a pack of either mode, a row of [`ROWS`];
+//!   lines without it keep row 21's revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -254,6 +257,9 @@ const PERSON_REQUIRED_REVISION: u64 = 41;
 /// Revision 42: a seek's drag within its sought page, the member `within_page` of a scan's `seek`
 /// (a row of [`ROWS`]).
 const WITHIN_PAGE_REVISION: u64 = 42;
+/// Revision 42: a band of one line of a shared read's name boxes (OCR-BAND), the member
+/// `band_height` of a shared read's `lines` (a row of [`ROWS`]).
+const LINE_BAND_REVISION: u64 = 42;
 const LOOP: &str = "loop";
 const LOOP_FIRST: &str = "first";
 const OPERATION_ID: &str = "id";
@@ -390,11 +396,11 @@ const fn when(
 /// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33, (Workflow #506 S2) 34 and
 /// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
 /// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and (the
-/// drag within a sought page) 42, and the register sections they
+/// drag within a sought page, and OCR-BAND) 42, and the register sections they
 /// cite, and the B train's sections, put into a revision: each with its file, its place, what it
 /// holds, its condition and its revision (`contracts/resource-verify.md`, "The `package` revision",
 /// lists them with their sources).
-const ROWS: [Row; 72] = [
+const ROWS: [Row; 73] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -840,6 +846,17 @@ const ROWS: [Row; 72] = [
         "within_page",
         Place::Under("seek"),
         WITHIN_PAGE_REVISION,
+    ),
+    // 42, OCR-BAND (contracts/selection-graph.md, "A band of one line"): a shared read's lines that
+    // write `band_height`, the member of the object a `shared_ocr`'s `lines` holds, whatever it
+    // holds and in a pack of either mode: every Runtime before it refuses the member's name at its
+    // declaration gate (`UnknownField` at `/candidate_layouts/<i>/shared_ocr/lines/band_height`),
+    // whose `lines` object denies unknown members, and so does its recognition pack's reader.
+    row(
+        TASK,
+        "band_height",
+        Place::Under("lines"),
+        LINE_BAND_REVISION,
     ),
 ];
 

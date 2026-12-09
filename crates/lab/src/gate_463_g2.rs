@@ -283,6 +283,7 @@ impl VisionProvider for LinesOcr {
         let lines = OcrNameLines {
             max: lines.max,
             line_height: lines.line_height,
+            band_height: lines.band_height,
         };
         let mut blocks = Vec::new();
         let mut strips = Vec::new();
@@ -753,6 +754,90 @@ fn g2_lines_without_blocks_are_refused() {
         error.message.contains("lines without blocks"),
         "{}",
         error.message
+    );
+    assert_eq!(recording.recording()["steps"], json!([]), "nothing written");
+}
+
+// OCR-BAND (contracts/lab-recording.md, "Reading names by detecting blocks"): a select whose lines
+// write `band_height` {max 2, line_height 10, band_height 10} reads through the same probe and
+// passes its self-test: slot 0's block of 22 px is cut as before, slot 1's block of 10 px is no
+// taller than the band and is read whole. The recording keeps the member as declared and record
+// stop writes it into the generated shared read's lines, after `line_merge`, as declared.
+#[test]
+fn band_a_select_declares_the_band_of_its_lines_and_the_package_carries_it() {
+    let primary = list([Title::TwoLines(NORTH, GATE), Title::One(BRAVO)]);
+    let recording = Recording::new();
+    let declared = select(read(Some(
+        json!({"max": 2, "line_height": 10, "band_height": 10}),
+    )));
+
+    let marked = recording
+        .mark(recording.step_one(&primary, declared.clone()))
+        .unwrap_or_else(|error| panic!("record mark: {} {:?}", error.code, error.details));
+    let marked_select = serde_json::to_value(&marked.select).expect("select JSON");
+    assert_eq!(
+        marked_select["self_test"]["status"], "passed",
+        "{marked_select}"
+    );
+    assert_eq!(
+        recording.recording()["steps"][0]["select"]["declaration"],
+        declared
+    );
+    recording.press_open_step();
+    recording.mark_next_step();
+
+    let lab = recording.stop();
+
+    assert_eq!(lab["lab_status"], "generated", "{lab}");
+    let task = recording.task(&lab);
+    let shared = &task["candidate_layouts"][0]["shared_ocr"];
+    assert_eq!(
+        shared["lines"],
+        json!({"max": 2, "line_height": 10, "band_height": 10})
+    );
+    assert_eq!(
+        shared
+            .as_object()
+            .and_then(|members| members.keys().next_back())
+            .map(String::as_str),
+        Some("lines")
+    );
+}
+
+// OCR-BAND, the refusal: with a band of 8 px slot 1's name of one line, its block (56, 14, 29, 10)
+// holding exactly its 10 rows of ink, is one line taller than the band and is read by its middle 8
+// rows, (56, 15, 29, 8), which hold part of the line: read poorly (0.3), the name is refused
+// select_name_unread, low_confidence, and the refusal lists the block with the band as its one
+// strip, its rectangle, height and text; nothing is written. A band lower than the ink is the
+// author's to raise. Slot 0's block of two lines is cut as before, its strips not narrowed.
+#[test]
+fn band_the_refusal_of_a_name_read_by_its_band_lists_the_band() {
+    let recording = Recording::new();
+    let declared = select(read(Some(
+        json!({"max": 2, "line_height": 10, "band_height": 8}),
+    )));
+
+    let error = recording
+        .mark(recording.step_one(
+            &list([Title::TwoLines(NORTH, GATE), Title::One(BRAVO)]),
+            declared,
+        ))
+        .expect_err("slot 1 read by a band lower than its ink");
+    let refused = select_rejection(error, "select_name_unread");
+    assert_eq!(refused["slot"], 1, "{refused}");
+    assert_eq!(refused["cause"], "low_confidence", "{refused}");
+    assert_eq!(
+        refused["blocks"],
+        json!([{
+            "rect": {"x": 56, "y": 14, "width": 29, "height": 10},
+            "height": 10,
+            "text": "BRAVO",
+            "strips": [
+                {"rect": {"x": 56, "y": 15, "width": 29, "height": 8}, "height": 8,
+                 "text": "BRAVO"}
+            ]
+        }]),
+        "{refused}"
     );
     assert_eq!(recording.recording()["steps"], json!([]), "nothing written");
 }

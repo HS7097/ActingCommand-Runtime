@@ -1851,12 +1851,16 @@ pub struct SelectReadSpec {
 /// #463 SEL-GRID G2: a name box holds at most `max` lines of `line_height` pixels of the
 /// package's base. Their bounds (1 to 3 lines, at least 8 pixels) are the kernel's, which the Lab
 /// does not copy: another value is refused by the kernel's admission of the probe at the
-/// self-test (`record_select_invalid`, `kernel_refused`).
+/// self-test (`record_select_invalid`, `kernel_refused`). OCR-BAND (`package` revision 42): an
+/// optional `band_height`, the words of `shared_ocr.lines.band_height`, held to its bounds (8 to
+/// `line_height`) by the same admission; absent, it is not written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SelectReadLines {
     pub max: u8,
     pub line_height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_height: Option<u32>,
 }
 
 /// #463 SEL-2L-a: how a select's names are cut into blocks, the word of a layout's

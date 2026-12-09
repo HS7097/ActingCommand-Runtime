@@ -70,6 +70,7 @@ const CHARLIE: PackRect = PackRect {
 const LINES: OcrProviderLines = OcrProviderLines {
     max: 2,
     line_height: 21,
+    band_height: None,
 };
 
 /// What one request asked: its name boxes, and its lines when it was a read with lines.
@@ -843,4 +844,198 @@ fn g2_admission_bounds_the_lines_and_needs_boxes_it_can_place() {
         "{}",
         refused.message()
     );
+}
+
+/// OCR-BAND: slot 0's two lines each found as its own box of 25 px whose margins take in the other
+/// line's nearest rows, (20, 18, 60, 25) and (20, 42, 60, 25), and read by their middle 21 rows,
+/// ALPHA's and BRAVO's own rectangles.
+const ALPHA_BOX: PackRect = PackRect {
+    x: 20,
+    y: 18,
+    width: 60,
+    height: 25,
+};
+const BRAVO_BOX: PackRect = PackRect {
+    x: 20,
+    y: 42,
+    width: 60,
+    height: 25,
+};
+
+fn banded_json() -> Value {
+    json!({"max": 2, "line_height": 21, "band_height": 21})
+}
+
+/// The block `rect` read by its band `band`: its text and confidence are the band's.
+fn banded(
+    text: &str,
+    rect: PackRect,
+    band: PackRect,
+) -> (OcrProviderTextBlock, Vec<OcrProviderTextBlock>) {
+    (block(text, rect, 0.95), vec![block(text, band, 0.95)])
+}
+
+// OCR-BAND, the kernel's side: with `band_height` the read sends the lines with the member, and a
+// block the provider read by its band, answered with that band as its one strip, is the block whose
+// text and confidence are the band's: slot 0 reads ALPHA\nBRAVO at 0.95 (alpha_bravo), each of its
+// two blocks keeping its box's rectangle with its band as its strip, and the read counts one
+// recognition for each (served 3 with slot 1's block read whole). The existing rules hold a block
+// of one strip as they hold a cut block: its text or its confidence not its strip's, or its strip
+// outside it, is the provider's invalid response.
+#[test]
+fn band_a_block_read_by_its_band_is_its_one_strip() {
+    let provider = Provider::new(
+        Vec::new(),
+        Cut {
+            blocks: vec![
+                banded("ALPHA", ALPHA_BOX, ALPHA),
+                banded("BRAVO", BRAVO_BOX, BRAVO),
+                whole_charlie(),
+            ],
+            ..Cut::default()
+        },
+    );
+
+    let (projection, names) =
+        project(&evaluator(slots_pack(banded_json()), provider.clone()).expect("admitted"));
+
+    assert_eq!(
+        provider.seen(),
+        [Seen {
+            served: vec![NAME_0, NAME_1],
+            lines: Some(OcrProviderLines {
+                band_height: Some(21),
+                ..LINES
+            })
+        }]
+    );
+    assert_eq!(
+        members(&projection),
+        [Ok("alpha_bravo".to_owned()), Ok("charlie".to_owned())]
+    );
+    let name = ocr(&names[0]);
+    assert_eq!(name.text, "ALPHA\nBRAVO");
+    assert_eq!(name.confidence, Some(0.95));
+    let strip = |text: &str, rect: PackRect| OcrStripEvidence {
+        text: text.to_owned(),
+        rect,
+        confidence: Some(0.95),
+    };
+    assert_eq!(
+        name.blocks,
+        [
+            OcrTextEvidence {
+                text: "ALPHA".to_owned(),
+                rect: ALPHA_BOX,
+                confidence: Some(0.95),
+                strips: vec![strip("ALPHA", ALPHA)],
+            },
+            OcrTextEvidence {
+                text: "BRAVO".to_owned(),
+                rect: BRAVO_BOX,
+                confidence: Some(0.95),
+                strips: vec![strip("BRAVO", BRAVO)],
+            },
+        ]
+    );
+    assert_eq!(name.shared_read.and_then(|read| read.served), Some(3));
+
+    let outside = PackRect { y: 10, ..ALPHA };
+    for (answer, why) in [
+        (
+            (
+                block("ALPHA", ALPHA_BOX, 0.95),
+                vec![block("ALPHB", ALPHA, 0.95)],
+            ),
+            "a text that is not its band's",
+        ),
+        (
+            (
+                block("ALPHA", ALPHA_BOX, 0.9),
+                vec![block("ALPHA", ALPHA, 0.95)],
+            ),
+            "a confidence that is not its band's",
+        ),
+        (
+            (
+                block("ALPHA", ALPHA_BOX, 0.95),
+                vec![block("ALPHA", outside, 0.95)],
+            ),
+            "a band outside its block",
+        ),
+    ] {
+        let badly = Provider::new(
+            Vec::new(),
+            Cut {
+                blocks: vec![answer, banded("BRAVO", BRAVO_BOX, BRAVO), whole_charlie()],
+                ..Cut::default()
+            },
+        );
+        let failure = evaluator(slots_pack(banded_json()), badly)
+            .expect("admitted")
+            .scene_context(&scene())
+            .project_candidates(LAYOUT)
+            .expect_err(why);
+        assert_eq!(failure.code().as_str(), "candidate_feature_failed", "{why}");
+        assert_eq!(
+            failure.cause().map(RecognitionPackError::code),
+            Some(RecognitionPackErrorCode::VisionProviderInvalidResponse),
+            "{why}"
+        );
+    }
+}
+
+// OCR-BAND, admission: `band_height` is a strip of one line, 8 to `line_height`: 7 and 22 over
+// lines of 21 are refused at `/shared_ocr/lines/band_height`, and so are a text and `null` (the
+// wire's shape); 8 and 21 are admitted, and the lines without it as before. The member does not
+// make `max` or `line_height` optional, nor admit another member.
+#[test]
+fn band_admission_holds_the_band_to_a_strip_of_one_line() {
+    let provider = || Provider::new(Vec::new(), Cut::default());
+    for (lines, pointer) in [
+        (
+            json!({"max": 2, "line_height": 21, "band_height": 7}),
+            "/shared_ocr/lines/band_height",
+        ),
+        (
+            json!({"max": 2, "line_height": 21, "band_height": 22}),
+            "/shared_ocr/lines/band_height",
+        ),
+        (
+            json!({"max": 2, "line_height": 21, "band_height": "17"}),
+            "/shared_ocr/lines/band_height",
+        ),
+        (
+            json!({"max": 2, "line_height": 21, "band_height": null}),
+            "/shared_ocr/lines/band_height",
+        ),
+        (
+            json!({"max": 2, "band_height": 17}),
+            "/shared_ocr/lines lacks line_height",
+        ),
+        (
+            json!({"line_height": 21, "band_height": 17}),
+            "/shared_ocr/lines lacks max",
+        ),
+        (
+            json!({"max": 2, "line_height": 21, "band_height": 17, "band": 3}),
+            "/shared_ocr/lines",
+        ),
+    ] {
+        let refused = evaluator(slots_pack(lines.clone()), provider())
+            .expect_err("a band out of its bounds or shape");
+        assert!(
+            refused.message().contains(pointer),
+            "{lines}: {}",
+            refused.message()
+        );
+    }
+    for band in [8, 21] {
+        evaluator(
+            slots_pack(json!({"max": 2, "line_height": 21, "band_height": band})),
+            provider(),
+        )
+        .unwrap_or_else(|error| panic!("a band of {band}: {}", error.message()));
+    }
+    evaluator(slots_pack(lines_json()), provider()).expect("lines without a band");
 }

@@ -21,6 +21,9 @@ mod gate_407_gpu1a;
 // Test plan v2.2 E-1 G9 (exec key 25): the model folder listing.
 #[cfg(test)]
 mod gate_e1;
+// OCR-BAND: a block of one line read by its middle band, the plan's own tests.
+#[cfg(test)]
+mod gate_ocr_band;
 pub mod models;
 // Workflow #463 SEL-GRID G2: the lines of a shared read's name boxes, and the cut of a block.
 pub mod name_lines;
@@ -415,8 +418,9 @@ pub struct OcrInferenceRequest {
     /// not read and is reported in [`OcrInferenceResult::below_floor`], cut it is recognized strip
     /// by strip and answered with its strips ([`OcrTextBlock::strips`]), otherwise whole; the cap
     /// counts recognitions (a cut box its strips, a box below the floor none), and so does
-    /// [`OcrDetectionCount::served`]. `None`, every box as before. Only a `Detect` request that
-    /// names served name boxes names them.
+    /// [`OcrDetectionCount::served`]. A box of one line narrowed to its declared band is a cut box
+    /// of one strip, the band. `None`, every box as before. Only a `Detect` request that names
+    /// served name boxes names them.
     pub lines: Option<OcrNameLines>,
 }
 
@@ -544,7 +548,8 @@ pub struct OcrTextBlock {
     pub confidence: Option<f32>,
     /// Workflow #463 SEL-GRID G2: for a box a request with lines cut ([`OcrNameLinePlan::Cut`]),
     /// its strips that read a text, top to bottom; the box's `text` is theirs joined by line
-    /// feeds and its `confidence` the lowest of theirs. Empty for every other box.
+    /// feeds and its `confidence` the lowest of theirs (of a box narrowed to its band, the band's
+    /// own). Empty for every other box.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strips: Vec<OcrTextStrip>,
 }

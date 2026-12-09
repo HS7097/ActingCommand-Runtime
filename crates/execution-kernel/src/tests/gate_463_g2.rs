@@ -388,6 +388,7 @@ fn g2_two_lines_through_the_boundary_are_unread_without_lines_and_read_with_them
             lines: Some(OcrNameLines {
                 max: 2,
                 line_height: 21,
+                band_height: None,
             }),
         }]
     );
@@ -428,6 +429,115 @@ fn g2_on_a_reduced_frame_the_line_height_is_in_the_picture_the_engine_is_given()
         Some(OcrNameLines {
             max: 2,
             line_height: 21,
+            band_height: None,
         })
     );
+}
+
+/// OCR-BAND: slot 0's name of two small lines, ALPHA on rows 20..36 and BRAVO on rows 39..55 (16
+/// rows each, 3 apart), each found as its own box of 23 px whose margins take in the other line's
+/// nearest rows; slot 1's CHARLIE on rows 30..46, its box of 22 px. In the base's pixels.
+const SMALL_NAMES: [(&str, VisionRect); 3] = [
+    (
+        "ALPHA",
+        VisionRect {
+            x: 20,
+            y: 20,
+            width: 60,
+            height: 16,
+        },
+    ),
+    (
+        "BRAVO",
+        VisionRect {
+            x: 20,
+            y: 39,
+            width: 60,
+            height: 16,
+        },
+    ),
+    (
+        "CHARLIE",
+        VisionRect {
+            x: 120,
+            y: 30,
+            width: 60,
+            height: 16,
+        },
+    ),
+];
+const SMALL_BOXES: [VisionRect; 3] = [
+    VisionRect {
+        x: 20,
+        y: 17,
+        width: 60,
+        height: 23,
+    },
+    VisionRect {
+        x: 20,
+        y: 35,
+        width: 60,
+        height: 23,
+    },
+    VisionRect {
+        x: 120,
+        y: 27,
+        width: 60,
+        height: 22,
+    },
+];
+
+// OCR-BAND, the reduced frame: a device frame twice the base, the names of `SMALL_NAMES` drawn
+// twice as large, brought to the base as the Lab brings its frames. The engine is given the base's
+// picture (200 x 120) and the lines as declared, line_height 23 and band_height 17 in base pixels,
+// not the device's 46 and 34: on that picture each box of one line taller than 17 px is read by its
+// middle 17 rows alone, (20, 20), (20, 38) and (120, 29), each of which holds its own line whole and
+// none of another's, and slot 0 reads alpha_bravo, slot 1 charlie. The same lines without the
+// member read each of slot 0's boxes whole, both lines run together, and slot 0 is unread.
+#[test]
+fn band_on_a_reduced_frame_the_band_is_in_the_picture_the_engine_is_given() {
+    let names = SMALL_NAMES.to_vec();
+    let device = drawn(DEVICE, 2, &names);
+    let reduced = lab_scene_on_base(BASE, &device)
+        .expect("a pure scale of the base")
+        .expect("a frame of another size than the base")
+        .scene;
+    assert_eq!((reduced.width(), reduced.height()), BASE, "setup");
+
+    let (provider, seen) = boundary(names.clone(), SMALL_BOXES.to_vec());
+    let read = members(
+        &evaluator(
+            slots_pack(Some(
+                json!({"max": 2, "line_height": 23, "band_height": 17}),
+            )),
+            provider,
+        ),
+        &reduced,
+    );
+
+    assert_eq!(
+        read,
+        [Ok("alpha_bravo".to_owned()), Ok("charlie".to_owned())]
+    );
+    let asked = requests(&seen);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].frame, BASE);
+    assert_eq!(
+        asked[0].lines,
+        Some(OcrNameLines {
+            max: 2,
+            line_height: 23,
+            band_height: Some(17),
+        })
+    );
+
+    let (provider, _) = boundary(names, SMALL_BOXES.to_vec());
+    let whole = members(
+        &evaluator(
+            slots_pack(Some(json!({"max": 2, "line_height": 23}))),
+            provider,
+        ),
+        &reduced,
+    );
+    assert_eq!(whole[0], Err(CandidateUnknownReason::LowConfidence));
 }
