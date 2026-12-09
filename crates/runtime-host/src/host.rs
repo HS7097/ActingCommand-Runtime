@@ -2518,6 +2518,10 @@ impl RuntimeHost {
             #[cfg(test)]
             finalizing_open_step_for_test: AtomicBool::new(false),
             #[cfg(test)]
+            breach_warning_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            held_package_windows_for_test: Mutex::new(None),
+            #[cfg(test)]
             ppocr_seal_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             fence_failure_for_test: AtomicBool::new(false),
@@ -6204,6 +6208,49 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// RUN-SCOPE fix round 1 (U3), tests only: the ledger refuses the next breach warning a run
+    /// writes, as it refuses a record it cannot write
+    /// (`run_breach_warning_injected_refusal`, fatal).
+    #[cfg(test)]
+    pub(crate) fn refuse_next_breach_warning_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .breach_warning_refusal_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// RUN-SCOPE fix round 1 (U1), tests only: from now on each host package run (a startup
+    /// package's, a ladder rung's, a rest's) issues two identifiers for the test, one as it begins
+    /// and one just before it executes, and keeps them
+    /// ([`Self::held_package_identifier_windows_for_test`]); every identifier the run issued in
+    /// between lies between the two.
+    #[cfg(test)]
+    pub(crate) fn watch_held_package_identifiers_for_test(&self) -> RuntimeHostResult<()> {
+        *lock(
+            &self
+                .shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+                .held_package_windows_for_test,
+            crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+        )? = Some(Vec::new());
+        Ok(())
+    }
+
+    /// RUN-SCOPE fix round 1 (U1), tests only: the two identifiers of each host package run since
+    /// [`Self::watch_held_package_identifiers_for_test`], in the order the runs began.
+    #[cfg(test)]
+    pub(crate) fn held_package_identifier_windows_for_test(
+        &self,
+    ) -> RuntimeHostResult<Vec<(ActionId, ActionId)>> {
+        Ok(lock(
+            &self
+                .shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+                .held_package_windows_for_test,
+            crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+        )?
+        .clone()
+        .unwrap_or_default())
+    }
+
     /// #411 A36c: runs `action` once, after the next PP-OCR diagnostic stream has written its
     /// report and before its seal reads the staged bytes back. Nothing else runs between the two,
     /// so only this hook reaches that point.
@@ -8017,6 +8064,13 @@ struct HostShared {
     // RUN-SCOPE, test only: the next `Finalizing` finds one step of its run still open.
     #[cfg(test)]
     finalizing_open_step_for_test: AtomicBool,
+    // RUN-SCOPE fix round 1 (U3), test only: the ledger refuses the next breach warning.
+    #[cfg(test)]
+    breach_warning_refusal_for_test: AtomicBool,
+    // RUN-SCOPE fix round 1 (U1), test only: while `Some`, each host package run keeps the two
+    // identifiers it issued for the test as it began and just before it executed.
+    #[cfg(test)]
+    held_package_windows_for_test: Mutex<Option<Vec<(ActionId, ActionId)>>>,
     // #411 A36c, test only: runs once between the writes of the next PP-OCR diagnostic stream
     // and its seal.
     #[cfg(test)]

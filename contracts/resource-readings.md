@@ -359,7 +359,9 @@ began or after `Finalizing`, or readings after `Finalizing`
 (`contained_task_resource_reading_duplicate`), a trace without a frame to name
 (`contained_task_resource_reading_frame_missing`), one of another frame
 (`contained_task_resource_reading_frame_mismatch`), and a successful `Finalizing` before every
-handed-off frame is joined (`contained_task_finalizing_state_invalid`) poison the Runtime. The
+handed-off frame is joined (`contained_task_finalizing_state_invalid`) end that run alone with
+their code; they no longer poison the Runtime (since Runtime 0.12.149, a breach of the run's own
+account: [runtime-outcomes.md](runtime-outcomes.md), "A breach of one run's own account"). The
 readings that held travel in memory on the run's terminal draft, frame by frame. Each mark that
 gave no reading is written at once as one task diagnostic row of kind `error`
 (`TaskDiagnosticErrorData::Recognition`, phase `post_admission`, the mark's `target_id`) whose

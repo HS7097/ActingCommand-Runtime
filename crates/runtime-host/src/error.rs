@@ -171,7 +171,7 @@ pub(crate) struct RuntimeHostFailureContext {
     pub(crate) resource_targets_rejection:
         Option<Box<actingcommand_contract::ResourceTargetsRejection>>,
     /// RUN-SCOPE (0.12.149): the failure is a breach of one run's own account
-    /// ([`RuntimeHostError::as_run_breach`]). In memory only; no record carries it.
+    /// ([`RuntimeHostError::into_run_breach`]). In memory only; no record carries it.
     run_breach: bool,
 }
 
@@ -726,13 +726,13 @@ impl RuntimeHostError {
     /// or of the host's own state of that run failed. Only that run ends, with this error's code;
     /// the run's requests tell it ([`Self::is_run_breach`]) and answer it again until the run
     /// ends. Its code, operation, values and scope stay.
-    pub(crate) fn as_run_breach(mut self) -> Self {
+    pub(crate) fn into_run_breach(mut self) -> Self {
         self.lifecycle.run_breach = true;
         self
     }
 
     /// RUN-SCOPE: whether this error is a breach of one run's own account
-    /// ([`Self::as_run_breach`]) that is not fatal.
+    /// ([`Self::into_run_breach`]) that is not fatal.
     pub(crate) fn is_run_breach(&self) -> bool {
         self.lifecycle.run_breach && !self.projection.fatal
     }

@@ -302,11 +302,12 @@ pub(crate) struct RunObjectForTest<'r, 'a> {
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AnsweredForTest {
-    pub(crate) code: &'static str,
+    /// The failure's code, typed as its outcome carries it.
+    pub(crate) code: CodeStr,
     pub(crate) poison_runtime: bool,
     pub(crate) fatal: bool,
     /// The task failure evidence: its outcome's code and whether it is severe.
-    pub(crate) evidence: Option<(String, bool)>,
+    pub(crate) evidence: Option<(CodeStr, bool)>,
     /// Whether the failure's scope at the run's instance is `Global`.
     pub(crate) global: bool,
     /// Whether the failure is a breach of the run's own account.
@@ -317,13 +318,13 @@ pub(crate) struct AnsweredForTest {
 impl RunObjectForTest<'_, '_> {
     fn answered(&self, failure: &RequestFailure) -> AnsweredForTest {
         AnsweredForTest {
-            code: failure.error.code(),
+            code: failure.error.outcome().code().clone(),
             poison_runtime: failure.poison_runtime,
             fatal: failure.error.is_fatal(),
             evidence: failure
                 .task_failure
                 .as_ref()
-                .map(|evidence| (evidence.outcome.code().as_str().to_owned(), evidence.severe)),
+                .map(|evidence| (evidence.outcome.code().clone(), evidence.severe)),
             global: failure.error.scope_at(Some(self.run.token.instance_id()))
                 == crate::FailureScope::Global,
             breach: failure.error.is_run_breach(),
@@ -932,7 +933,7 @@ pub(super) fn run_breach(code: impl Into<Code>, operation: impl Into<Location>) 
 
 /// RUN-SCOPE: `error`, a request error, as the failure of a breach of its run ([`run_breach`]).
 fn run_breach_failure(error: RuntimeHostError) -> RequestFailure {
-    let error = error.as_run_breach();
+    let error = error.into_run_breach();
     RequestFailure {
         state: RuntimeReceiptState::Failed,
         terminal: None,
@@ -1554,7 +1555,7 @@ impl ContainedRunControl {
                 HostLocation::NoteContainedTaskLadderSource,
                 RuntimeErrorCode::BackendOperationFailed,
             )
-            .as_run_breach()
+            .into_run_breach()
         })
     }
 
@@ -1606,7 +1607,7 @@ impl ContainedRunControl {
                 HostLocation::ConfigureContainedTaskDeadline,
                 RuntimeErrorCode::BackendOperationFailed,
             )
-            .as_run_breach()
+            .into_run_breach()
         };
         if deadline_monotonic_ms == 0 {
             return Err(invalid());
@@ -2301,10 +2302,11 @@ pub(super) struct RuntimeContainedTask<'a> {
     pub(super) diagnostic_step: Option<task_diagnostic::DiagnosticStep>,
     pub(super) diagnostic_physical: Option<ActionId>,
     /// Workflow #308: a `run_ending` select record that could not be written. Its failure is
-    /// recorded in the ledger when it happens; this keeps whether it poisons the runtime, and
-    /// the failure itself when the ledger refused that record too, for the run to join to its
-    /// own failure.
-    unwritten_selection_record: Option<(bool, Option<RuntimeHostError>)>,
+    /// recorded in the ledger when it happens; this keeps that failure when it poisons the runtime
+    /// (RUN-SCOPE fix round 1, U4: the failure itself, so that a run whose kernel returned no
+    /// failure stops the Runtime with the record's own code), and the failure when the ledger
+    /// refused that record too, for the run to join to its own failure.
+    unwritten_selection_record: Option<(Option<RuntimeHostError>, Option<RuntimeHostError>)>,
     /// Workflow #384 D2-S4 (D2 model §3.4): a fact refresh run's requested key set: the run reads
     /// only those keys' marks and runs only the segments that reach them. `None` reads every mark.
     reading_keys: Option<BTreeSet<String>>,
@@ -2327,6 +2329,10 @@ pub(super) struct RuntimeContainedTask<'a> {
     breach: Option<RuntimeHostError>,
     /// RUN-SCOPE (P4): whether the run's warning of a breach was written; one per run.
     breach_told: bool,
+    /// RUN-SCOPE fix round 1 (U3): the ledger's refusal of the run's breach warning, a failure of
+    /// the Runtime's; once it is met, every later request of the run and the run's end answer it
+    /// before the breach it was refused for ([`Self::breach_gate`], [`Self::settle_breach`]).
+    breach_refusal: Option<RuntimeHostError>,
 }
 
 pub(super) struct EntryRecoveryRuntime<'a, 'host> {
@@ -2933,8 +2939,13 @@ impl RuntimeContainedTask<'_> {
     /// run's own account failed ([`run_breach`]), each later one answers that first failure again,
     /// before anything is sent to the device, captured or recorded. A kernel that took the failure
     /// and went on (a linear step's closing decision ends with no classification on a failure that
-    /// is not its bookkeeping's) meets it again at its next request.
+    /// is not its bookkeeping's) meets it again at its next request. RUN-SCOPE fix round 1 (U3):
+    /// once the ledger refused the run's breach warning, that refusal, the Runtime's failure,
+    /// answers first, so the breach never covers it.
     pub(super) fn breach_gate(&self) -> Result<(), RequestFailure> {
+        if let Some(refusal) = &self.breach_refusal {
+            return Err(RequestFailure::poison_without_terminal(refusal.clone()));
+        }
         match &self.breach {
             Some(error) => Err(run_breach_failure(error.clone())),
             None => Ok(()),
@@ -3009,16 +3020,24 @@ impl RuntimeContainedTask<'_> {
 
     /// RUN-SCOPE (P4): tells `error`, a breach met by the run, once per run
     /// (`HostShared::warn_run_breach`); the run's first one is told, a later one is not.
+    /// RUN-SCOPE fix round 1 (U3): a warning the ledger refused is kept as the run's
+    /// `breach_refusal`, which every later request of the run and the run's end answer first.
     fn tell_breach(&mut self, error: &RuntimeHostError) -> Result<(), RequestFailure> {
         if std::mem::replace(&mut self.breach_told, true) {
             return Ok(());
         }
-        self.host.warn_run_breach(
+        let told = self.host.warn_run_breach(
             error,
             self.instance_alias,
             self.control.request_id,
             self.links(),
-        )
+        );
+        if let Err(refusal) = &told
+            && self.breach_refusal.is_none()
+        {
+            self.breach_refusal = Some(refusal.error.as_ref().clone());
+        }
+        told
     }
 
     /// RUN-SCOPE (P2, P3; P5 B5): what the run ends with once its kernel returned `execution`.
@@ -3029,7 +3048,8 @@ impl RuntimeContainedTask<'_> {
     /// a run that holds a breach ends failed with it, whatever its kernel returned (a success, a
     /// failure of its own after it took the breach and went on): its terminal is `task.failed`
     /// with the first breach's code, not severe, and its lease ends as for any failure of a run
-    /// in its course.
+    /// in its course. RUN-SCOPE fix round 1 (U3): a run whose breach warning the ledger refused
+    /// ends with that refusal instead, which stops the Runtime at once, before any terminal.
     fn settle_breach(
         &mut self,
         execution: &mut Result<ContainedTaskOutcome, ContainedTaskRunError<RequestFailure>>,
@@ -3050,7 +3070,7 @@ impl RuntimeContainedTask<'_> {
                     ContractLocation::RunContainedTask,
                     RuntimeErrorCode::BackendOperationFailed,
                 )
-                .as_run_breach(),
+                .into_run_breach(),
             ),
             _ => None,
         };
@@ -3058,6 +3078,12 @@ impl RuntimeContainedTask<'_> {
             && let Err(warning) = self.keep_breach(&error)
         {
             *execution = Err(ContainedTaskRunError::Boundary(warning));
+            return;
+        }
+        if let Some(refusal) = &self.breach_refusal {
+            *execution = Err(ContainedTaskRunError::Boundary(
+                RequestFailure::poison_without_terminal(refusal.clone()),
+            ));
             return;
         }
         if let Some(error) = &self.breach {
@@ -4339,8 +4365,13 @@ impl RuntimeContainedTask<'_> {
                 None,
             )
             .err()
-            .map(|ledger| error.with_related_failure("selection_record_ledger", &ledger));
-        self.unwritten_selection_record = Some((failure.poison_runtime, unrecorded));
+            .map(|ledger| {
+                error
+                    .clone()
+                    .with_related_failure("selection_record_ledger", &ledger)
+            });
+        let poisoned = failure.poison_runtime.then_some(error);
+        self.unwritten_selection_record = Some((poisoned, unrecorded));
     }
 
     fn append_task(
@@ -5016,7 +5047,7 @@ fn bounded_post_admission_ocr_failure_detail<'a>(
             HostLocation::PersistContainedTaskPostAdmissionOcrFailure,
             RuntimeErrorCode::BackendOperationFailed,
         )
-        .as_run_breach());
+        .into_run_breach());
     }
     Ok(Some(detail))
 }
@@ -8329,6 +8360,21 @@ impl HostShared {
             .failure_code(failure_code)
             .alias(instance_alias)
             .request_id(crate::failure_identity::identifier_text(&request_id));
+        // RUN-SCOPE fix round 1 (U3), tests only: the ledger refuses this warning, as it refuses a
+        // record it cannot write.
+        #[cfg(test)]
+        if self
+            .breach_warning_refusal_for_test
+            .swap(false, Ordering::AcqRel)
+        {
+            return Err(RequestFailure::poison_without_terminal(
+                RuntimeHostError::fatal(
+                    crate::codes::test_spellings::TestCode::RunBreachWarningInjectedRefusal,
+                    crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+                    RuntimeErrorCode::LedgerFailure,
+                ),
+            ));
+        }
         self.append_event(
             EventSeverity::Warning,
             EventSource::Runtime,
@@ -8376,6 +8422,43 @@ impl HostShared {
         };
         if let Some(hook) = hook {
             hook(&mut RunObjectForTest { run: runtime });
+        }
+    }
+
+    /// RUN-SCOPE fix round 1 (U1), tests only: an identifier issued now while a test watches the
+    /// identifiers host package runs issue (`RuntimeHost::watch_held_package_identifiers_for_test`);
+    /// nothing is issued otherwise.
+    #[cfg(test)]
+    fn held_package_probe_for_test(&self) -> Option<ActionId> {
+        let watched = self
+            .held_package_windows_for_test
+            .lock()
+            .expect("the identifier windows of the tests")
+            .is_some();
+        if !watched {
+            return None;
+        }
+        self.events
+            .issuer()
+            .mint_action_id()
+            .ok()
+            .map(|id| *id.transport())
+    }
+
+    /// RUN-SCOPE fix round 1 (U1), tests only: keeps the window from `entered`, issued as a host
+    /// package run began, to an identifier issued now, just before the run executes.
+    #[cfg(test)]
+    fn note_held_package_window_for_test(&self, entered: Option<ActionId>) {
+        let (Some(entered), Some(left)) = (entered, self.held_package_probe_for_test()) else {
+            return;
+        };
+        if let Some(windows) = self
+            .held_package_windows_for_test
+            .lock()
+            .expect("the identifier windows of the tests")
+            .as_mut()
+        {
+            windows.push((entered, left));
         }
     }
 
@@ -9531,6 +9614,10 @@ impl HostShared {
         held: HeldPackageLease,
         borrowed_need: Option<super::switch::RunNeed>,
     ) -> Result<OperationSuccess, RequestFailure> {
+        // RUN-SCOPE fix round 1 (U1), tests only: the first identifier of the window a test
+        // watches, issued as the host's run begins.
+        #[cfg(test)]
+        let entered_for_test = self.held_package_probe_for_test();
         let PreparedPackageRun {
             instance_id,
             instance_alias,
@@ -9554,24 +9641,41 @@ impl HostShared {
         // RUN-SCOPE (0.12.149; H2, H3): a breach of the host's run before it executes is told once
         // under the run's links and refuses the run; the key it was handed stays with its holder,
         // who ends it, until its deadline is derived, and a breach from there on ends it under the
-        // run's links as a refused deadline does.
-        let run_scope_links = self
-            .events
-            .system_links()?
-            .with_instance_id(self.events.issuer().issue_registered_instance(instance_id))
-            .with_task_id(task_id)
-            .with_run_id(run_id);
+        // run's links as a refused deadline does. RUN-SCOPE fix round 1 (U1): the links are made
+        // for a breach only, so a run that meets none issues no identifier more than it did before
+        // 0.12.149: a request that does not validate is told under links issued for it then (as
+        // `prepare_package_run` tells its own), every later breach under the run's own request.
+        let validated = match task_request_message.validate() {
+            Ok(validated) => validated,
+            Err(_) => {
+                let links = match self.events.system_links() {
+                    Ok(links) => links
+                        .with_instance_id(
+                            self.events.issuer().issue_registered_instance(instance_id),
+                        )
+                        .with_task_id(task_id)
+                        .with_run_id(run_id),
+                    Err(error) => return Err(RequestFailure::poison_without_terminal(error)),
+                };
+                return Err(self.told_breach(
+                    startup_package_request_invalid(),
+                    &instance_alias,
+                    task_request_message.request_id(),
+                    links,
+                ));
+            }
+        };
         let told = |failure: RequestFailure| {
             self.told_breach(
                 failure,
                 &instance_alias,
                 task_request_message.request_id(),
-                run_scope_links.clone(),
+                self.events
+                    .request_links(&validated, Some(instance_id), None, None)
+                    .with_task_id(task_id)
+                    .with_run_id(run_id),
             )
         };
-        let validated = task_request_message
-            .validate()
-            .map_err(|_| told(startup_package_request_invalid()))?;
         let holder_matches = matches!(
             task_request_message.operation(),
             RuntimeOperation::RunContainedTask { holder_id, .. } if *holder_id == token.holder_id()
@@ -9613,6 +9717,10 @@ impl HostShared {
                 },
             )
             .map_err(RequestFailure::poison_without_terminal)?;
+        // RUN-SCOPE fix round 1 (U1), tests only: the window's last identifier, issued just before
+        // the run executes.
+        #[cfg(test)]
+        self.note_held_package_window_for_test(entered_for_test);
         self.execute_contained_task_with_lease(
             &task_request_message,
             &validated,
@@ -10344,6 +10452,7 @@ impl HostShared {
             next_input_foreground: InputForeground::Assigned,
             breach: None,
             breach_told: false,
+            breach_refusal: None,
         };
         // Workflow #373 NAV-5 (M-373 §4.4, 「不递归」): a run the host starts itself (a startup
         // package, a ladder rung) keeps today's gate; it never navigates.
@@ -10470,7 +10579,8 @@ impl HostShared {
         // Workflow #308: a select record that could not be written after the confirmation
         // capture ended the run is already in the ledger as its own failure; the run's failure
         // keeps its code, carries its poison, and joins it only when the ledger refused it.
-        if let Some((poison, unrecorded)) = runtime.unwritten_selection_record.take() {
+        if let Some((poisoned, unrecorded)) = runtime.unwritten_selection_record.take() {
+            let poison = poisoned.is_some();
             match &mut execution {
                 Err(
                     ContainedTaskRunError::Boundary(failure)
@@ -10487,29 +10597,27 @@ impl HostShared {
                 }
                 // The interpreter returns a run-ending error whenever it leaves a select record
                 // to the runtime. A record the ledger refused, or whose own failure poisoned,
-                // stays the Runtime's.
-                _ if poison || unrecorded.is_some() => {
-                    execution = Err(ContainedTaskRunError::Boundary(
-                        RequestFailure::poison_without_terminal(unrecorded.unwrap_or_else(|| {
-                            RuntimeHostError::fatal(
-                                HostCode::ContainedTaskSelectionRecordUnreturned,
-                                ContractLocation::RunContainedTask,
-                                RuntimeErrorCode::RuntimeHalted,
-                            )
-                        })),
-                    ));
-                }
+                // stays the Runtime's; RUN-SCOPE fix round 1 (U4): with that record's own failure
+                // (joined with the ledger's refusal of its failure record, when there is one),
+                // never `contained_task_selection_record_unreturned`.
                 // RUN-SCOPE (0.12.149; P5 B10): any other return is a breach of this run's own
                 // account ([`run_breach`]), met once its kernel returned and before any terminal:
                 // the run ends failed with `contained_task_selection_record_unreturned`, told once.
                 _ => {
-                    let breach = run_breach(
-                        HostCode::ContainedTaskSelectionRecordUnreturned,
-                        ContractLocation::RunContainedTask,
-                    );
-                    execution = Err(match runtime.keep_breach(&breach.error) {
-                        Ok(()) => ContainedTaskRunError::NonfatalOperation(breach),
-                        Err(warning) => ContainedTaskRunError::Boundary(warning),
+                    execution = Err(match unrecorded.or(poisoned) {
+                        Some(selection_failure) => ContainedTaskRunError::Boundary(
+                            RequestFailure::poison_without_terminal(selection_failure),
+                        ),
+                        None => {
+                            let breach = run_breach(
+                                HostCode::ContainedTaskSelectionRecordUnreturned,
+                                ContractLocation::RunContainedTask,
+                            );
+                            match runtime.keep_breach(&breach.error) {
+                                Ok(()) => ContainedTaskRunError::NonfatalOperation(breach),
+                                Err(warning) => ContainedTaskRunError::Boundary(warning),
+                            }
+                        }
                     });
                 }
             }
@@ -10778,6 +10886,21 @@ impl HostShared {
                     ),
                 },
             }
+        };
+        // RUN-SCOPE fix round 1 (U6; the coordinator's ruling of 12-09, P3): a run that ends with
+        // a breach of its own account hands its failed terminal to no recovery ladder, whatever
+        // `recovery_ladder.triggers` lists (a code prefix that matches the breach's code
+        // included): once the terminal is written, the run takes it off its own control, as a
+        // boundary terminal's is taken below, so its lease end finds no trigger. Only the run's
+        // own knowledge decides (its failure is a breach); the settlement and the ladder are as
+        // before.
+        let no_ladder_for_breach = |error: &RuntimeHostError| -> Result<(), RequestFailure> {
+            if error.is_run_breach() {
+                control
+                    .take_failed_terminal()
+                    .map_err(RequestFailure::poison_without_terminal)?;
+            }
+            Ok(())
         };
         let outcome = match execution {
             Ok(outcome) => outcome,
@@ -11082,6 +11205,8 @@ impl HostShared {
                             .take_failed_terminal()
                             .map_err(RequestFailure::poison_without_terminal)?;
                     }
+                    // RUN-SCOPE fix round 1 (U6): nor is a breach's.
+                    no_ladder_for_breach(&failure.error)?;
                     if failure.error.lifecycle.capacity.is_none()
                         && task_failure.as_ref().is_none_or(|evidence| {
                             evidence.outcome.code().as_str() == failure.error.code()
@@ -11387,6 +11512,8 @@ impl HostShared {
                 let event = event.map_err(|refused| {
                     give_back(token.clone(), refused, TerminalStepEnd::FailedRun)
                 })?;
+                // RUN-SCOPE fix round 1 (U6): a breach of the run's own summary starts no ladder.
+                no_ladder_for_breach(&refusal)?;
                 let task_failure = scheduled.then(|| TaskFailureEvidence {
                     outcome: refusal.outcome(),
                     severe: false,
@@ -11457,9 +11584,14 @@ impl HostShared {
             },
         );
         // Workflow #457: a terminal step that failed (its terminal rewritten as failed) ends the
-        // lease as a failed run's before the answer.
-        let task_terminal = task_terminal
-            .map_err(|refused| give_back(token.clone(), refused, TerminalStepEnd::FailedRun))?;
+        // lease as a failed run's before the answer. RUN-SCOPE fix round 1 (U6): a breach of the
+        // run's own account in that step (the publication of its readings) starts no ladder.
+        let task_terminal = task_terminal.map_err(|refused| {
+            if let Err(poison) = no_ladder_for_breach(&refused.error) {
+                return poison;
+            }
+            give_back(token.clone(), refused, TerminalStepEnd::FailedRun)
+        })?;
         let completed = OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: Some(terminal(&task_terminal)),

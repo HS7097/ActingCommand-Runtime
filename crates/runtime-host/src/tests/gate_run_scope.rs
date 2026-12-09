@@ -21,35 +21,52 @@
 //! - 4: end to end, a direct run that breaches at a step's start and a scheduled run that breaches
 //!   at its `Finalizing`: each ends failed with its code, its lease released once, the Runtime not
 //!   latched, one warning; the next run of the same instance completes, and a run of another
-//!   instance going on meanwhile completes.
+//!   instance going on meanwhile, let go by the test, completes.
 //! - 6: the tripwire: every poison left on the run's path (`host/contained_task.rs`), by function
 //!   and by what it poisons with, and why it is the Runtime's (or left for a later slice).
+//!
+//! Fix round 1 (the coordinator's revision of 12-10):
+//! - U1: a host package run that meets no breach issues no identifier for it: every identifier
+//!   issued between its start and its execution is in the ledger.
+//! - U3: a breach whose warning the ledger refuses stops the Runtime with that refusal at once:
+//!   the refusal, not the breach, answers the run's later requests, and no terminal is written.
+//! - U6: a scheduled run that breaches starts no recovery ladder, though a trigger item names its
+//!   code by a prefix.
 //!
 //! Row 5 (a refused ledger write on the same path still stops the Runtime) is
 //! `gate_403::gate_a_ledger_writer_failure_still_ends_the_whole_runtime`. The fixture is
 //! `gate_press_seed`'s press package on a fake device and, for the scheduled run, the ladder
-//! fixture of `instance_workers`. Every alias and package is neutral; nothing sleeps.
+//! fixture of `instance_workers`. Every alias and package is neutral; nothing sleeps, and
+//! `GATE_WAIT` only bounds a broken run.
 
 use super::gate_369_s6c::send;
+use super::gate_387_d1c::ladder_manifest;
 use super::gate_press_seed::{ALIAS, assert_completed, press_package, show_from};
-use super::instance_workers::{admit_ladder_run, ladder_setup};
+use super::instance_workers::{admit_ladder_run, all_events, ladder_setup, phases};
 use super::*;
 use crate::codes::HostCode;
 use crate::host::AnsweredForTest;
-use actingcommand_contract::RuntimePayload;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{
+    ActionId, LeasePayload, OCR_FIELDS_REPORT_SCHEMA, OcrFieldsDeclaration, OcrFieldsLimits,
+    OcrFieldsMode, OcrFieldsReport, RuntimeLifecyclePhase, RuntimePayload,
+};
 use actingcommand_execution_kernel::{
     ContainedTaskGuardOutcome, ContainedTaskTrace, StabilityTerminalReason,
 };
+use actingcommand_scheduler::ClaimKind;
+use serde_json::json;
 use std::sync::Mutex;
 use std::sync::mpsc;
 
 /// A second instance, whose run goes on while the first one's breaches.
 const OTHER: &str = "neutral.other";
 const BREACH_WARNING: &str = "contained_task_breach_contained";
+/// The ledger's refusal of a breach warning the tests inject (U3).
+const REFUSED_WARNING: &str = "run_breach_warning_injected_refusal";
 /// How long a test waits for a run to reach a point; a bound, not a sleep.
-const WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The daemon's log, as actingd's reporter writes it: the warnings the host records.
 #[derive(Default)]
@@ -198,18 +215,20 @@ fn recorded_breaches(host: &RuntimeHost) -> Vec<(EventSeverity, Outcome)> {
 #[track_caller]
 fn assert_breach(answer: &AnsweredForTest, code: &str) {
     assert_eq!(
-        answer,
-        &AnsweredForTest {
-            code: answer.code,
-            poison_runtime: false,
-            fatal: false,
-            evidence: Some((code.to_owned(), false)),
-            global: false,
-            breach: true,
-        },
-        "{code}"
+        (
+            answer.code.as_str(),
+            answer.poison_runtime,
+            answer.fatal,
+            answer
+                .evidence
+                .as_ref()
+                .map(|(evidence, severe)| (evidence.as_str(), *severe)),
+            answer.global,
+            answer.breach,
+        ),
+        (code, false, false, Some((code, false)), false, true),
+        "{answer:?}"
     );
-    assert_eq!(answer.code, code);
 }
 
 /// The step `step_index` of `operation` starting on the press package's first page.
@@ -269,13 +288,14 @@ fn groups() -> Vec<Group> {
             code: "contained_task_finalizing_state_invalid",
             send: |run| vec![run.settle_success()],
         },
-        // B6: a recognition started while the one before it is open.
+        // B6: a recognition started while the one before it is open. Each record holds what the
+        // ledger's content check takes (a candidate page), so the second meets B6's own check.
         Group {
             name: "B6",
             code: "contained_task_recognition_state_invalid",
             send: |run| {
                 let started = || ContainedTaskTrace::RecognitionStarted {
-                    candidate_pages: Vec::new(),
+                    candidate_pages: vec!["neutral/shop".to_owned()],
                     width: 2,
                     height: 1,
                 };
@@ -313,6 +333,37 @@ fn groups() -> Vec<Group> {
             send: |run| {
                 vec![run.record(ContainedTaskTrace::ResourceReadingFrame {
                     captured_at: std::time::UNIX_EPOCH,
+                })]
+            },
+        },
+        // B12: a post-admission OCR report with no frame captured (a fields report: an observation
+        // has no constructor outside the kernel, and both meet the same check of the run's frame).
+        Group {
+            name: "B12",
+            code: "contained_task_post_admission_ocr_frame_missing",
+            send: |run| {
+                vec![run.record(ContainedTaskTrace::PostAdmissionOcrFields {
+                    report: OcrFieldsReport {
+                        schema_version: OCR_FIELDS_REPORT_SCHEMA.to_owned(),
+                        declaration: OcrFieldsDeclaration {
+                            mode: OcrFieldsMode::FieldsV1,
+                            page_ids: vec!["neutral/shop".to_owned()],
+                            fields: Vec::new(),
+                            limits: OcrFieldsLimits {
+                                max_frames: 1,
+                                max_items: 1,
+                                max_string_bytes: 1,
+                                max_total_bytes: 1,
+                                max_truth_entries: 1,
+                            },
+                            outcome_key: "neutral.fields".to_owned(),
+                        },
+                        frames_collected: 0,
+                        items_collected: 0,
+                        total_observed_utf8_bytes: 0,
+                        records: Vec::new(),
+                        failure: None,
+                    },
                 })]
             },
         },
@@ -567,30 +618,114 @@ fn run_scope_3_a_kernel_that_went_on_ends_the_run_with_the_first_breach() {
     host.close().expect("close the host");
 }
 
-/// Runs `breached` while a direct run of the press package on `OTHER` is held at its first frame,
-/// then lets that run go on; the other run's receipt.
+/// Runs `breached` while a direct run of the press package on the instance `alias`, whose device is
+/// `other`, is held at its first frame, then lets that run go on; the other run's receipt. The
+/// other run was held for as long as `breached` ran: it is let go by the test, not by its bound.
 fn while_other_runs<T>(
     host: &RuntimeHost,
-    other: &FakeState,
+    (alias, other): (&str, &FakeState),
     package: &Path,
     breached: impl FnOnce() -> T,
 ) -> (T, RuntimeReceipt) {
     let (entered_tx, entered) = mpsc::channel::<()>();
     let (proceed_tx, proceed) = mpsc::channel::<()>();
+    let (released_tx, released) = mpsc::channel::<bool>();
     *other.capture_hook.lock().expect("capture hook") = Some(Box::new(move || {
         let _ = entered_tx.send(());
-        let _ = proceed.recv_timeout(WAIT);
+        let _ = released_tx.send(proceed.recv_timeout(GATE_WAIT).is_ok());
     }));
     std::thread::scope(|scope| {
-        let running = scope.spawn(|| run_on(host, OTHER, package, 4_499));
+        let running = scope.spawn(|| run_on(host, alias, package, 4_499));
         entered
-            .recv_timeout(WAIT)
+            .recv_timeout(GATE_WAIT)
             .expect("the other instance's run took its first frame");
         let result = breached();
         proceed_tx.send(()).expect("the other run goes on");
         let other_receipt = running.join().expect("the other run's thread");
+        assert_eq!(
+            released.recv_timeout(GATE_WAIT),
+            Ok(true),
+            "the other run was held while the breached run ran, and the test let it go"
+        );
         (result, other_receipt)
     })
+}
+
+/// A fake device that shows the ladder fixture package's home until the run's tap, its terminal
+/// page after it.
+fn finalizing_device() -> Arc<FakeState> {
+    let device = Arc::new(FakeState::default());
+    device.physical_task_geometry.store(true, Ordering::Release);
+    device
+        .transition_capture_after_inputs
+        .store(1, Ordering::Release);
+    device
+}
+
+/// The result of every `Finalizing` intent of the run `run_id`, in ledger order.
+fn finalizing_intents(host: &RuntimeHost, run_id: RunId) -> Vec<TaskOutcome> {
+    host.query_persisted_events_for_test(EventQuery {
+        event_type: Some(EventType::TaskTerminalIntent),
+        run_id: Some(run_id),
+        ..EventQuery::default()
+    })
+    .expect("task.terminal_intent records")
+    .into_iter()
+    .filter_map(|event| match event.payload() {
+        EventPayload::Task(TaskPayload::Semantic(semantic)) => match semantic.fact() {
+            TaskSemanticFact::Finalizing { task_result } => Some(*task_result),
+            _ => None,
+        },
+        _ => None,
+    })
+    .collect()
+}
+
+/// The scheduled run of the ladder fixture's `request` on `POLICY_INSTANCE_ALIAS`, on the pending
+/// catalog and facts that name both instances of the policy (as `policy_admission`'s two-instance
+/// runs): the catalog activated, the policy evaluated once, its dispatch of `fixture.observe` on
+/// that instance approved and admitted.
+fn admit_two_instance_run(
+    host: &RuntimeHost,
+    request: &ContainedTaskRequest,
+) -> Box<PolicyRunContext> {
+    host.activate_policy_catalog(&pending_policy_sources(1))
+        .expect("activate the two-instance catalog");
+    let cycle = host
+        .evaluate_policy_cycle_with_test_inputs(
+            &pending_policy_facts(),
+            &pending_policy_resources(),
+            EvaluationTime {
+                unix_ms: POLICY_NOW_UNIX_MS,
+                monotonic_ms: POLICY_NOW_UNIX_MS,
+            },
+            7,
+            PolicyTrigger::FactsChanged,
+        )
+        .expect("evaluate policy dispatch");
+    let evaluation = cycle.evaluation.as_ref().expect("policy evaluation");
+    let intent = evaluation
+        .dispatch_intents
+        .iter()
+        .find(|intent| {
+            intent.task_id == "fixture.observe" && intent.instance_id == POLICY_INSTANCE_ALIAS
+        })
+        .unwrap_or_else(|| panic!("a dispatch on the scheduled instance: {evaluation:#?}"))
+        .clone();
+    let reasons = evaluation
+        .reason_chains
+        .iter()
+        .find(|chain| chain.id == intent.reason_chain_id)
+        .expect("dispatch reason chain")
+        .clone();
+    record_policy_approval(host, &intent);
+    let PolicyDispatchAdmission::Granted { context } = host
+        .admit_scheduled_policy_dispatch(&intent, &reasons, &policy_context(host, &intent), request)
+        .expect("policy admission")
+    else {
+        panic!("expected a policy run context")
+    };
+    context
 }
 
 /// The ruling's test 4, a direct run: the second step the run starts (`plus`, after `open`'s input)
@@ -611,7 +746,7 @@ fn run_scope_4_a_direct_run_that_breaches_at_a_step_ends_alone() {
     host.reopen_step_for_test(2)
         .expect("the second step reopens");
 
-    let (failed, other_receipt) = while_other_runs(&host, &other, &package, || {
+    let (failed, other_receipt) = while_other_runs(&host, (OTHER, &other), &package, || {
         run_on(&host, ALIAS, &package, 4_401)
     });
 
@@ -644,10 +779,16 @@ fn run_scope_4_a_direct_run_that_breaches_at_a_step_ends_alone() {
     host.close().expect("close the host");
 }
 
-/// The ruling's test 4, a scheduled run: on the ladder fixture (its startup package taken off), the
-/// policy's run of its package reaches its `Finalizing`, which finds one step still open. While a
-/// direct run of `OTHER` is held at its first frame, the scheduled run fails with
-/// `contained_task_finalizing_state_invalid`, not fatal; its one `task.failed` carries it, not
+/// The ruling's test 4, a scheduled run: on the ladder fixture (its startup package taken off, so
+/// no switch runs before the run) with a second instance of the policy (`POLICY_INSTANCE_ALIAS_B`,
+/// the pending facts' second instance, so that the policy trusts both registered instances), the
+/// policy's run of its package reaches its `Finalizing`, which finds one step still open. The
+/// daemon-start preparation of a physical instance runs and ends within `RuntimeHost::start`
+/// (`prepare_physical_instances_on_start`), so the policy admits the run at once, as
+/// `instance_workers`' ladder fixture does. While a direct run of the second instance is held at its
+/// first frame, the scheduled run fails with `contained_task_finalizing_state_invalid`, not fatal;
+/// it reached its `Finalizing`: its run holds one `Finalizing` intent, a failure (its own was
+/// refused, its failure terminal wrote this one); its one `task.failed` carries the code, not
 /// severe; its lease is released once; the Runtime is not latched; one warning in the ledger and in
 /// the daemon's log. The other run then completes, and a direct run of the same instance completes.
 #[test]
@@ -657,17 +798,16 @@ fn run_scope_4_a_scheduled_run_that_breaches_at_its_finalizing_ends_alone() {
     fs::write(&package, press_package()).expect("write the package");
     let (host_config, request) = ladder_setup(root.path());
     let (scheduled, second) = (instance_id(), instance_id());
-    // The package's home until the run's tap, its terminal page after it.
-    let device = Arc::new(FakeState::default());
-    device.physical_task_geometry.store(true, Ordering::Release);
-    device
-        .transition_capture_after_inputs
-        .store(1, Ordering::Release);
+    let device = finalizing_device();
     let other = press_device();
     let log = Arc::new(DaemonLog::default());
     let host = RuntimeHost::start(
         host_config
             .with_startup_packages(BTreeMap::new())
+            .with_policy_inputs(PolicyInputSnapshot::new(
+                pending_policy_facts(),
+                pending_policy_resources(),
+            ))
             .with_daemon_reporter(log.clone()),
         Arc::new(FakeProvider::from_entries([
             (
@@ -675,35 +815,31 @@ fn run_scope_4_a_scheduled_run_that_breaches_at_its_finalizing_ends_alone() {
                 scheduled,
                 Arc::clone(&device),
             ),
-            (OTHER.to_owned(), second, Arc::clone(&other)),
+            (
+                POLICY_INSTANCE_ALIAS_B.to_owned(),
+                second,
+                Arc::clone(&other),
+            ),
         ])),
     )
     .expect("runtime host");
-    // The start lets go of the instance (its preparation's claim) before the policy admits a run on
-    // it; the test waits for that by yielding, not sleeping, within a bound.
-    let deadline = std::time::Instant::now() + WAIT;
-    while host
-        .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
-        .map(|(holder, queued)| holder.is_some() || !queued.is_empty())
-        .expect("instance claims")
-    {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the start let go of the instance"
-        );
-        std::thread::yield_now();
-    }
-    let context = admit_ladder_run(&host, &request);
+    let context = admit_two_instance_run(&host, &request);
     host.open_step_at_finalizing_for_test()
         .expect("the finalizing finds a step open");
 
-    let (failed, other_receipt) = while_other_runs(&host, &other, &package, || {
-        host.run_scheduled_contained_task(&context, &request)
-            .expect_err("the scheduled run fails")
-    });
+    let (failed, other_receipt) =
+        while_other_runs(&host, (POLICY_INSTANCE_ALIAS_B, &other), &package, || {
+            host.run_scheduled_contained_task(&context, &request)
+                .expect_err("the scheduled run fails")
+        });
 
     assert_eq!(failed.code(), "contained_task_finalizing_state_invalid");
     assert!(!failed.is_fatal());
+    assert_eq!(
+        finalizing_intents(&host, context.run_id()),
+        vec![TaskOutcome::Failure],
+        "the run reached its Finalizing"
+    );
     let terminals = failed_terminals(&host, scheduled);
     let [(code, severe, lease)] = terminals.as_slice() else {
         panic!("one terminal: {terminals:?}")
@@ -741,7 +877,248 @@ fn run_scope_4_a_scheduled_run_that_breaches_at_its_finalizing_ends_alone() {
     host.close().expect("close the host");
 }
 
-/// What a poison left on the run's path is (the ruling's P1 and P6).
+/// The issuer's namespace (its 16 hex digits) and the sequence number of an identifier it issued.
+fn issued(id: &ActionId) -> (String, u64) {
+    let text = serde_json::to_value(id).expect("an identifier's text");
+    let hex = text
+        .as_str()
+        .and_then(|text| text.strip_prefix("action_"))
+        .expect("an action identifier");
+    let (namespace, sequence) = hex.split_at(16);
+    (
+        namespace.to_owned(),
+        u64::from_str_radix(sequence, 16).expect("its sequence number"),
+    )
+}
+
+/// Fix round 1, U1: a host package run that meets no breach issues no identifier for one. While the
+/// test watches the identifiers a host package run issues between its start and its execution
+/// (`RuntimeHost::watch_held_package_identifiers_for_test`), a startup package's run on a held
+/// claim completes, and every identifier issued between the two the run issued for the test is in
+/// a record of the ledger: none was issued for a breach the run never met (before this round, the
+/// run issued a request, a correlation and an action for its breach links at every start, and
+/// the ledger never saw them).
+#[test]
+fn run_scope_u1_a_host_package_run_without_a_breach_issues_no_identifier_for_one() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("host-package.zip");
+    fs::write(&package, neutral_contained_task_package(true)).expect("write the package");
+    let device = Arc::new(FakeState::default());
+    device.physical_task_geometry.store(true, Ordering::Release);
+    device
+        .transition_capture_after_input
+        .store(true, Ordering::Release);
+    let host = RuntimeHost::start(
+        config(&root),
+        Arc::new(FakeProvider::one(ALIAS, instance_id(), Arc::clone(&device))),
+    )
+    .expect("runtime host");
+    host.watch_held_package_identifiers_for_test()
+        .expect("watch the host package runs");
+
+    let (_claim, result) = host
+        .run_package_on_held_claim_for_test(
+            ALIAS,
+            ContainedTaskRequest::new(package.display().to_string()).expect("task request"),
+        )
+        .expect("the host package run");
+
+    assert!(
+        matches!(
+            result,
+            Ok(RuntimeResult::ContainedTaskCompleted {
+                task_result: TaskOutcome::Success,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    let windows = host
+        .held_package_identifier_windows_for_test()
+        .expect("the host package runs' identifiers");
+    let [(entered, left)] = windows.as_slice() else {
+        panic!("one host package run: {} windows", windows.len())
+    };
+    let (namespace, first) = issued(entered);
+    let (left_namespace, last) = issued(left);
+    assert_eq!(namespace, left_namespace, "one issuer");
+    assert!(first < last, "{first} {last}");
+    let ledger = all_events(&host)
+        .iter()
+        .map(|event| serde_json::to_string(event).expect("a record's text"))
+        .collect::<Vec<_>>();
+    let unrecorded = (first + 1..last)
+        .filter(|sequence| {
+            let hex = format!("{namespace}{sequence:016x}");
+            !ledger.iter().any(|record| record.contains(&hex))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        unrecorded.is_empty(),
+        "issued between {first} and {last} and in no record: {unrecorded:?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// Fix round 1, U3: a breach whose warning the ledger refuses stops the Runtime with that refusal,
+/// at once. On the run object of a direct run, with the next breach warning refused: the breach (a
+/// capture's completion with no frame) is answered with the refusal, poisoning, fatal, `Global`
+/// at the run's instance, no breach; a capture after it is answered with the same refusal, not
+/// with the breach, and the device takes no frame. The run ends with the refusal, fatal, and the
+/// Runtime is latched with it; the run wrote no terminal (the breach never reached one), and no
+/// breach warning is in the ledger or the daemon's log.
+#[test]
+fn run_scope_u3_a_refused_breach_warning_stops_the_runtime_at_once() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("press.zip");
+    fs::write(&package, press_package()).expect("write the package");
+    let (first, second) = (instance_id(), instance_id());
+    let (device, other) = (press_device(), press_device());
+    let log = Arc::new(DaemonLog::default());
+    let host = press_host(&root, &log, (first, &device), (second, &other));
+    host.refuse_next_breach_warning_for_test()
+        .expect("refuse the next breach warning");
+
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&answers);
+    let seen = Arc::clone(&device);
+    host.before_run_kernel_for_test(ALIAS, move |run| {
+        let breach = run.record(ContainedTaskTrace::CaptureCompleted {
+            width: 2,
+            height: 1,
+        });
+        let captures = seen.capture_count.load(Ordering::Acquire);
+        let later = run.capture();
+        let unchanged = seen.capture_count.load(Ordering::Acquire) == captures;
+        *kept.lock().expect("the answers") = vec![(breach, later, unchanged)];
+    })
+    .expect("the run object hook");
+    let receipt = run_on(&host, ALIAS, &package, 4_601);
+
+    let answers = answers.lock().expect("the answers").clone();
+    let [(breach, later, unchanged)] = answers.as_slice() else {
+        panic!("the hook ran once: {answers:?}")
+    };
+    let refusal = breach.clone().expect_err("the breach");
+    assert_eq!(
+        (
+            refusal.code.as_str(),
+            refusal.poison_runtime,
+            refusal.fatal,
+            refusal.global,
+            refusal.breach,
+        ),
+        (REFUSED_WARNING, true, true, true, false),
+        "{refusal:?}"
+    );
+    assert_eq!(
+        later.as_ref().expect_err("refused"),
+        &refusal,
+        "the refusal answers, not the breach"
+    );
+    assert!(*unchanged, "no frame after the refusal");
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert!(
+        receipt.error_projection().expect("the run's failure").fatal,
+        "{receipt:?}"
+    );
+    assert_eq!(
+        host.fatal_error()
+            .expect("runtime health")
+            .expect("the Runtime latched")
+            .code(),
+        REFUSED_WARNING
+    );
+    assert!(failed_terminals(&host, first).is_empty(), "no terminal");
+    assert!(
+        recorded_breaches(&host).is_empty(),
+        "the warning was refused"
+    );
+    assert!(log.breaches().is_empty(), "the warning was refused");
+    assert!(host.close().is_err(), "the Runtime stopped");
+}
+
+/// Fix round 1, U6: a scheduled run that breaches starts no recovery ladder. On the ladder fixture
+/// (its startup package taken off) whose configuration names the breach's code by a prefix in a
+/// task-stage trigger item (`contained_task_finalizing*`), the policy's run of its package meets an
+/// open step at its `Finalizing`: it ends failed with `contained_task_finalizing_state_invalid`, its
+/// lease released once and handed to no ladder; no ladder starts, is suppressed or ends, and none
+/// holds or waits for the instance; the Runtime is not latched.
+#[test]
+fn run_scope_u6_a_breach_starts_no_ladder_though_a_trigger_names_its_code() {
+    let root = TempDir::new().expect("tempdir");
+    let (host_config, request) = ladder_setup(root.path());
+    let device = finalizing_device();
+    let host = RuntimeHost::start(
+        host_config
+            .with_startup_packages(BTreeMap::new())
+            .with_config_manifest(ladder_manifest(json!({"triggers": [{
+                "id": "breach_by_prefix",
+                "stages": ["task"],
+                "codes": ["contained_task_finalizing*"]
+            }]}))),
+        Arc::new(FakeProvider::one(
+            POLICY_INSTANCE_ALIAS,
+            instance_id(),
+            Arc::clone(&device),
+        )),
+    )
+    .expect("runtime host");
+    let context = admit_ladder_run(&host, &request);
+    host.open_step_at_finalizing_for_test()
+        .expect("the finalizing finds a step open");
+
+    let failed = host
+        .run_scheduled_contained_task(&context, &request)
+        .expect_err("the scheduled run fails");
+
+    assert_eq!(failed.code(), "contained_task_finalizing_state_invalid");
+    assert!(!failed.is_fatal());
+    let run_lease = context.lease_token().lease_id();
+    assert_eq!(releases(&host, run_lease), 1, "the run's lease ends once");
+    let events = all_events(&host);
+    assert!(
+        !events.iter().any(|event| matches!(
+            event.payload(),
+            EventPayload::Lease(LeasePayload::Transferred(transfer))
+                if transfer.from_lease_id() == run_lease
+        )),
+        "the run's lease end hands its key to no ladder"
+    );
+    let ladders = phases(&events)
+        .into_iter()
+        .filter(|(_, phase)| {
+            matches!(
+                phase,
+                RuntimeLifecyclePhase::RecoveryLadderStarted { .. }
+                    | RuntimeLifecyclePhase::RecoveryLadderSuppressed { .. }
+                    | RuntimeLifecyclePhase::RecoveryLadderFinished { .. }
+            )
+        })
+        .count();
+    assert_eq!(ladders, 0, "no ladder");
+    let (holder, queued) = host
+        .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
+        .expect("instance claims");
+    assert_ne!(holder, Some(ClaimKind::Ladder));
+    assert!(!queued.contains(&ClaimKind::Ladder), "{queued:?}");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// What a poison left on the run's path is (the ruling's P1 and P6). The tripwire reads the source
+/// text; what it does not see (fix round 1, U8):
+/// - a poison made by `?` or by `From` (a `RuntimeHostResult` whose error a `?` turns into a
+///   `RequestFailure` that poisons) names no constructor in the text, so the table lists none of
+///   them;
+/// - the last check (no breach code among the poisons) reads the text of each poison only (its
+///   token and the whole of its arguments, or an assignment's right side), so a breach code reached
+///   through a variable or a helper is not seen there;
+/// - a run's record whose content the ledger's check refuses (`SanitizationCode`, as
+///   `invalid_task_candidate_pages` of a recognition that names no candidate page) still stops
+///   the Runtime through the ledger's refusal, a `?` the table does not list: the same kind of fault
+///   as a breach, left to a later slice with the lease the sweep took before a run's terminal (C1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kept {
     /// The ledger: a record that cannot be written or read, or what it holds of a run read by a
@@ -775,8 +1152,12 @@ enum Kept {
     PolicyContext,
     /// P6 H4: two terminals or two summaries of one run in the ledger.
     TwoTerminals,
-    /// H3 left: the lease time of a claim, which claims outside any run share.
-    ClaimTime,
+    /// B10 left (fix round 1, U4): a run-ending select record whose own write failed so that it
+    /// poisons (the ledger refused it), or whose failure record the ledger refused, while the
+    /// kernel returned no failure: the Runtime stops with that record's own failure, the ledger's
+    /// refusal, never `contained_task_selection_record_unreturned`, which since U4 only ends its
+    /// run (a breach of the run's own account, below the poisons).
+    SelectionRecord,
     /// Outside the ruling's table, and unreachable as the run builds its state.
     Unlisted,
     /// A failure a test injects.
@@ -792,6 +1173,10 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "HostCode::ContainedTaskRecoveryIdentityInvalid",
         &[Kept::Ledger],
     ),
+    // U3: the ledger's refusal of the run's breach warning, answered to each later request of the
+    // run and at its end, before the breach.
+    ("breach_gate", "refusal.clone", &[Kept::Ledger]),
+    ("settle_breach", "refusal.clone", &[Kept::Ledger]),
     ("reading_unix_ms", "code", &[Kept::Clock]),
     ("pause_drain_fatal", "code", &[Kept::Clock]),
     (
@@ -949,6 +1334,12 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "HostCode::ContainedTaskOutcomeDispositionInvalid",
         &[Kept::Settlement, Kept::Settlement],
     ),
+    // U3, tests only: the ledger's refusal of a breach warning a test injects.
+    (
+        "warn_run_breach",
+        "crate::codes::test_spellings::TestCode::RunBreachWarningInjectedRefusal",
+        &[Kept::TestHook],
+    ),
     ("run_receipt_deadline", "monotonic_ms", &[Kept::Clock]),
     (
         "cancel_contained_task",
@@ -998,10 +1389,13 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "monotonic_ms",
         &[Kept::Clock],
     ),
+    // Reading the configuration (U8): a request's response deadline is bounded when the request is
+    // validated, so only the configured heartbeat reserve
+    // (`scheduler.maximum_client_heartbeat_interval_ms`) can make the sum overflow.
     (
         "contained_task_lease_ttl",
         "HostCode::ContainedTaskLeaseTtlOverflow",
-        &[Kept::ClaimTime],
+        &[Kept::Configuration],
     ),
     ("prepare_package_run", "error", &[Kept::Identifier]),
     (
@@ -1021,6 +1415,8 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "switches_before_run",
         &[Kept::SharedState],
     ),
+    // U1: the links of a host package run's request that does not validate, issued for it only.
+    ("run_held_package", "error", &[Kept::Identifier]),
     (
         "run_held_package",
         "begin_instance_activity",
@@ -1121,10 +1517,24 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "device_link_lost",
         &[Kept::SharedState],
     ),
+    // A device failure met once the handset's link was lost: it poisons as the lost link's own
+    // failure says (its producer's verdict).
     (
         "execute_contained_task_with_lease",
-        "unrecorded.unwrap_or_else",
-        &[Kept::Ledger],
+        "lost.is_fatal",
+        &[Kept::Relayed],
+    ),
+    // B10 left (U4): the run's failure joins its unwritten select record's poison or the ledger's
+    // refusal of its failure record; with no failure of the kernel, that record's own failure.
+    (
+        "execute_contained_task_with_lease",
+        "poison||unrecorded.is_some",
+        &[Kept::SelectionRecord],
+    ),
+    (
+        "execute_contained_task_with_lease",
+        "selection_failure",
+        &[Kept::SelectionRecord],
     ),
     (
         "execute_contained_task_with_lease",
@@ -1141,10 +1551,12 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "monotonic_ms",
         &[Kept::Clock],
     ),
+    // A stopped run's, a boundary terminal's and (U6) a breach's terminal taken off the run's
+    // control: the lock of the control the run registry shares.
     (
         "execute_contained_task_with_lease",
         "take_failed_terminal",
-        &[Kept::SharedState, Kept::SharedState],
+        &[Kept::SharedState, Kept::SharedState, Kept::SharedState],
     ),
     (
         "execute_contained_task_with_lease",
@@ -1400,15 +1812,44 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     ),
 ];
 
-/// The constructors that poison the Runtime.
-const POISONS: [&str; 3] = [
+/// What poisons the Runtime: the constructors of a failure that poisons, and (fix round 1, U8) an
+/// assignment to a failure's `poison_runtime`.
+const POISONS: [&str; 5] = [
     "poison_without_terminal",
     "RequestFailure::poison(",
     "replace_with_poison(",
+    "poison_runtime = ",
+    "poison_runtime |= ",
 ];
-/// How many lines before and after a poison its reading looks at.
+/// How many lines before and after a poison its reading looks at (after it, room for a call whose
+/// arguments run over many lines).
 const BEFORE: usize = 40;
-const AFTER: usize = 8;
+const AFTER: usize = 24;
+/// The breach codes of the ruling's table (a stem names a group of them).
+const BREACH_CODES: [&str; 13] = [
+    "ContainedTaskStepIdentity",
+    "ContainedTaskFinalizingStateInvalid",
+    "ContainedTaskRecognitionStateInvalid",
+    "ContainedTaskFrameIdentityMissing",
+    "ContainedTaskRecognitionIdentityMissing",
+    "ContainedTaskEffectFrameIdentityMismatch",
+    "ContainedTaskSelectionRecordUnreturned",
+    "ContainedTaskResourceReading",
+    "ContainedTaskPostAdmissionOcr",
+    "ContainedTaskStability",
+    "CaptureSummaryPhaseConflict",
+    "ContainedTaskStepIndexOverflow",
+    "ContainedTaskEffectInvalid",
+];
+
+/// One poison of the path: the function it is in, what it poisons with (its token), and the whole
+/// text it poisons with (the call's arguments, or an assignment's right side; empty where a
+/// `map_err` hands it the failure of the call before it, which its token names).
+struct Site {
+    function: String,
+    token: String,
+    argument: String,
+}
 
 fn compact(text: &str) -> String {
     text.chars()
@@ -1429,6 +1870,24 @@ fn first_argument(text: &str) -> &str {
                 depth -= 1;
             }
             ',' if depth == 0 => return &text[..index],
+            _ => {}
+        }
+    }
+    text
+}
+
+/// The text up to the `)` that closes the call at depth zero: all its arguments.
+fn call_arguments(text: &str) -> &str {
+    let mut depth = 0_usize;
+    for (index, letter) in text.char_indices() {
+        match letter {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                if depth == 0 {
+                    return &text[..index];
+                }
+                depth -= 1;
+            }
             _ => {}
         }
     }
@@ -1469,31 +1928,41 @@ fn callee_before(text: &str) -> String {
     }
 }
 
-/// What the poison `pattern` at the end of `before` and the start of `after` poisons with.
-fn token_of(pattern: &str, before: &str, after: &str) -> String {
+/// What the poison `pattern` at the end of `before` and the start of `after` poisons with: its
+/// token and the whole text (`Site`).
+fn token_of(pattern: &str, before: &str, after: &str) -> (String, String) {
+    if pattern.starts_with("poison_runtime") {
+        let right = after.find(';').map_or(after, |cut| &after[..cut]);
+        let token = right.find('(').map_or(right, |cut| &right[..cut]);
+        return (token.to_owned(), right.to_owned());
+    }
     if pattern == POISONS[0] && after.starts_with(')') {
         let stem = before.strip_suffix("RequestFailure::").unwrap_or(before);
         let stem = stem.strip_suffix(".map_err(").unwrap_or(stem);
-        return callee_before(stem);
+        return (callee_before(stem), String::new());
     }
     let after = if pattern == POISONS[0] {
         match after.strip_prefix('(') {
             Some(after) => after,
-            None => return "?".to_owned(),
+            None => return ("?".to_owned(), String::new()),
         }
     } else {
         after
     };
+    let whole = call_arguments(after).to_owned();
     let argument = first_argument(after);
     if argument.starts_with("RuntimeHostError::")
         && let Some(open) = argument.find('(')
     {
-        return first_argument(&argument[open + 1..]).to_owned();
+        return (first_argument(&argument[open + 1..]).to_owned(), whole);
     }
-    argument
-        .find('(')
-        .map_or(argument, |cut| &argument[..cut])
-        .to_owned()
+    (
+        argument
+            .find('(')
+            .map_or(argument, |cut| &argument[..cut])
+            .to_owned(),
+        whole,
+    )
 }
 
 /// The function a line declares, if it declares one.
@@ -1508,8 +1977,8 @@ fn declared_fn(line: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Every poison of `source` by function and token, with how many there are, in first-seen order.
-fn poison_sites(source: &str) -> Vec<(String, String, usize)> {
+/// Every poison of `source`, in source order.
+fn poison_sites(source: &str) -> Vec<Site> {
     let lines = source
         .split('\n')
         .map(|line| {
@@ -1521,7 +1990,7 @@ fn poison_sites(source: &str) -> Vec<(String, String, usize)> {
         })
         .collect::<Vec<_>>();
     let mut current = "?".to_owned();
-    let mut sites: Vec<(String, String, usize)> = Vec::new();
+    let mut sites = Vec::new();
     for (number, line) in lines.iter().enumerate() {
         let stripped = line.trim();
         if [
@@ -1560,64 +2029,75 @@ fn poison_sites(source: &str) -> Vec<(String, String, usize)> {
                 lines[(number + 1).min(lines.len())..(number + 1 + AFTER).min(lines.len())]
                     .join("\n")
             ));
-            let token = token_of(pattern, &before, &after);
-            match sites
-                .iter_mut()
-                .find(|(function, kept, _)| *function == current && *kept == token)
-            {
-                Some((_, _, count)) => *count += 1,
-                None => sites.push((current.clone(), token, 1)),
-            }
+            let (token, argument) = token_of(pattern, &before, &after);
+            sites.push(Site {
+                function: current.clone(),
+                token,
+                argument,
+            });
             position = index + pattern.len();
         }
     }
     sites
 }
 
+/// `sites` by function and token, with how many there are, in first-seen order.
+fn grouped(sites: &[Site]) -> Vec<(&str, &str, usize)> {
+    let mut counted: Vec<(&str, &str, usize)> = Vec::new();
+    for site in sites {
+        match counted
+            .iter_mut()
+            .find(|(function, token, _)| *function == site.function && *token == site.token)
+        {
+            Some((_, _, count)) => *count += 1,
+            None => counted.push((site.function.as_str(), site.token.as_str(), 1)),
+        }
+    }
+    counted
+}
+
 /// The ruling's test 6, the tripwire: every poison left in `host/contained_task.rs`, by function
 /// and by what it poisons with, is the table's, as many times as the table says, and the table
 /// names nothing more; each has its class. A check of a run's own account that poisons again, or a
 /// new poison on the path, fails here until the table says what it is and why it stops the
-/// Runtime.
+/// Runtime. Fix round 1 (U8): an assignment to a failure's `poison_runtime` is a poison too, and
+/// no breach code is named in a poison's token or anywhere in the text it poisons with.
 #[test]
 fn run_scope_6_every_poison_left_on_the_run_path_is_the_runtimes_or_left_for_later() {
     let sites = poison_sites(include_str!("../host/contained_task.rs"));
+    let by_token = grouped(&sites);
     let mut missing = Vec::new();
-    for (function, token, count) in &sites {
-        match KEPT.iter().find(|(kept_function, kept_token, _)| {
-            *kept_function == function.as_str() && *kept_token == token.as_str()
-        }) {
+    for (function, token, count) in &by_token {
+        match KEPT
+            .iter()
+            .find(|(kept_function, kept_token, _)| kept_function == function && kept_token == token)
+        {
             Some((_, _, classes)) if classes.len() == *count => {}
             found => missing.push(format!("{function} {token} x{count}: {found:?}")),
         }
     }
     for (function, token, _) in KEPT {
-        if !sites.iter().any(|(site_function, site_token, _)| {
-            site_function.as_str() == *function && site_token.as_str() == *token
-        }) {
+        if !by_token
+            .iter()
+            .any(|(site_function, site_token, _)| site_function == function && site_token == token)
+        {
             missing.push(format!("{function} {token}: no longer on the path"));
         }
     }
     assert!(missing.is_empty(), "{missing:#?}");
-    // The breaches of the ruling's table poison nothing: none of their codes is left among the
-    // poisons, and the precedent's helper is the one the checks share.
-    for (_, token, _) in &sites {
-        for code in [
-            "ContainedTaskStepIdentity",
-            "ContainedTaskFinalizingStateInvalid",
-            "ContainedTaskRecognitionStateInvalid",
-            "ContainedTaskFrameIdentityMissing",
-            "ContainedTaskRecognitionIdentityMissing",
-            "ContainedTaskEffectFrameIdentityMismatch",
-            "ContainedTaskSelectionRecordUnreturned",
-            "ContainedTaskResourceReading",
-            "ContainedTaskPostAdmissionOcr",
-            "ContainedTaskStability",
-            "CaptureSummaryPhaseConflict",
-            "ContainedTaskStepIndexOverflow",
-            "ContainedTaskEffectInvalid",
-        ] {
-            assert!(!token.contains(code), "{token}");
+    // The breaches of the ruling's table poison nothing: none of their codes is named by a poison,
+    // in its token or in the whole text it poisons with (a code there is a `...Code::` path; a
+    // location that shares a stem is no code), and the precedent's helper is the one the checks
+    // share.
+    for site in &sites {
+        for code in BREACH_CODES {
+            assert!(
+                !site.token.contains(code) && !site.argument.contains(&format!("Code::{code}")),
+                "{} {} {}",
+                site.function,
+                site.token,
+                site.argument
+            );
         }
     }
 }

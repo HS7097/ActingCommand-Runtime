@@ -458,9 +458,12 @@ a contained run's do now too, on the run's path (`host/contained_task.rs`):
   own code (its catalog entry says which). They were untagged fatal failures until 0.12.149 and
   stopped the whole Runtime.
 - **How the run ends.** Only that run ends, with that code, not severe (`failure_severe` false, no
-  instance fenced, no ladder of its own): its failure terminal is written and its lease ended as
-  for any failure of a run in its course; a policy run settles as an ordinary failure. A breach met
-  before the run executes refuses the run with no terminal, as its other refusals before it do. A
+  instance fenced): its failure terminal is written and its lease ended as for any failure of a
+  run in its course; a policy run settles as an ordinary failure. Its failed terminal is handed to
+  no recovery ladder, whatever `recovery_ladder.triggers` lists (a code or a code prefix that
+  matches the breach's code included): the run takes it off its own control once it is written,
+  as it does a boundary terminal's, so its lease end finds no trigger. A breach met before the run
+  executes refuses the run with no terminal, as its other refusals before it do. A
   breach met in the run's end work (its capture summary, its readings' publication) writes the
   failed terminal it can; one in a failure diagnostic of a run that already fails is dropped with
   that diagnostic, and the run keeps its own failure. A run-ending select record that its own
@@ -474,13 +477,18 @@ a contained run's do now too, on the run's path (`host/contained_task.rs`):
 - **Told once.** One warning `contained_task_breach_contained` per run, a `runtime.failed` record
   under the run's links, handed to the daemon's log too: the breach's code (`failure_code`), its
   `operation`, the instance's `alias` and the run's `request_id`. The run's terminal keeps the
-  breach's own code.
+  breach's own code. A warning the ledger refuses is that refusal, the Runtime's failure: from then
+  on it, not the breach, answers every later request of the run and is the run's end, which writes
+  no terminal and stops the Runtime as any refused record does.
 - **What stays the Runtime's.** The ledger (a record that cannot be written or read), identifier
   issuance, the clocks, a lock every instance shares, the configuration, frames and diagnostics
   written to disk, the fact store, the kernel's session table, and a device child not confirmed
   closed with no instance to fence, on the same path as anywhere. A lease the sweep took before
   the run's terminal, a scheduling context that does not match its run, and two terminals or two
-  summaries of one run in the ledger keep halting until their own slices.
+  summaries of one run in the ledger keep halting until their own slices. A run-ending select
+  record whose write the ledger refused, or whose failure record it refused, stops the Runtime
+  with that record's own failure, also when the kernel returned no failure;
+  `contained_task_selection_record_unreturned` only ends its run.
 
 **A lock of one instance alone** that guards no data (its device's admission guard, its
 queue-order lock; R8; each a `Mutex<()>`): when a panic of a payload on the instance's worker left
