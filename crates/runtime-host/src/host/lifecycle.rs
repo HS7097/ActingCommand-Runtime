@@ -124,6 +124,31 @@ impl HostShared {
         entered_event_id: Option<EventId>,
         primary_severity: Option<EventSeverity>,
     ) -> RuntimeHostResult<()> {
+        self.append_lifecycle_failure_records(
+            stage,
+            failure,
+            links,
+            (
+                entered_event_id,
+                primary_severity,
+                RefusedRecordContent::LedgerFailure,
+            ),
+        )
+    }
+
+    /// [`Self::append_lifecycle_failure_with_severity`], its records' content refusals answered as
+    /// `refused` says (REC-CONTENT, the coordinator's ruling of 12-10, C6).
+    fn append_lifecycle_failure_records(
+        &self,
+        stage: RuntimeLifecycleFailureStage,
+        failure: RuntimeLifecycleFailure<'_>,
+        links: EventLinksDraft,
+        (entered_event_id, primary_severity, refused): (
+            Option<EventId>,
+            Option<EventSeverity>,
+            RefusedRecordContent,
+        ),
+    ) -> RuntimeHostResult<()> {
         let decision_id = match &failure {
             RuntimeLifecycleFailure::PolicyAdmission { decision_id, .. } => Some(*decision_id),
             _ => None,
@@ -277,8 +302,11 @@ impl HostShared {
             let cause_fatal = cause.map_or(fatal, |cause| {
                 cause.severity() == actingcommand_contract::CleanupCauseSeverity::Fatal
             });
+            // REC-CONTENT (C6): the record is drafted and checked once, then written; a draft the
+            // check refuses for its own content is answered with that refusal when `refused` says
+            // so (nothing is written), and every other failure as the ledger's.
             let event = self
-                .append_event_under_fact_gate(
+                .draft_under_fact_gate(
                     if cause_fatal {
                         EventSeverity::Fatal
                     } else {
@@ -290,32 +318,46 @@ impl HostShared {
                     OriginModule::Runtime,
                     EventActor::Runtime,
                     links.clone(),
-                    RuntimePayloadDraft::failed_with_lifecycle(
-                        if decision_id.is_some() {
-                            DiagnosticCode::PolicyRejected
-                        } else if runtime_code == Some(RuntimeErrorCode::ProtocolInvalid) {
-                            DiagnosticCode::RuntimeProtocolInvalid
-                        } else {
-                            DiagnosticCode::RuntimeDiagnostic
-                        },
-                        host_error
-                            .and_then(|error| error.lifecycle.installation_effect)
-                            .unwrap_or(if decision_id.is_some() {
-                                EffectDisposition::NotPerformed
+                    (
+                        RuntimePayloadDraft::failed_with_lifecycle(
+                            if decision_id.is_some() {
+                                DiagnosticCode::PolicyRejected
+                            } else if runtime_code == Some(RuntimeErrorCode::ProtocolInvalid) {
+                                DiagnosticCode::RuntimeProtocolInvalid
                             } else {
-                                EffectDisposition::Indeterminate
-                            }),
-                        DiagnosticDetailDraft::new(
-                            "runtime_lifecycle",
-                            failure_stage,
-                            origin,
-                            operation,
+                                DiagnosticCode::RuntimeDiagnostic
+                            },
+                            host_error
+                                .and_then(|error| error.lifecycle.installation_effect)
+                                .unwrap_or(if decision_id.is_some() {
+                                    EffectDisposition::NotPerformed
+                                } else {
+                                    EffectDisposition::Indeterminate
+                                }),
+                            DiagnosticDetailDraft::new(
+                                "runtime_lifecycle",
+                                failure_stage,
+                                origin,
+                                operation,
+                            ),
+                            lifecycle,
+                            AuditInput::new(),
                         ),
-                        lifecycle,
-                        AuditInput::new(),
+                        None,
                     ),
                 )
-                .map_err(|_| ledger_error(HostLocation::AppendRuntimeLifecycleFailure))?;
+                .map_err(|error| match refused {
+                    RefusedRecordContent::Refusal
+                        if crate::events::record_content_refusal(&error).is_some() =>
+                    {
+                        error
+                    }
+                    _ => ledger_error(HostLocation::AppendRuntimeLifecycleFailure),
+                })
+                .and_then(|draft| {
+                    self.append_sanitized_under_fact_gate(draft, None)
+                        .map_err(|_| ledger_error(HostLocation::AppendRuntimeLifecycleFailure))
+                })?;
             let id = *event.event_id();
             persisted.push(event);
             Ok::<_, RuntimeHostError>(id)
@@ -423,6 +465,42 @@ impl HostShared {
         links: EventLinksDraft,
         severity: Option<EventSeverity>,
     ) -> RuntimeHostResult<()> {
+        self.record_required_failure_records(
+            error,
+            outcome,
+            links,
+            (severity, RefusedRecordContent::LedgerFailure),
+        )
+    }
+
+    /// REC-CONTENT (the coordinator's ruling of 12-10, C6):
+    /// [`Self::record_required_failure_with_severity`] of a run's linear failure, whose record
+    /// carries the kernel's detail after the run's terminal was written: a record whose own content
+    /// the ledger's check refuses (a control character, a word of a secret in the detail) is
+    /// answered with that refusal (`crate::events::record_content_refusal`), nothing written, so
+    /// the run can drop it; every other failure is the ledger's, as before.
+    pub(super) fn record_run_failure_detail(
+        &self,
+        error: &RuntimeHostError,
+        outcome: &PersistedEvent,
+        links: EventLinksDraft,
+        severity: Option<EventSeverity>,
+    ) -> RuntimeHostResult<()> {
+        self.record_required_failure_records(
+            error,
+            outcome,
+            links,
+            (severity, RefusedRecordContent::Refusal),
+        )
+    }
+
+    fn record_required_failure_records(
+        &self,
+        error: &RuntimeHostError,
+        outcome: &PersistedEvent,
+        links: EventLinksDraft,
+        (severity, refused): (Option<EventSeverity>, RefusedRecordContent),
+    ) -> RuntimeHostResult<()> {
         // These original failure builders copy this error's primary and cleanup
         // details into their outcome. Extra native details still need lifecycle facts.
         let (primary_detail_recorded, cleanup_cause_recorded) = match outcome.payload() {
@@ -476,12 +554,11 @@ impl HostShared {
                 .recorded_event()
                 .set(*outcome.event_id());
         }
-        self.append_lifecycle_failure_with_severity(
+        self.append_lifecycle_failure_records(
             RuntimeLifecycleFailureStage::OperationCleanup,
             RuntimeLifecycleFailure::Host(error),
             links,
-            Some(*outcome.event_id()),
-            severity,
+            (Some(*outcome.event_id()), severity, refused),
         )
     }
 
@@ -667,6 +744,18 @@ pub(super) fn instance_binding_draft(
         instance_bound_payload(instance),
     )?;
     events.sanitize(draft)
+}
+
+/// REC-CONTENT (the coordinator's ruling of 12-10, C6): how a lifecycle failure record whose draft
+/// the ledger's content check refused for its own content is answered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefusedRecordContent {
+    /// As the ledger's failure (`ledger_failure`), as every other failure of the record's write.
+    LedgerFailure,
+    /// With the check's own refusal (`crate::events::record_content_refusal`), so the caller can
+    /// drop the record: a run's linear failure detail
+    /// (`HostShared::record_run_failure_detail`).
+    Refusal,
 }
 
 pub(super) fn record_failure(slot: &mut Option<RuntimeHostError>, result: RuntimeHostResult<()>) {

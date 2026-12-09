@@ -20,6 +20,9 @@ pub(super) struct FakeState {
     // Workflow #392 (`runtime-client` 22, item 19): the display's rotation the capture geometry of
     // `physical_task_geometry` records, `r0` when not set.
     physical_task_rotation: std::sync::Mutex<Option<actingcommand_contract::CaptureRotation>>,
+    // REC-CONTENT (the coordinator's ruling of 12-10, test 4): the safe insets the capture geometry
+    // of `physical_task_geometry` reports, none when not set.
+    physical_task_safe_insets: std::sync::Mutex<Option<actingcommand_contract::CaptureInsets>>,
     adb_recovery: std::sync::Mutex<Option<actingcommand_device::AdbTargetRecovery>>,
     input_selection: std::sync::Mutex<Option<actingcommand_device::InputSelectionContext>>,
     capture_selection: std::sync::Mutex<Option<actingcommand_device::CaptureSelectionContext>>,
@@ -782,7 +785,11 @@ impl CaptureBackend for FakeCapture {
             },
             sampled_at: std::time::SystemTime::now(),
             frame_transform: None,
-            safe_insets: None,
+            safe_insets: *self
+                .state
+                .physical_task_safe_insets
+                .lock()
+                .expect("fake physical task safe insets"),
         }))
     }
 

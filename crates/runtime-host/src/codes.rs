@@ -3188,6 +3188,9 @@ pub(crate) mod test_spellings {
             // RUN-SCOPE fix round 1 (U3): the ledger refused a run's breach warning, as it refuses
             // a record it cannot write.
             RunBreachWarningInjectedRefusal => "run_breach_warning_injected_refusal": error / none,
+            // REC-CONTENT (test 7): the ledger's write of a run's record failed, as a writer that
+            // gave up on it would fail it.
+            RunRecordWriteInjectedFailure => "run_record_write_injected_failure": error / none,
             ScheduledPolicyCheckpointMarkerWriteFailed => "scheduled_policy_checkpoint_marker_write_failed": error / none,
             ScheduledPolicyCheckpointTestHookAlreadyInstalled => "scheduled_policy_checkpoint_test_hook_already_installed": error / none,
             SchedulingTerminalAppendInjectedFailure => "scheduling_terminal_append_injected_failure": error / none,

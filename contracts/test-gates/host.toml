@@ -6102,3 +6102,19 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_lease_gone::ctx_3_a_run_request_that_does_not_validate_fails_only_its_run",
 ]
 incident = []
+
+# REC-CONTENT (the coordinator's ruling of 12-10; contracts/runtime-outcomes.md, "A breach of one run's own account"; no new code, no ledger word, no configuration key, no interface revision). Every record of a run's own path leaves through one exit that drafts it and runs the ledger's content check once under the fact write gate, then writes the passed draft unchanged; a draft refused for what the record holds is a breach of that run with the check's code, and the write and everything after it stay the Runtime's. (1) A recognition started with no candidate page, (2) one completed with a target outside its frame and (3) a step ended on an empty page, each sent on a direct run's run object: the run fails alone with the check's code, one task.failed not severe, its lease released once, nothing latched, one warning in the ledger and the daemon's log; the first record of the pair stays in the ledger and the run status read folds the run's records with no anomaly; the next run of the instance completes. (4) A device geometry whose insets leave no safe area: the run fails alone at its first capture with invalid_sanitized_payload while another instance's run, held at its first frame, completes. (5) A navigation's planned route refused: the run fails alone before any hop, its gate closed with the code, and the next run completes. (6) A linear failure's detail refused after the terminal: the record is dropped, the run keeps its failure and terminal, one warning. (7) A write the ledger refuses on the same exit still stops the Runtime. (8) A draft refused for what is not its content (the clock's zero) is answered as the Runtime's failure and is no breach. (9) The tripwire of the content check's family (232 codes) and of the table of what is not a record's content.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::rec_content_1_a_recognition_start_the_content_check_refuses_fails_only_its_run",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::rec_content_2_a_recognition_end_the_content_check_refuses_fails_only_its_run",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::rec_content_3_a_step_end_the_content_check_refuses_fails_only_its_run",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::rec_content_4_a_device_geometry_the_content_check_refuses_fails_only_its_run",
+    "actingcommand-runtime-host::lib::tests::gate_373_nav5::rec_content_5_an_entry_fact_the_content_check_refuses_fails_only_its_run",
+    "actingcommand-runtime-host::lib::tests::gate_463_u1::rec_content_6_a_linear_detail_the_content_check_refuses_is_dropped",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::rec_content_7_a_write_the_ledger_refuses_on_the_run_exit_still_stops_the_runtime",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::rec_content_8_a_draft_the_clock_gave_no_time_stays_the_runtimes",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::rec_content_9_the_content_check_family_and_what_is_not_a_records_content",
+]
+incident = []
