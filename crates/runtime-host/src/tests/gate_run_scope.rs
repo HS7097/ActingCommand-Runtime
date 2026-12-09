@@ -1121,9 +1121,9 @@ fn run_scope_u6_a_breach_starts_no_ladder_though_a_trigger_names_its_code() {
     host.close().expect("close the host");
 }
 
-// ---- REC-CONTENT (0.12.149; the coordinator's ruling of 12-10; `contracts/runtime-outcomes.md`,
-// "A breach of one run's own account"): a record of a run's own path whose content the ledger's
-// check refuses fails only that run, with the check's own code.
+// ---- REC-CONTENT (the coordinator's ruling of 12-10; `contracts/runtime-outcomes.md`, "A breach
+// of one run's own account"): a record of a run's own path whose content the ledger's check refuses
+// fails only that run, with the check's own code.
 
 /// The content check's codes the tests meet.
 const CANDIDATE_PAGES_REFUSED: &str = "invalid_task_candidate_pages";
