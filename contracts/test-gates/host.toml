@@ -6050,3 +6050,26 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_press_seed::press_seed_h2_a_seed_asked_for_again_fails_only_its_run_and_the_next_run_completes",
 ]
 incident = []
+
+# RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09; contracts/runtime-outcomes.md, "A breach of one run's own account"; one new warning code contained_task_breach_contained, no ledger word, no configuration key, no interface revision). A check of what one run's kernel sent the host, or of the host's own state of that run, fails only that run with its own code: its failure terminal written, not severe, its lease released, nothing latched; its first breach answers every later request of its kernel and is the run's end whatever its kernel returned; one warning tells of it, in the ledger and the daemon's log. (1) Each group met from the run's own requests, sent on a real run's run object before its kernel's first request (B1, B2, B4, B5, B6, B7, B8, B11, B12, B13, B14, A3): the breach poisons nothing, carries its own code's task failure evidence not severe, is not Global at the run's instance; the run fails with that code, one task.failed not severe, its lease released once, one warning more with failure_code and alias. (2) After a breach a capture, an input and a seed are answered with the first failure and the device takes no frame and no input more. (3) A kernel that returns a success, or a later breach, after a breach ends the run with the first. (4) End to end, a direct run whose second step finds itself open and a scheduled run whose Finalizing finds a step open, each while a direct run of another instance is held at its first frame: each fails alone with its code, its lease released once, no latch, one warning; the other instance's run completes, and the next run of the same instance completes. (5) A refused ledger write on the same path still stops the Runtime: gate_403's gate_a_ledger_writer_failure_still_ends_the_whole_runtime (pinned unchanged). (6) The tripwire: every poison left in host/contained_task.rs, by function and by what it poisons with, has its class (the Runtime's, or a check left for a later slice); a new one fails until the table names it.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::run_scope_1_each_group_fails_only_its_run_with_its_own_code",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::run_scope_2_after_a_breach_the_run_reaches_the_device_no_more",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::run_scope_3_a_kernel_that_went_on_ends_the_run_with_the_first_breach",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::run_scope_4_a_direct_run_that_breaches_at_a_step_ends_alone",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::run_scope_4_a_scheduled_run_that_breaches_at_its_finalizing_ends_alone",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::run_scope_6_every_poison_left_on_the_run_path_is_the_runtimes_or_left_for_later",
+]
+incident = []
+
+# RUN-SCOPE fix round 1 (0.12.149; the coordinator's revision of 12-10). (U1) A host package run that meets no breach issues no identifier for one: every identifier issued between its start and its execution is in a record of the ledger. (U3) A breach whose warning the ledger refuses stops the Runtime with that refusal at once: the refusal, not the breach, answers the run's later requests, the device takes nothing more, no terminal is written and the Runtime latches with the refusal. (U6) A scheduled run that breaches starts no recovery ladder, though a task-stage trigger item names its code by a prefix: its lease released once and handed to no ladder, no ladder record, no ladder claim.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::run_scope_u1_a_host_package_run_without_a_breach_issues_no_identifier_for_one",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::run_scope_u3_a_refused_breach_warning_stops_the_runtime_at_once",
+    "actingcommand-runtime-host::lib::tests::gate_run_scope::run_scope_u6_a_breach_starts_no_ladder_though_a_trigger_names_its_code",
+]
+incident = []

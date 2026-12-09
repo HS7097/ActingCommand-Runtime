@@ -285,6 +285,128 @@ impl ContainedTaskCheckpointTestControl {
     }
 }
 
+/// RUN-SCOPE (0.12.149), tests: the hook a test runs on one contained run's run object
+/// (`RuntimeHost::before_run_kernel_for_test`).
+#[cfg(test)]
+pub(super) type RunObjectHookForTest = Box<dyn FnOnce(&mut RunObjectForTest<'_, '_>) + Send>;
+
+/// RUN-SCOPE (0.12.149), tests: one contained run's own run object, before its kernel's first
+/// request. A test sends the run's requests on it as a kernel would; each refusal is answered as
+/// the kernel would meet it ([`AnsweredForTest`]).
+#[cfg(test)]
+pub(crate) struct RunObjectForTest<'r, 'a> {
+    run: &'r mut RuntimeContainedTask<'a>,
+}
+
+/// RUN-SCOPE (0.12.149), tests: how a request of a run, or the run's end, was refused.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AnsweredForTest {
+    /// The failure's code, typed as its outcome carries it.
+    pub(crate) code: CodeStr,
+    pub(crate) poison_runtime: bool,
+    pub(crate) fatal: bool,
+    /// The task failure evidence: its outcome's code and whether it is severe.
+    pub(crate) evidence: Option<(CodeStr, bool)>,
+    /// Whether the failure's scope at the run's instance is `Global`.
+    pub(crate) global: bool,
+    /// Whether the failure is a breach of the run's own account.
+    pub(crate) breach: bool,
+}
+
+#[cfg(test)]
+impl RunObjectForTest<'_, '_> {
+    fn answered(&self, failure: &RequestFailure) -> AnsweredForTest {
+        AnsweredForTest {
+            code: failure.error.outcome().code().clone(),
+            poison_runtime: failure.poison_runtime,
+            fatal: failure.error.is_fatal(),
+            evidence: failure
+                .task_failure
+                .as_ref()
+                .map(|evidence| (evidence.outcome.code().clone(), evidence.severe)),
+            global: failure.error.scope_at(Some(self.run.token.instance_id()))
+                == crate::FailureScope::Global,
+            breach: failure.error.is_run_breach(),
+        }
+    }
+
+    /// The run's capture of one frame.
+    pub(crate) fn capture(&mut self) -> Result<(), AnsweredForTest> {
+        let answer = self.run.capture().map(|_| ());
+        answer.map_err(|failure| self.answered(&failure))
+    }
+
+    /// The run's input `action`, decided on no frame.
+    pub(crate) fn input(&mut self, action: InputAction) -> Result<(), AnsweredForTest> {
+        let answer = self.run.input(action, None);
+        answer.map_err(|failure| self.answered(&failure))
+    }
+
+    /// The seed of the step `step_index` of the operation `operation_label`.
+    pub(crate) fn action_seed(
+        &mut self,
+        step_index: u32,
+        operation_label: &str,
+    ) -> Result<(), AnsweredForTest> {
+        let answer = self
+            .run
+            .action_seed(step_index, operation_label)
+            .map(|_| ());
+        answer.map_err(|failure| self.answered(&failure))
+    }
+
+    /// The run's record `trace`.
+    pub(crate) fn record(&mut self, trace: ContainedTaskTrace) -> Result<(), AnsweredForTest> {
+        let answer = self.run.record(trace);
+        answer.map_err(|failure| self.answered(&failure))
+    }
+
+    /// What the run ends with when its kernel returns a success
+    /// (`RuntimeContainedTask::settle_breach`).
+    pub(crate) fn settle_success(&mut self) -> Result<(), AnsweredForTest> {
+        let mut execution = Ok(ContainedTaskOutcome {
+            outcome: TaskOutcome::Success,
+            final_page: None,
+            executed_steps: 0,
+            selected_scheduling_outcome: None,
+            designated_effect_caps: Vec::new(),
+        });
+        self.run.settle_breach(&mut execution);
+        self.ended(execution)
+    }
+
+    /// What the run ends with when its kernel returns another breach of the run, of `code`, met
+    /// with no request in between (`RuntimeContainedTask::settle_breach`).
+    pub(crate) fn settle_other_breach(&mut self, code: HostCode) -> Result<(), AnsweredForTest> {
+        let mut execution = Err(ContainedTaskRunError::NonfatalOperation(run_breach(
+            code,
+            ContractLocation::RunContainedTask,
+        )));
+        self.run.settle_breach(&mut execution);
+        self.ended(execution)
+    }
+
+    fn ended(
+        &self,
+        execution: Result<ContainedTaskOutcome, ContainedTaskRunError<RequestFailure>>,
+    ) -> Result<(), AnsweredForTest> {
+        match execution {
+            Ok(_) => Ok(()),
+            Err(
+                ContainedTaskRunError::Boundary(failure)
+                | ContainedTaskRunError::NonfatalOperation(failure),
+            ) => Err(self.answered(&failure)),
+            Err(ContainedTaskRunError::Task(error)) => {
+                panic!(
+                    "the run ended with a kernel failure: {}",
+                    error.code().as_str()
+                )
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct ContainedTaskTerminalDraft {
     pub(super) task_id: IssuedTaskId,
@@ -722,14 +844,21 @@ pub(crate) fn resource_reading_bundle_hash(package_id: &str) -> String {
     )
 }
 
-/// The canonical text of a typed identifier (`run_<hex>`, `frame_<hex>`).
+/// The canonical text of a typed identifier (`run_<hex>`, `frame_<hex>`). RUN-SCOPE (0.12.149): an
+/// identifier of the run that has no such text is a breach of the run's own account
+/// ([`run_breach`]), `runtime_identifier_issue_failed`; nothing is issued here.
 fn resource_reading_identifier_text(
     identifier: &impl serde::Serialize,
 ) -> Result<String, RequestFailure> {
     serde_json::to_value(identifier)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
-        .ok_or_else(|| RequestFailure::poison_without_terminal(runtime_identifier_error()))
+        .ok_or_else(|| {
+            run_breach(
+                SharedCode::RuntimeIdentifierIssueFailed,
+                ContractLocation::RunContainedTask,
+            )
+        })
 }
 
 /// Workflow #335 S5b: the `<id>:<reason>` of a declaration the kernel refused is the receipt's
@@ -778,12 +907,49 @@ fn refuse_resource_readings(
     )
 }
 
-fn resource_reading_poison(code: impl Into<Code>) -> RequestFailure {
-    RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+/// RUN-SCOPE (0.12.149): the hand-over of a run's readings, adjustments and lists, or their
+/// publication, out of order ([`run_breach`]).
+fn resource_reading_breach(code: impl Into<Code>) -> RequestFailure {
+    run_breach(code, ContractLocation::RunContainedTask)
+}
+
+/// RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09; `contracts/runtime-outcomes.md`, "A
+/// breach of one run's own account"): a check of what one run's kernel sent the host (the order,
+/// pairing, identity, count or size of its records), or of the host's own state of that run,
+/// failed with `code` at `operation`. The check guards that run's own account, not the ledger, a
+/// lease or another instance, so only that run ends, with `code`, not severe: its failure terminal
+/// is written and its lease ended as for any failure of a run in its course; nothing latches and
+/// nothing is poisoned. The run keeps the first breach and answers it again to every later request
+/// of its kernel (`RuntimeContainedTask::breach_gate`), and its end fails with it whatever its
+/// kernel returned (`RuntimeContainedTask::settle_breach`). The Runtime, its other instances and
+/// later runs go on.
+pub(super) fn run_breach(code: impl Into<Code>, operation: impl Into<Location>) -> RequestFailure {
+    run_breach_failure(RuntimeHostError::request(
         code,
-        ContractLocation::RunContainedTask,
-        RuntimeErrorCode::RuntimeHalted,
+        operation,
+        RuntimeErrorCode::BackendOperationFailed,
     ))
+}
+
+/// RUN-SCOPE: `error`, a request error, as the failure of a breach of its run ([`run_breach`]).
+fn run_breach_failure(error: RuntimeHostError) -> RequestFailure {
+    let error = error.into_run_breach();
+    RequestFailure {
+        state: RuntimeReceiptState::Failed,
+        terminal: None,
+        poison_runtime: false,
+        task_failure: Some(TaskFailureEvidence {
+            outcome: error.outcome(),
+            severe: false,
+        }),
+        error: Box::new(error),
+    }
+}
+
+/// RUN-SCOPE: whether `failure` is a breach of its run's own account ([`run_breach`]) that
+/// poisons nothing.
+fn is_run_breach(failure: &RequestFailure) -> bool {
+    !failure.poison_runtime && failure.error.is_run_breach()
 }
 
 /// The terminal checks under the fact write gate: an already committed terminal of the run
@@ -1382,12 +1548,14 @@ impl ContainedRunControl {
         &self,
         source: super::recovery_ladder::LadderSource,
     ) -> RuntimeHostResult<()> {
+        // RUN-SCOPE (0.12.149; H2): the host's state of this run alone, a breach of the run.
         self.ladder_source.set(source).map_err(|_| {
-            RuntimeHostError::fatal(
+            RuntimeHostError::request(
                 HostCode::ContainedTaskLadderSourceStateInvalid,
                 HostLocation::NoteContainedTaskLadderSource,
-                RuntimeErrorCode::RuntimeHalted,
+                RuntimeErrorCode::BackendOperationFailed,
             )
+            .into_run_breach()
         })
     }
 
@@ -1430,13 +1598,19 @@ impl ContainedRunControl {
         self.package.get()
     }
 
+    /// RUN-SCOPE (0.12.149; H2): a deadline of none, or one set meanwhile by another, is the
+    /// host's state of this run alone, a breach of the run.
     fn set_deadline(&self, deadline_monotonic_ms: u64) -> RuntimeHostResult<()> {
-        if deadline_monotonic_ms == 0 {
-            return Err(RuntimeHostError::fatal(
+        let invalid = || {
+            RuntimeHostError::request(
                 HostCode::ContainedTaskDeadlineStateInvalid,
                 HostLocation::ConfigureContainedTaskDeadline,
-                RuntimeErrorCode::RuntimeHalted,
-            ));
+                RuntimeErrorCode::BackendOperationFailed,
+            )
+            .into_run_breach()
+        };
+        if deadline_monotonic_ms == 0 {
+            return Err(invalid());
         }
         let current = self.deadline_monotonic_ms.load(Ordering::Acquire);
         if current == 0 {
@@ -1448,13 +1622,7 @@ impl ContainedRunControl {
                     Ordering::Acquire,
                 )
                 .map(|_| ())
-                .map_err(|_| {
-                    RuntimeHostError::fatal(
-                        HostCode::ContainedTaskDeadlineStateInvalid,
-                        HostLocation::ConfigureContainedTaskDeadline,
-                        RuntimeErrorCode::RuntimeHalted,
-                    )
-                })
+                .map_err(|_| invalid())
         } else {
             self.deadline_monotonic_ms
                 .store(current.min(deadline_monotonic_ms), Ordering::Release);
@@ -1732,22 +1900,23 @@ struct CaptureEvidenceAccumulator {
     pending_post_input: bool,
 }
 
+// RUN-SCOPE (0.12.149): every check of the run's capture summary below (its counts, its frames,
+// its pins and its phase) guards the run's own account: a failed one is a breach of the run
+// ([`run_breach`]), never the Runtime's.
 impl CaptureEvidenceAccumulator {
     fn captured(&mut self) -> Result<usize, RequestFailure> {
         let frame_index = self.next_frame_index;
         self.next_frame_index = self.next_frame_index.checked_add(1).ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 SharedCode::CaptureSummaryCountOverflow,
                 HostLocation::RecordContainedTaskCapture,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         self.counts.captured = self.counts.captured.checked_add(1).ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 SharedCode::CaptureSummaryCountOverflow,
                 HostLocation::RecordContainedTaskCapture,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         Ok(frame_index)
     }
@@ -1762,20 +1931,16 @@ impl CaptureEvidenceAccumulator {
             .iter()
             .any(|frame| frame.frame_index == frame_index)
         {
-            return Err(RequestFailure::poison_without_terminal(
-                RuntimeHostError::fatal(
-                    SharedCode::CaptureSummaryFrameConflict,
-                    HostLocation::RecordContainedTaskCapture,
-                    RuntimeErrorCode::RuntimeHalted,
-                ),
+            return Err(run_breach(
+                SharedCode::CaptureSummaryFrameConflict,
+                HostLocation::RecordContainedTaskCapture,
             ));
         }
         self.counts.persisted = self.counts.persisted.checked_add(1).ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 SharedCode::CaptureSummaryCountOverflow,
                 HostLocation::RecordContainedTaskCapture,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         self.frames.push(PersistedFrameEvidence {
             frame_index,
@@ -1792,12 +1957,9 @@ impl CaptureEvidenceAccumulator {
 
     fn effect_completed(&mut self) -> Result<(), RequestFailure> {
         if self.pending_post_input {
-            return Err(RequestFailure::poison_without_terminal(
-                RuntimeHostError::fatal(
-                    HostCode::CaptureSummaryPhaseConflict,
-                    HostLocation::RecordContainedTaskEffect,
-                    RuntimeErrorCode::RuntimeHalted,
-                ),
+            return Err(run_breach(
+                HostCode::CaptureSummaryPhaseConflict,
+                HostLocation::RecordContainedTaskEffect,
             ));
         }
         self.pending_post_input = true;
@@ -1822,11 +1984,10 @@ impl CaptureEvidenceAccumulator {
             .find(|frame| frame.frame_index == frame_index)
             .map(|frame| frame.artifact.clone())
             .ok_or_else(|| {
-                RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                run_breach(
                     HostCode::CaptureSummaryFrameMissing,
                     HostLocation::RecordContainedTaskPin,
-                    RuntimeErrorCode::RuntimeHalted,
-                ))
+                )
             })?;
         self.pin(Some(frame_index), reason, Some(artifact))
     }
@@ -1842,12 +2003,9 @@ impl CaptureEvidenceAccumulator {
             if existing == &artifact {
                 return Ok(());
             }
-            return Err(RequestFailure::poison_without_terminal(
-                RuntimeHostError::fatal(
-                    SharedCode::CaptureSummaryPinConflict,
-                    HostLocation::RecordContainedTaskPin,
-                    RuntimeErrorCode::RuntimeHalted,
-                ),
+            return Err(run_breach(
+                SharedCode::CaptureSummaryPinConflict,
+                HostLocation::RecordContainedTaskPin,
             ));
         }
         self.pinned.insert(key, artifact);
@@ -1916,11 +2074,14 @@ impl CaptureEvidenceAccumulator {
                 artifact,
             })
             .collect();
+        // RUN-SCOPE (0.12.149): a summary its own counts, frames and pins do not make is the run's
+        // breach, which ends the run with its terminal and no summary
+        // (`summary_unless_capacity_refused`).
         build_capture_pipeline_summary(self.counts, pinned, self.frames).map_err(|error| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::relayed_fatal(
+            run_breach_failure(RuntimeHostError::relayed_request(
                 error.code(),
                 HostLocation::FinalizeContainedTaskCaptureSummary.as_str(),
-                RuntimeErrorCode::RuntimeHalted,
+                RuntimeErrorCode::BackendOperationFailed,
             ))
         })
     }
@@ -1940,10 +2101,14 @@ fn reached_deadline(
 /// #411 A34: the capture summary of a run that ends failed or cancelled. A capacity refusal that
 /// left it unfinished (the run's refused frame write, or a refused pin or summary write) does
 /// not keep the run from its terminal: the run commits its terminal without a summary and keeps
-/// the refusal (`Ok(Err(refusal))`) for a `cleanup` link of its own failure. Every other failure
-/// ends the run as before, without a terminal (`Err`).
+/// the refusal (`Ok(Err(refusal))`) for a `cleanup` link of its own failure. RUN-SCOPE
+/// (0.12.149): so does a breach of the run's own summary ([`run_breach`]: its counts, frames or
+/// pins), told once by `warn` (`HostShared::warn_run_breach`); a successful run's terminal fails
+/// with it. Every other failure ends the run as before, without a terminal (`Err`), and so does a
+/// warning the ledger refused.
 fn summary_unless_capacity_refused(
     summary: Result<CapturePipelineSummary, RequestFailure>,
+    warn: &dyn Fn(&RuntimeHostError) -> Result<(), RequestFailure>,
 ) -> Result<Result<CapturePipelineSummary, RuntimeHostError>, RequestFailure> {
     match summary {
         Ok(summary) => Ok(Ok(summary)),
@@ -1952,6 +2117,10 @@ fn summary_unless_capacity_refused(
                 && !failure.error.is_fatal()
                 && failure.error.code() == SharedCode::CapacityAdmissionRefused.as_str() =>
         {
+            Ok(Err(*failure.error))
+        }
+        Err(failure) if is_run_breach(&failure) => {
+            warn(&failure.error)?;
             Ok(Err(*failure.error))
         }
         Err(failure) => Err(failure),
@@ -2133,10 +2302,11 @@ pub(super) struct RuntimeContainedTask<'a> {
     pub(super) diagnostic_step: Option<task_diagnostic::DiagnosticStep>,
     pub(super) diagnostic_physical: Option<ActionId>,
     /// Workflow #308: a `run_ending` select record that could not be written. Its failure is
-    /// recorded in the ledger when it happens; this keeps whether it poisons the runtime, and
-    /// the failure itself when the ledger refused that record too, for the run to join to its
-    /// own failure.
-    unwritten_selection_record: Option<(bool, Option<RuntimeHostError>)>,
+    /// recorded in the ledger when it happens; this keeps that failure when it poisons the runtime
+    /// (RUN-SCOPE fix round 1, U4: the failure itself, so that a run whose kernel returned no
+    /// failure stops the Runtime with the record's own code), and the failure when the ledger
+    /// refused that record too, for the run to join to its own failure.
+    unwritten_selection_record: Option<(Option<RuntimeHostError>, Option<RuntimeHostError>)>,
     /// Workflow #384 D2-S4 (D2 model §3.4): a fact refresh run's requested key set: the run reads
     /// only those keys' marks and runs only the segments that reach them. `None` reads every mark.
     reading_keys: Option<BTreeSet<String>>,
@@ -2153,6 +2323,16 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// store for the tap `store_input` hands on, else the assigned application. The input takes
     /// it first, so it holds for that one input only.
     next_input_foreground: InputForeground,
+    /// RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P2): the run's first breach of its
+    /// own account ([`run_breach`]), once one was met; every later request of the run's kernel
+    /// answers it again, and the run ends with it ([`Self::settle_breach`]).
+    breach: Option<RuntimeHostError>,
+    /// RUN-SCOPE (P4): whether the run's warning of a breach was written; one per run.
+    breach_told: bool,
+    /// RUN-SCOPE fix round 1 (U3): the ledger's refusal of the run's breach warning, a failure of
+    /// the Runtime's; once it is met, every later request of the run and the run's end answer it
+    /// before the breach it was refused for ([`Self::breach_gate`], [`Self::settle_breach`]).
+    breach_refusal: Option<RuntimeHostError>,
 }
 
 pub(super) struct EntryRecoveryRuntime<'a, 'host> {
@@ -2162,7 +2342,10 @@ pub(super) struct EntryRecoveryRuntime<'a, 'host> {
 // STORE-FG-2 (review L5): a layer (an entry recovery, prerequisite, navigation or interrupt
 // package) never routes a store step (the kernel asks only a package's own run, and a store update
 // package is never a layer), so this runtime overrides neither `admit_store_foreground` nor
-// `store_input`: its every tap expects the assigned application.
+// `store_input`: its every tap expects the assigned application. RUN-SCOPE (0.12.149; the
+// coordinator's ruling of 12-09, P2): every request of a layer that can fail is the run's own
+// request (`RuntimeContainedTask::within_run`), so the run's breach answers it first and a breach
+// it meets is the run's.
 impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
     type Error = RequestFailure;
 
@@ -2229,15 +2412,18 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
         results: &actingcommand_page_detector::PageBatchResult,
         timing: Option<ContainedTaskEvaluationTiming>,
     ) -> Result<(), Self::Error> {
-        if let Some(timing) = timing {
-            self.inner.task_timing.record_evaluation(
-                timing,
-                self.inner.last_frame_id.map(|id| *id.transport()),
-                self.inner.current_recognition_id.map(|id| *id.transport()),
-            );
-        }
-        self.inner.diagnostic_pages(phase, results)?;
-        self.inner.record_capture_recognition(results)
+        // RUN-SCOPE (0.12.149, P2): a layer's request is the run's own.
+        self.inner.within_run(|run| {
+            if let Some(timing) = timing {
+                run.task_timing.record_evaluation(
+                    timing,
+                    run.last_frame_id.map(|id| *id.transport()),
+                    run.current_recognition_id.map(|id| *id.transport()),
+                );
+            }
+            run.diagnostic_pages(phase, results)?;
+            run.record_capture_recognition(results)
+        })
     }
 
     /// LOAD-3 (Workflow #407, register §1.260): an entry recovery layer's loading records are the
@@ -2255,7 +2441,7 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
 
     /// Workflow #386 SR-1: a cancellation (deadline, client, operator pause) under its own code.
     fn candidate_sampling_checkpoint(&mut self) -> Result<(), Self::Error> {
-        self.inner.ensure_active()
+        self.inner.candidate_sampling_checkpoint()
     }
 
     /// Workflow #386 SR-1 (scheduling model §2.1 item 4): the run's step pacing.
@@ -2300,14 +2486,8 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
         >,
         timing: ContainedTaskEvaluationTiming,
     ) -> Result<(), Self::Error> {
-        self.inner.task_timing.record_evaluation(timing, None, None);
-        // Workflow #411 B1: a value test's agreement frame is an `agreement_sample`.
-        self.inner.diagnostic_guard(
-            Some(target_id),
-            Some(result),
-            ContainedTaskGuardEvaluation::of_sample(result),
-        )?;
-        self.inner.ensure_active()
+        self.inner
+            .record_candidate_evaluation(target_id, result, timing)
     }
 
     /// Workflow #503 LIST-B: as the run's own ([`RuntimeContainedTask`]).
@@ -2341,7 +2521,8 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
         >,
         evaluation: ContainedTaskGuardEvaluation,
     ) -> Result<(), Self::Error> {
-        self.inner.diagnostic_guard(target, result, evaluation)
+        self.inner
+            .record_guard_evaluation(target, result, evaluation)
     }
     fn record_ocr_evaluation(
         &mut self,
@@ -2350,7 +2531,7 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
             actingcommand_recognition_pack::OcrObservationEvaluation,
         >,
     ) -> Result<(), Self::Error> {
-        self.inner.diagnostic_ocr(target, result)
+        self.inner.record_ocr_evaluation(target, result)
     }
 
     fn classify_error(error: &Self::Error) -> ContainedTaskRuntimeErrorClass {
@@ -2433,7 +2614,7 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
         actingcommand_execution_kernel::SharedInterruptVerdict,
         ContainedTaskRunError<Self::Error>,
     > {
-        self.inner.offered_shared_interrupt(frame)
+        self.inner.shared_interrupt(frame)
     }
 
     /// Workflow #463 U1, fix round 2: and recognises them as the run does, handling none.
@@ -2444,7 +2625,7 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
         actingcommand_execution_kernel::SharedInterruptShown<Self::Error>,
         ContainedTaskRunError<Self::Error>,
     > {
-        self.inner.shown_shared_interrupt(frame)
+        self.inner.shared_interrupt_shown(frame)
     }
 
     /// Workflow #357 DB-2: a layer of the run reads the tables the run bound.
@@ -2752,6 +2933,166 @@ pub(super) fn input_send_failure(
 }
 
 impl RuntimeContainedTask<'_> {
+    /// RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P2): every request of the run's
+    /// kernel (its own steps' and its layers', [`EntryRecoveryRuntime`] too) and every record the
+    /// run's layers write ([`Self::append_task`]) first meets the run's breach: once a check of the
+    /// run's own account failed ([`run_breach`]), each later one answers that first failure again,
+    /// before anything is sent to the device, captured or recorded. A kernel that took the failure
+    /// and went on (a linear step's closing decision ends with no classification on a failure that
+    /// is not its bookkeeping's) meets it again at its next request. RUN-SCOPE fix round 1 (U3):
+    /// once the ledger refused the run's breach warning, that refusal, the Runtime's failure,
+    /// answers first, so the breach never covers it.
+    pub(super) fn breach_gate(&self) -> Result<(), RequestFailure> {
+        if let Some(refusal) = &self.breach_refusal {
+            return Err(RequestFailure::poison_without_terminal(refusal.clone()));
+        }
+        match &self.breach {
+            Some(error) => Err(run_breach_failure(error.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// RUN-SCOPE (P2): one request of the run's kernel, `request`: the run's breach answers it
+    /// first ([`Self::breach_gate`]); otherwise it runs, and a breach it meets is kept for the run
+    /// ([`Self::note_breach`]).
+    pub(super) fn within_run<T>(
+        &mut self,
+        request: impl FnOnce(&mut Self) -> Result<T, RequestFailure>,
+    ) -> Result<T, RequestFailure> {
+        self.breach_gate()?;
+        let answer = request(self);
+        self.note_breach(answer)
+    }
+
+    /// RUN-SCOPE (P2, P4): `result`, the answer of one request of the run's kernel. The first
+    /// breach of the run it carries is kept for the run ([`Self::keep_breach`]); a later one, and
+    /// every other answer, passes as it is.
+    pub(super) fn note_breach<T>(
+        &mut self,
+        result: Result<T, RequestFailure>,
+    ) -> Result<T, RequestFailure> {
+        result.map_err(|failure| self.noted(failure))
+    }
+
+    /// RUN-SCOPE (P2, P4): [`Self::note_breach`] of one failure: the failure itself, or the
+    /// ledger's refusal of its warning.
+    fn noted(&mut self, failure: RequestFailure) -> RequestFailure {
+        if !is_run_breach(&failure) {
+            return failure;
+        }
+        match self.keep_breach(&failure.error) {
+            Ok(()) => failure,
+            Err(warning) => warning,
+        }
+    }
+
+    /// RUN-SCOPE (P2): [`Self::within_run`] of a request that answers the kernel's run error (the
+    /// shared interrupt pages): the run's breach answers it first as the kernel takes a failure
+    /// its owner calls nonfatal.
+    fn within_run_kernel<T>(
+        &mut self,
+        request: impl FnOnce(&mut Self) -> Result<T, ContainedTaskRunError<RequestFailure>>,
+    ) -> Result<T, ContainedTaskRunError<RequestFailure>> {
+        self.breach_gate()
+            .map_err(ContainedTaskRunError::NonfatalOperation)?;
+        request(self).map_err(|error| match error {
+            ContainedTaskRunError::Boundary(failure) => {
+                ContainedTaskRunError::Boundary(self.noted(failure))
+            }
+            ContainedTaskRunError::NonfatalOperation(failure) => {
+                ContainedTaskRunError::NonfatalOperation(self.noted(failure))
+            }
+            ContainedTaskRunError::Task(error) => ContainedTaskRunError::Task(error),
+        })
+    }
+
+    /// RUN-SCOPE (P2, P4): keeps `error` as the run's breach when the run has none yet, and tells
+    /// it once (`HostShared::warn_run_breach`); a run that has one already keeps the first. A
+    /// warning the ledger refused is that refusal, which stops the Runtime as any refused record
+    /// does.
+    fn keep_breach(&mut self, error: &RuntimeHostError) -> Result<(), RequestFailure> {
+        if self.breach.is_some() {
+            return Ok(());
+        }
+        self.breach = Some(error.clone());
+        self.tell_breach(error)
+    }
+
+    /// RUN-SCOPE (P4): tells `error`, a breach met by the run, once per run
+    /// (`HostShared::warn_run_breach`); the run's first one is told, a later one is not.
+    /// RUN-SCOPE fix round 1 (U3): a warning the ledger refused is kept as the run's
+    /// `breach_refusal`, which every later request of the run and the run's end answer first.
+    fn tell_breach(&mut self, error: &RuntimeHostError) -> Result<(), RequestFailure> {
+        if std::mem::replace(&mut self.breach_told, true) {
+            return Ok(());
+        }
+        let told = self.host.warn_run_breach(
+            error,
+            self.instance_alias,
+            self.control.request_id,
+            self.links(),
+        );
+        if let Err(refusal) = &told
+            && self.breach_refusal.is_none()
+        {
+            self.breach_refusal = Some(refusal.error.as_ref().clone());
+        }
+        told
+    }
+
+    /// RUN-SCOPE (P2, P3; P5 B5): what the run ends with once its kernel returned `execution`.
+    /// A failure that poisons stays as it is (the ledger, a clock, an identifier: the Runtime's).
+    /// A breach the run's layers returned without a request of the kernel in between is kept as
+    /// the run's, and so is a success the run's `Finalizing` did not announce with its outcome
+    /// (`contained_task_finalizing_state_invalid`; the success terminal is not written yet). Then
+    /// a run that holds a breach ends failed with it, whatever its kernel returned (a success, a
+    /// failure of its own after it took the breach and went on): its terminal is `task.failed`
+    /// with the first breach's code, not severe, and its lease ends as for any failure of a run
+    /// in its course. RUN-SCOPE fix round 1 (U3): a run whose breach warning the ledger refused
+    /// ends with that refusal instead, which stops the Runtime at once, before any terminal.
+    fn settle_breach(
+        &mut self,
+        execution: &mut Result<ContainedTaskOutcome, ContainedTaskRunError<RequestFailure>>,
+    ) {
+        let returned = match &*execution {
+            Err(
+                ContainedTaskRunError::Boundary(failure)
+                | ContainedTaskRunError::NonfatalOperation(failure),
+            ) => {
+                if failure.poison_runtime {
+                    return;
+                }
+                is_run_breach(failure).then(|| failure.error.as_ref().clone())
+            }
+            Ok(outcome) if self.finalizing != Some(outcome.outcome) => Some(
+                RuntimeHostError::request(
+                    HostCode::ContainedTaskFinalizingStateInvalid,
+                    ContractLocation::RunContainedTask,
+                    RuntimeErrorCode::BackendOperationFailed,
+                )
+                .into_run_breach(),
+            ),
+            _ => None,
+        };
+        if let Some(error) = returned
+            && let Err(warning) = self.keep_breach(&error)
+        {
+            *execution = Err(ContainedTaskRunError::Boundary(warning));
+            return;
+        }
+        if let Some(refusal) = &self.breach_refusal {
+            *execution = Err(ContainedTaskRunError::Boundary(
+                RequestFailure::poison_without_terminal(refusal.clone()),
+            ));
+            return;
+        }
+        if let Some(error) = &self.breach {
+            *execution = Err(ContainedTaskRunError::NonfatalOperation(
+                run_breach_failure(error.clone()),
+            ));
+        }
+    }
+
     /// Workflow #428 S168-LB1a (LB1-5b): whether the list `joined`, read whole, is larger than one
     /// observation holds, measured on the record the run's end would publish for it: its instance,
     /// entry task and package, the run, the frame its end check passed on and that frame's capture
@@ -3616,10 +3957,10 @@ impl RuntimeContainedTask<'_> {
             .adjustment_confirmations
             .get(self.joined_adjustment_confirmations)
         {
-            None => Err(resource_reading_poison(
+            None => Err(resource_reading_breach(
                 HostCode::ContainedTaskResourceReadingFrameMissing,
             )),
-            Some((confirmed, _, _)) if *confirmed != captured_at => Err(resource_reading_poison(
+            Some((confirmed, _, _)) if *confirmed != captured_at => Err(resource_reading_breach(
                 HostCode::ContainedTaskResourceReadingFrameMismatch,
             )),
             Some((_, frame_id, _)) => Ok(*frame_id),
@@ -3703,7 +4044,7 @@ impl RuntimeContainedTask<'_> {
                 .get(planned.confirmation)
                 .map(|(_, frame_id, _)| *frame_id)
                 .ok_or_else(|| {
-                    resource_reading_poison(HostCode::ContainedTaskResourceReadingFrameMissing)
+                    resource_reading_breach(HostCode::ContainedTaskResourceReadingFrameMissing)
                 })?;
             let recorded =
                 self.diagnostic_adjustment(frame_id, planned.target_id.as_deref(), planned.outcome);
@@ -3721,10 +4062,10 @@ impl RuntimeContainedTask<'_> {
         captured_at: SystemTime,
     ) -> Result<IssuedFrameId, RequestFailure> {
         match self.reading_frames.get(self.joined_reading_frames) {
-            None => Err(resource_reading_poison(
+            None => Err(resource_reading_breach(
                 HostCode::ContainedTaskResourceReadingFrameMissing,
             )),
-            Some((handed_off, _)) if *handed_off != captured_at => Err(resource_reading_poison(
+            Some((handed_off, _)) if *handed_off != captured_at => Err(resource_reading_breach(
                 HostCode::ContainedTaskResourceReadingFrameMismatch,
             )),
             Some((_, frame_id)) => Ok(*frame_id),
@@ -3754,15 +4095,13 @@ impl RuntimeContainedTask<'_> {
             ),
             // No control asks for a blackout stop or a performance yield before SR-4b and P-k /
             // P-h write them (register S2, P7): a run's control holding one is invalid state.
+            // RUN-SCOPE (0.12.149): the host's state of this run alone, so a breach of the run.
             ContainedTaskCancellationReason::RecoveredAfterRestart
             | ContainedTaskCancellationReason::BlackoutStop
             | ContainedTaskCancellationReason::PerformanceYield => {
-                return Err(RequestFailure::poison_without_terminal(
-                    RuntimeHostError::fatal(
-                        HostCode::ContainedTaskCancellationStateInvalid,
-                        HostLocation::CheckContainedTaskDeadline,
-                        RuntimeErrorCode::RuntimeHalted,
-                    ),
+                return Err(run_breach(
+                    HostCode::ContainedTaskCancellationStateInvalid,
+                    HostLocation::CheckContainedTaskDeadline,
                 ));
             }
         };
@@ -4026,8 +4365,13 @@ impl RuntimeContainedTask<'_> {
                 None,
             )
             .err()
-            .map(|ledger| error.with_related_failure("selection_record_ledger", &ledger));
-        self.unwritten_selection_record = Some((failure.poison_runtime, unrecorded));
+            .map(|ledger| {
+                error
+                    .clone()
+                    .with_related_failure("selection_record_ledger", &ledger)
+            });
+        let poisoned = failure.poison_runtime.then_some(error);
+        self.unwritten_selection_record = Some((poisoned, unrecorded));
     }
 
     fn append_task(
@@ -4036,6 +4380,8 @@ impl RuntimeContainedTask<'_> {
         links: EventLinksDraft,
         payload: TaskPayloadDraft,
     ) -> Result<(), RequestFailure> {
+        // RUN-SCOPE (P2): a run that met a breach records nothing more of its own.
+        self.breach_gate()?;
         self.host
             .append_event(
                 severity,
@@ -4084,21 +4430,30 @@ impl RuntimeContainedTask<'_> {
     /// ACT-2 (Workflow #407, register §1.250): the seed of the run's next drawn gap, from the seed
     /// its action seeds come from and the number of the draw.
     fn action_gap_seed(&mut self) -> Result<u64, RequestFailure> {
-        let run_seed = require_contained_task_sampling_run_seed(self.sampling_run_seed)
-            .map_err(RequestFailure::poison_without_terminal)?;
+        let run_seed = self.run_seed()?;
         let draw = self.action_gap_draws;
         self.action_gap_draws += 1;
         contained_task_sampling_seed(&("action_gap_v1/draw", run_seed, draw))
-            .map_err(RequestFailure::poison_without_terminal)
+            .map_err(|_| sampling_seed_unencoded())
+    }
+
+    /// RUN-SCOPE (0.12.149): the run's own seed, which its preparation set; a run without one is a
+    /// breach of the run ([`run_breach`], `contained_task_sampling_seed_missing`).
+    fn run_seed(&self) -> Result<u64, RequestFailure> {
+        require_contained_task_sampling_run_seed(self.sampling_run_seed).map_err(|_| {
+            run_breach(
+                HostCode::ContainedTaskSamplingSeedMissing,
+                HostLocation::DeriveContainedTaskActionSeed,
+            )
+        })
     }
 
     fn absolute_step_index(&self, step_index: u32) -> Result<u32, RequestFailure> {
         self.layer_step_index(step_index).ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskStepIndexOverflow,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })
     }
 
@@ -4262,32 +4617,33 @@ impl RuntimeContainedTask<'_> {
         failure_code: &'static str,
         detail: Option<&str>,
     ) -> Result<(), RequestFailure> {
+        // RUN-SCOPE (0.12.149; P5 C3, B12): the run already fails with its own code here. A
+        // detail over the bound and a failure diagnostic its run cannot name are breaches of the
+        // run: no diagnostic is written, and the run keeps its own failure (the caller tells the
+        // breach once, `RuntimeContainedTask::keep_breach`).
         let Some(detail) = bounded_post_admission_ocr_failure_detail(failure_code, detail)
-            .map_err(RequestFailure::poison_without_terminal)?
+            .map_err(run_breach_failure)?
         else {
             return Ok(());
         };
         let frame_id = self.last_frame_id.ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskPostAdmissionOcrFailureFrameMissing,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         let event_links = self.links();
         let request_id = event_links.request_id().copied().ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskPostAdmissionOcrFailureRequestMissing,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         let correlation_id = event_links.correlation_id().copied().ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskPostAdmissionOcrFailureCorrelationMissing,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         let diagnostic = RuntimeContainedTaskOcrFailureDiagnostic {
             schema_version: "actingcommand.runtime.post-admission-ocr-failure.v1",
@@ -4304,11 +4660,10 @@ impl RuntimeContainedTask<'_> {
             detail_sha256: format!("{:x}", Sha256::digest(detail.as_bytes())),
         };
         let bytes = serde_json::to_vec(&diagnostic).map_err(|_| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskPostAdmissionOcrFailureEvidenceEncodeFailed,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         #[cfg(test)]
         if self
@@ -4332,22 +4687,18 @@ impl RuntimeContainedTask<'_> {
         observation: PostAdmissionOcrObservation,
     ) -> Result<(), RequestFailure> {
         let frame_id = self.last_frame_id.ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskPostAdmissionOcrFrameMissing,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         if !self.expects_post_admission_ocr
             || self.post_admission_ocr_comparison_recorded
             || frame_index != self.post_admission_ocr_observations
         {
-            return Err(RequestFailure::poison_without_terminal(
-                RuntimeHostError::fatal(
-                    HostCode::ContainedTaskPostAdmissionOcrStateInvalid,
-                    ContractLocation::RunContainedTask,
-                    RuntimeErrorCode::RuntimeHalted,
-                ),
+            return Err(run_breach(
+                HostCode::ContainedTaskPostAdmissionOcrStateInvalid,
+                ContractLocation::RunContainedTask,
             ));
         }
         let frame_artifact = self
@@ -4356,11 +4707,10 @@ impl RuntimeContainedTask<'_> {
             .last()
             .filter(|frame| frame.artifact.frame_id() == Some(frame_id.transport()))
             .ok_or_else(|| {
-                RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                run_breach(
                     HostCode::ContainedTaskPostAdmissionOcrFrameArtifactMissing,
                     ContractLocation::RunContainedTask,
-                    RuntimeErrorCode::RuntimeHalted,
-                ))
+                )
             })?;
         let diagnostic = RuntimeContainedTaskOcrObservationDiagnostic {
             schema_version: "actingcommand.runtime.post-admission-ocr-observation.v1",
@@ -4372,11 +4722,10 @@ impl RuntimeContainedTask<'_> {
             observation: &observation,
         };
         let bytes = serde_json::to_vec(&diagnostic).map_err(|_| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskPostAdmissionOcrEvidenceEncodeFailed,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         self.persist_post_admission_ocr_diagnostic(
             frame_id,
@@ -4388,11 +4737,10 @@ impl RuntimeContainedTask<'_> {
             .post_admission_ocr_observations
             .checked_add(1)
             .ok_or_else(|| {
-                RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                run_breach(
                     HostCode::ContainedTaskPostAdmissionOcrCountOverflow,
                     ContractLocation::RunContainedTask,
-                    RuntimeErrorCode::RuntimeHalted,
-                ))
+                )
             })?;
         Ok(())
     }
@@ -4405,11 +4753,10 @@ impl RuntimeContainedTask<'_> {
         personal: bool,
     ) -> Result<(), RequestFailure> {
         let frame_id = self.last_frame_id.ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskPostAdmissionOcrFrameMissing,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         if !self.expects_post_admission_ocr
             || self.post_admission_ocr_comparison_recorded
@@ -4417,12 +4764,9 @@ impl RuntimeContainedTask<'_> {
             || frames_collected != self.post_admission_ocr_observations
             || outcome_key.trim().is_empty()
         {
-            return Err(RequestFailure::poison_without_terminal(
-                RuntimeHostError::fatal(
-                    HostCode::ContainedTaskPostAdmissionOcrComparisonInvalid,
-                    ContractLocation::RunContainedTask,
-                    RuntimeErrorCode::RuntimeHalted,
-                ),
+            return Err(run_breach(
+                HostCode::ContainedTaskPostAdmissionOcrComparisonInvalid,
+                ContractLocation::RunContainedTask,
             ));
         }
         let diagnostic = RuntimeContainedTaskOcrComparisonDiagnostic {
@@ -4433,11 +4777,10 @@ impl RuntimeContainedTask<'_> {
             report: &report,
         };
         let bytes = serde_json::to_vec(&diagnostic).map_err(|_| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskPostAdmissionOcrEvidenceEncodeFailed,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })?;
         self.persist_post_admission_ocr_diagnostic(
             frame_id,
@@ -4695,12 +5038,16 @@ fn bounded_post_admission_ocr_failure_detail<'a>(
     let Some(detail) = detail else {
         return Ok(None);
     };
+    // RUN-SCOPE (0.12.149; P5 C3): a detail over the bound is a breach of the run whose failure
+    // it details, which already fails: its diagnostic is not written (the code stays on the run's
+    // terminal, the detail is dropped), and the run ends with its own failure.
     if detail.len() > MAX_CONTAINED_TASK_OCR_FAILURE_DETAIL_BYTES {
-        return Err(RuntimeHostError::fatal(
+        return Err(RuntimeHostError::request(
             HostCode::ContainedTaskPostAdmissionOcrFailureDetailTooLarge,
             HostLocation::PersistContainedTaskPostAdmissionOcrFailure,
-            RuntimeErrorCode::RuntimeHalted,
-        ));
+            RuntimeErrorCode::BackendOperationFailed,
+        )
+        .into_run_breach());
     }
     Ok(Some(detail))
 }
@@ -4737,15 +5084,15 @@ fn post_admission_ocr_failure_detail_gate_is_exact_and_bounded() {
         error.code(),
         "contained_task_post_admission_ocr_failure_detail_too_large"
     );
-    assert!(error.is_fatal());
+    // RUN-SCOPE (0.12.149; P5 C3): a breach of the run, not the Runtime's fatal.
+    assert!(!error.is_fatal());
+    assert!(error.is_run_breach());
 }
 
+/// RUN-SCOPE (0.12.149): the run's stability records out of order, a breach of the run
+/// ([`run_breach`]).
 fn contained_task_stability_failure(code: impl Into<Code>) -> RequestFailure {
-    RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
-        code,
-        HostLocation::RecordContainedTaskStability,
-        RuntimeErrorCode::RuntimeHalted,
-    ))
+    run_breach(code, HostLocation::RecordContainedTaskStability)
 }
 
 fn contained_task_stability_current_frame(
@@ -4778,7 +5125,9 @@ fn contained_task_stability_frame_identity_failures_are_typed_and_closed() {
     ] {
         let failure = contained_task_stability_current_frame(previous, current)
             .expect_err("invalid formal frame binding must fail closed");
-        assert!(failure.poison_runtime);
+        // RUN-SCOPE (0.12.149): a breach of the run, which poisons nothing.
+        assert!(!failure.poison_runtime);
+        assert!(is_run_breach(&failure));
         assert_eq!(failure.error.code(), expected_code);
     }
 }
@@ -4835,7 +5184,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// Workflow #386 SR-1: a cancellation (deadline, client, operator pause) under its own code;
     /// a run never loses its permission while it holds its lease (scheduling model §2.2).
     fn candidate_sampling_checkpoint(&mut self) -> Result<(), Self::Error> {
-        self.ensure_active()
+        self.within_run(|run| run.ensure_active())
     }
 
     /// Workflow #386 SR-1 (scheduling model §2.1 item 4): the configured base of observe-only
@@ -4859,6 +5208,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// LOAD-3 (Workflow #407, register §1.260): and the instance's `execution.loading.mode` in
     /// effect.
     fn step_pacing(&mut self) -> Result<StepPacing, Self::Error> {
+        self.breach_gate()?;
         let retries = self
             .host
             .sample_timeout_retries()
@@ -4916,20 +5266,22 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// A drawn one comes from the run's seed and the number of the draw, and goes to the run's
     /// diagnostics; the kernel asks once per step.
     fn step_action_gap(&mut self) -> Result<std::time::Duration, Self::Error> {
-        let action_gap = self
-            .host
-            .action_gap(self.instance_alias)
-            .map_err(RequestFailure::poison_without_terminal)?;
-        let seed = if action_gap.draws() {
-            self.action_gap_seed()?
-        } else {
-            0
-        };
-        let gap_ms = action_gap.gap_ms(seed);
-        if action_gap.draws() {
-            self.diagnostic_action_gap(crate::performance::action_gap_drawn(gap_ms))?;
-        }
-        Ok(std::time::Duration::from_millis(gap_ms))
+        self.within_run(|run| {
+            let action_gap = run
+                .host
+                .action_gap(run.instance_alias)
+                .map_err(RequestFailure::poison_without_terminal)?;
+            let seed = if action_gap.draws() {
+                run.action_gap_seed()?
+            } else {
+                0
+            };
+            let gap_ms = action_gap.gap_ms(seed);
+            if action_gap.draws() {
+                run.diagnostic_action_gap(crate::performance::action_gap_drawn(gap_ms))?;
+            }
+            Ok(std::time::Duration::from_millis(gap_ms))
+        })
     }
 
     /// ACT-1 (§1.6): the Runtime's holds.
@@ -4938,6 +5290,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         package_id: &str,
         operation_label: &str,
     ) -> Result<bool, Self::Error> {
+        self.breach_gate()?;
         let now = self.monotonic_now();
         self.host
             .settled_path_held(package_id, operation_label, now)
@@ -4951,6 +5304,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         package_id: &str,
         operation_label: &str,
     ) -> Result<(), Self::Error> {
+        self.breach_gate()?;
         let action_gap = self
             .host
             .action_gap(self.instance_alias)
@@ -4992,7 +5346,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         actingcommand_execution_kernel::SharedInterruptVerdict,
         ContainedTaskRunError<Self::Error>,
     > {
-        self.offered_shared_interrupt(frame)
+        self.within_run_kernel(|run| run.offered_shared_interrupt(frame))
     }
 
     /// Workflow #463 U1, fix round 2 (rule 3): the run's shared interrupt pages recognised on
@@ -5005,7 +5359,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         actingcommand_execution_kernel::SharedInterruptShown<Self::Error>,
         ContainedTaskRunError<Self::Error>,
     > {
-        self.shown_shared_interrupt(frame)
+        self.within_run_kernel(|run| run.shown_shared_interrupt(frame))
     }
 
     /// Workflow #463 U1, fix round 2 (rule 5): a startup package's or a ladder rung's run.
@@ -5027,20 +5381,20 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
 
     /// Workflow #506 S1: a loop's end, a row of the task diagnostic on the frame captured last.
     fn record_loop_exit(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
-        self.diagnostic_loop_exit(outcome)
+        self.within_run(|run| run.diagnostic_loop_exit(outcome))
     }
 
     /// Workflow #506 S2, fix round 1 (ruling 2): what a loop's round judged by, a row of the task
     /// diagnostic on the frame captured last, the one the readings were judged on, written as a
     /// loop's end is and at once.
     fn record_loop_round(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
-        self.diagnostic_loop_round(outcome)
+        self.within_run(|run| run.diagnostic_loop_round(outcome))
     }
 
     /// Workflow #482 K1-S1: what a select step that passes over passed over, a row of the task
     /// diagnostic on the frame captured last, written once its decision is recorded.
     fn record_select_passed_over(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
-        self.diagnostic_select_passed_over(outcome)
+        self.within_run(|run| run.diagnostic_select_passed_over(outcome))
     }
 
     /// Workflow #482 6b: the list the step recorded last whole and this host did not keep, its
@@ -5080,9 +5434,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// Workflow #463 U1, fix round 3 (item 3): a failure that poisons the Runtime (a record that
     /// cannot be written, a clock or identifier read the Runtime's own bookkeeping needs) is the
     /// one error a linear step's closing decision passes on; a capture, recognition or device
-    /// failure that does not poison it ends the decision with no classification.
+    /// failure that does not poison it ends the decision with no classification. RUN-SCOPE
+    /// (0.12.149): so is a breach of the run's own account, which ends the run wherever it is met.
     fn is_bookkeeping_failure(error: &Self::Error) -> bool {
-        error.poison_runtime
+        error.poison_runtime || is_run_breach(error)
     }
 
     fn record_candidate_evaluation(
@@ -5093,14 +5448,16 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         >,
         timing: ContainedTaskEvaluationTiming,
     ) -> Result<(), Self::Error> {
-        self.task_timing.record_evaluation(timing, None, None);
-        // Workflow #411 B1: a value test's agreement frame is an `agreement_sample`.
-        self.diagnostic_guard(
-            Some(target_id),
-            Some(result),
-            ContainedTaskGuardEvaluation::of_sample(result),
-        )?;
-        self.ensure_active()
+        self.within_run(|run| {
+            run.task_timing.record_evaluation(timing, None, None);
+            // Workflow #411 B1: a value test's agreement frame is an `agreement_sample`.
+            run.diagnostic_guard(
+                Some(target_id),
+                Some(result),
+                ContainedTaskGuardEvaluation::of_sample(result),
+            )?;
+            run.ensure_active()
+        })
     }
 
     /// Workflow #503 LIST-B: a layout pool's template evaluations on one projection, one
@@ -5110,8 +5467,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         _feature: &str,
         timing: ContainedTaskEvaluationTiming,
     ) -> Result<(), Self::Error> {
-        self.task_timing.record_evaluation(timing, None, None);
-        self.ensure_active()
+        self.within_run(|run| {
+            run.task_timing.record_evaluation(timing, None, None);
+            run.ensure_active()
+        })
     }
 
     /// ACT-4 (Workflow #407, register §1.254): a final-state target's evaluation, on the frame it
@@ -5125,16 +5484,18 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         >,
         timing: ContainedTaskEvaluationTiming,
     ) -> Result<(), Self::Error> {
-        self.task_timing.record_evaluation(
-            timing,
-            self.last_frame_id.map(|id| *id.transport()),
-            None,
-        );
-        self.diagnostic_guard(
-            Some(target_id),
-            Some(result),
-            ContainedTaskGuardEvaluation::ExpectAfter,
-        )
+        self.within_run(|run| {
+            run.task_timing.record_evaluation(
+                timing,
+                run.last_frame_id.map(|id| *id.transport()),
+                None,
+            );
+            run.diagnostic_guard(
+                Some(target_id),
+                Some(result),
+                ContainedTaskGuardEvaluation::ExpectAfter,
+            )
+        })
     }
 
     fn update_run_progress(&mut self, executed_steps: u32) {
@@ -5174,15 +5535,17 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         results: &actingcommand_page_detector::PageBatchResult,
         timing: Option<ContainedTaskEvaluationTiming>,
     ) -> Result<(), Self::Error> {
-        if let Some(timing) = timing {
-            self.task_timing.record_evaluation(
-                timing,
-                self.last_frame_id.map(|id| *id.transport()),
-                self.current_recognition_id.map(|id| *id.transport()),
-            );
-        }
-        self.diagnostic_pages(phase, results)?;
-        self.record_capture_recognition(results)
+        self.within_run(|run| {
+            if let Some(timing) = timing {
+                run.task_timing.record_evaluation(
+                    timing,
+                    run.last_frame_id.map(|id| *id.transport()),
+                    run.current_recognition_id.map(|id| *id.transport()),
+                );
+            }
+            run.diagnostic_pages(phase, results)?;
+            run.record_capture_recognition(results)
+        })
     }
 
     /// LOAD-3 (Workflow #407, register §1.260): a frame's evaluation of the wait's loading pages is
@@ -5192,19 +5555,19 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         &mut self,
         record: actingcommand_execution_kernel::LoadingRecord<'_>,
     ) -> Result<(), Self::Error> {
-        match record {
+        self.within_run(|run| match record {
             actingcommand_execution_kernel::LoadingRecord::Evaluated { results, timing } => {
-                self.task_timing.record_evaluation(
+                run.task_timing.record_evaluation(
                     timing,
-                    self.last_frame_id.map(|id| *id.transport()),
+                    run.last_frame_id.map(|id| *id.transport()),
                     None,
                 );
-                self.diagnostic_pages(task_diagnostic::LOADING_PHASE, results)
+                run.diagnostic_pages(task_diagnostic::LOADING_PHASE, results)
             }
             actingcommand_execution_kernel::LoadingRecord::Event(event) => {
-                self.diagnostic_loading(event)
+                run.diagnostic_loading(event)
             }
-        }
+        })
     }
     fn record_guard_evaluation(
         &mut self,
@@ -5216,7 +5579,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         >,
         evaluation: ContainedTaskGuardEvaluation,
     ) -> Result<(), Self::Error> {
-        self.diagnostic_guard(target, result, evaluation)
+        self.within_run(|run| run.diagnostic_guard(target, result, evaluation))
     }
     fn record_ocr_evaluation(
         &mut self,
@@ -5225,12 +5588,13 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             actingcommand_recognition_pack::OcrObservationEvaluation,
         >,
     ) -> Result<(), Self::Error> {
-        self.diagnostic_ocr(target, result)
+        self.within_run(|run| run.diagnostic_ocr(target, result))
     }
 
     /// Workflow #384 D2-S2 (model §3.5): the configured join timeout
     /// (`scheduling.fact_refresh.recognition_join_timeout_ms`), read when the run joins.
     fn reading_join_timeout(&mut self) -> Result<Option<std::time::Duration>, Self::Error> {
+        self.breach_gate()?;
         self.host
             .recognition_join_timeout()
             .map(Some)
@@ -5247,11 +5611,13 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             actingcommand_recognition_pack::OcrObservationEvaluation,
         >,
     ) -> Result<(), Self::Error> {
-        let frame_id = self.joined_reading_frame(captured_at)?;
-        self.diagnostic_frame = Some(frame_id);
-        let recorded = self.diagnostic_ocr(target_id, result);
-        self.diagnostic_frame = None;
-        recorded
+        self.within_run(|run| {
+            let frame_id = run.joined_reading_frame(captured_at)?;
+            run.diagnostic_frame = Some(frame_id);
+            let recorded = run.diagnostic_ocr(target_id, result);
+            run.diagnostic_frame = None;
+            recorded
+        })
     }
 
     /// Workflow #506 S5: a joined reading's check (a target of its mark's `when_seen`),
@@ -5264,11 +5630,13 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             actingcommand_recognition_pack::TargetEvaluation,
         >,
     ) -> Result<(), Self::Error> {
-        let frame_id = self.joined_reading_frame(captured_at)?;
-        self.diagnostic_frame = Some(frame_id);
-        let recorded = self.diagnostic_reading_check(target_id, result);
-        self.diagnostic_frame = None;
-        recorded
+        self.within_run(|run| {
+            let frame_id = run.joined_reading_frame(captured_at)?;
+            run.diagnostic_frame = Some(frame_id);
+            let recorded = run.diagnostic_reading_check(target_id, result);
+            run.diagnostic_frame = None;
+            recorded
+        })
     }
 
     /// Workflow #384 D2-S3: a joined adjustment amount's evaluation, recorded against the frame
@@ -5281,11 +5649,13 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             actingcommand_recognition_pack::OcrObservationEvaluation,
         >,
     ) -> Result<(), Self::Error> {
-        let frame_id = self.joined_adjustment_frame(captured_at)?;
-        self.diagnostic_frame = Some(frame_id);
-        let recorded = self.diagnostic_ocr(target_id, result);
-        self.diagnostic_frame = None;
-        recorded
+        self.within_run(|run| {
+            let frame_id = run.joined_adjustment_frame(captured_at)?;
+            run.diagnostic_frame = Some(frame_id);
+            let recorded = run.diagnostic_ocr(target_id, result);
+            run.diagnostic_frame = None;
+            recorded
+        })
     }
 
     fn classify_error(error: &Self::Error) -> ContainedTaskRuntimeErrorClass {
@@ -5301,7 +5671,102 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         saw_no_picture(error)
     }
 
+    // RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P2): each request below is the run's
+    // own (`RuntimeContainedTask::within_run`): the run's breach answers it before it captures,
+    // sends an input or records anything, and a breach it meets is kept for the run.
+
     fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
+        self.within_run(Self::capture_frame)
+    }
+
+    fn action_seed(
+        &mut self,
+        step_index: u32,
+        operation_label: &str,
+    ) -> Result<Option<u64>, Self::Error> {
+        self.within_run(|run| run.step_seed(step_index, operation_label))
+    }
+
+    fn touch_sampling(
+        &mut self,
+    ) -> Result<Option<actingcommand_execution_kernel::TouchSampling>, Self::Error> {
+        self.within_run(Self::touch_keys)
+    }
+
+    fn choose_touch_candidate(
+        &mut self,
+        region: &actingcommand_contract::InputSamplingRegion,
+        candidates: &[(i32, i32)],
+    ) -> Result<usize, Self::Error> {
+        self.within_run(|run| run.touch_candidate(region, candidates))
+    }
+
+    fn selection_state(
+        &mut self,
+        request: actingcommand_execution_kernel::SelectionStateRequest,
+    ) -> Result<actingcommand_execution_kernel::SelectionState, Self::Error> {
+        self.within_run(|run| run.selection_snapshot(request))
+    }
+
+    fn committed_input_frame(
+        &mut self,
+        reference: actingcommand_contract::InputFrameReference,
+    ) -> Result<Option<InputFrameContext>, Self::Error> {
+        self.within_run(|run| run.resolve_input_frame(reference))
+    }
+
+    fn admit_store_foreground(&mut self, store_application_id: &str) -> Result<(), Self::Error> {
+        self.within_run(|run| run.admit_store(store_application_id))
+    }
+
+    fn store_input(
+        &mut self,
+        action: InputAction,
+        frame: Option<InputFrameContext>,
+        store_application_id: &str,
+    ) -> Result<(), Self::Error> {
+        self.within_run(|run| run.store_tap(action, frame, store_application_id))
+    }
+
+    fn input(
+        &mut self,
+        action: InputAction,
+        frame: Option<InputFrameContext>,
+    ) -> Result<(), Self::Error> {
+        self.within_run(|run| run.send_input(action, frame))
+    }
+
+    /// The `application` effect of a task step (slice #316-B3): the host's own application
+    /// lifecycle path under the run's lease, with the task and run ids on every
+    /// `application.*` event. A fixture run has no assigned application and reports
+    /// `Unsupported`, which the interpreter turns into the typed task failure.
+    fn supports_application_effect(&self) -> bool {
+        self.execution_provenance == ExecutionBackendProvenance::PhysicalDevice
+    }
+
+    fn control_application(
+        &mut self,
+        action: ApplicationLifecycleAction,
+    ) -> Result<actingcommand_execution_kernel::ApplicationEffectSupport, Self::Error> {
+        self.within_run(|run| run.application_effect(action))
+    }
+
+    fn key_input_support(
+        &mut self,
+        key: actingcommand_execution_kernel::StepKey,
+    ) -> Result<actingcommand_execution_kernel::KeyInputSupport, Self::Error> {
+        self.within_run(|run| run.key_support(key))
+    }
+
+    fn record(&mut self, trace: ContainedTaskTrace) -> Result<(), Self::Error> {
+        self.within_run(|run| run.record_trace(trace))
+    }
+}
+
+// RUN-SCOPE (0.12.149): the bodies of the run's requests above, each reached only through its
+// request (`RuntimeContainedTask::within_run`).
+impl RuntimeContainedTask<'_> {
+    fn capture_frame(&mut self) -> Result<ObservedFrame, RequestFailure> {
         use actingcommand_contract::TaskTimingBoundary as Boundary;
         self.kernel_clock_read()?;
         let capture_started = self
@@ -5785,13 +6250,12 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         result
     }
 
-    fn action_seed(
+    fn step_seed(
         &mut self,
         step_index: u32,
         operation_label: &str,
-    ) -> Result<Option<u64>, Self::Error> {
-        let run_seed = require_contained_task_sampling_run_seed(self.sampling_run_seed)
-            .map_err(RequestFailure::poison_without_terminal)?;
+    ) -> Result<Option<u64>, RequestFailure> {
+        let run_seed = self.run_seed()?;
         self.ensure_active()?;
         let step_index = self.absolute_step_index(step_index)?;
         let action_id =
@@ -5801,7 +6265,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             run_seed,
             action_id.transport(),
         ))
-        .map_err(RequestFailure::poison_without_terminal)?;
+        .map_err(|_| sampling_seed_unencoded())?;
         // Tests only: the seed the test names (the n-th asked from its injection on) counts as
         // handed out already in this run, as a kernel that asked for it twice would leave it.
         #[cfg(test)]
@@ -5819,23 +6283,14 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         // so only this run ends, before that input is sent: `contained_task_sampling_seed_reused`,
         // not severe, its failure terminal written and its lease ended as for any failure of a run
         // in its course (a run capture's refusal of a device system without its backend fails a
-        // run alike). The Runtime, its other instances and later runs go on.
+        // run alike). The Runtime, its other instances and later runs go on. RUN-SCOPE
+        // (0.12.149): the first breach of a run so ([`run_breach`]); every check of the run's own
+        // account ends the run alike.
         if !self.used_action_seeds.insert(action_seed) {
-            let reused = RuntimeHostError::request(
+            return Err(run_breach(
                 HostCode::ContainedTaskSamplingSeedReused,
                 HostLocation::DeriveContainedTaskActionSeed,
-                RuntimeErrorCode::BackendOperationFailed,
-            );
-            return Err(RequestFailure {
-                state: RuntimeReceiptState::Failed,
-                terminal: None,
-                poison_runtime: false,
-                task_failure: Some(TaskFailureEvidence {
-                    outcome: reused.outcome(),
-                    severe: false,
-                }),
-                error: Box::new(reused),
-            });
+            ));
         }
         Ok(Some(action_seed))
     }
@@ -5843,9 +6298,9 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// Workflow #406 T12 (plan Q13, Q14): the `touch.sampling` keys in effect, read at each
     /// step. The Runtime always has them, so every seeded box point of its runs is a
     /// centre-hotspot draw.
-    fn touch_sampling(
+    fn touch_keys(
         &mut self,
-    ) -> Result<Option<actingcommand_execution_kernel::TouchSampling>, Self::Error> {
+    ) -> Result<Option<actingcommand_execution_kernel::TouchSampling>, RequestFailure> {
         let touch = self
             .host
             .touch_config()
@@ -5859,11 +6314,11 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
 
     /// Workflow #406 T12 (plan Q15, Q16): the run's instance's landing history chooses where the
     /// press lands and records it, within the `touch.history` keys in effect.
-    fn choose_touch_candidate(
+    fn touch_candidate(
         &mut self,
         region: &actingcommand_contract::InputSamplingRegion,
         candidates: &[(i32, i32)],
-    ) -> Result<usize, Self::Error> {
+    ) -> Result<usize, RequestFailure> {
         self.host
             .choose_touch_candidate(self.instance_alias, region, candidates)
             .map_err(RequestFailure::poison_without_terminal)
@@ -5874,10 +6329,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// identity, or of the package's `control.json` when none is configured; the interpreter
     /// refuses a context that differs from the package's. The policy inputs are read and
     /// released before the fact write gate is taken; no policy lock is held.
-    fn selection_state(
+    fn selection_snapshot(
         &mut self,
         _request: actingcommand_execution_kernel::SelectionStateRequest,
-    ) -> Result<actingcommand_execution_kernel::SelectionState, Self::Error> {
+    ) -> Result<actingcommand_execution_kernel::SelectionState, RequestFailure> {
         self.ensure_active()?;
         let configured = {
             let inputs = lock(&self.host.policy_inputs, HostLocation::ReadSelectionState)?;
@@ -5913,10 +6368,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         })
     }
 
-    fn committed_input_frame(
+    fn resolve_input_frame(
         &mut self,
         reference: actingcommand_contract::InputFrameReference,
-    ) -> Result<Option<InputFrameContext>, Self::Error> {
+    ) -> Result<Option<InputFrameContext>, RequestFailure> {
         self.host
             .execution()?
             .resolve_input_frame(self.instance_alias, reference)
@@ -5936,7 +6391,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// own run, before any capture or input: its store must be in
     /// `store_foreground.allowed_application_ids` (`application_store_not_allowed`). This runtime
     /// overrides `store_input` too, which checks the list again at the gate.
-    fn admit_store_foreground(&mut self, store_application_id: &str) -> Result<(), Self::Error> {
+    fn admit_store(&mut self, store_application_id: &str) -> Result<(), RequestFailure> {
         self.host.admit_store_foreground(
             self.control.instance_id,
             self.instance_alias,
@@ -5947,21 +6402,21 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// STORE-FG-2 (design-store-fg §2.7): a declared store step's tap is this run's input with
     /// the store as the application the foreground gate expects (for a plain `Tap` only, and
     /// only while the allowlist names it); everything else of the input is as for any input.
-    fn store_input(
+    fn store_tap(
         &mut self,
         action: InputAction,
         frame: Option<InputFrameContext>,
         store_application_id: &str,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<(), RequestFailure> {
         self.next_input_foreground = InputForeground::Store(store_application_id.to_owned());
-        self.input(action, frame)
+        self.send_input(action, frame)
     }
 
-    fn input(
+    fn send_input(
         &mut self,
         action: InputAction,
         frame: Option<InputFrameContext>,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<(), RequestFailure> {
         // STORE-FG-2: what this input expects in front, taken first so that every later input
         // expects the assigned application again, whatever this one's result.
         let foreground = std::mem::take(&mut self.next_input_foreground);
@@ -6028,12 +6483,9 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 }
                 Ok(())
             } else {
-                Err(RequestFailure::poison_without_terminal(
-                    RuntimeHostError::fatal(
-                        HostCode::ContainedTaskInputResultInvalid,
-                        ContractLocation::RunContainedTask,
-                        RuntimeErrorCode::RuntimeHalted,
-                    ),
+                Err(run_breach(
+                    HostCode::ContainedTaskInputResultInvalid,
+                    ContractLocation::RunContainedTask,
                 ))
             }
         })();
@@ -6042,18 +6494,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         result
     }
 
-    /// The `application` effect of a task step (slice #316-B3): the host's own application
-    /// lifecycle path under the run's lease, with the task and run ids on every
-    /// `application.*` event. A fixture run has no assigned application and reports
-    /// `Unsupported`, which the interpreter turns into the typed task failure.
-    fn supports_application_effect(&self) -> bool {
-        self.execution_provenance == ExecutionBackendProvenance::PhysicalDevice
-    }
-
-    fn control_application(
+    fn application_effect(
         &mut self,
         action: ApplicationLifecycleAction,
-    ) -> Result<actingcommand_execution_kernel::ApplicationEffectSupport, Self::Error> {
+    ) -> Result<actingcommand_execution_kernel::ApplicationEffectSupport, RequestFailure> {
         use actingcommand_execution_kernel::ApplicationEffectSupport;
         self.ensure_active()?;
         if !self.supports_application_effect() {
@@ -6093,10 +6537,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// where it says it does or where the provider declares no table (a fixture), whose input path
     /// still answers for every key it is sent. The table has one row for every key, so `_key`
     /// decides nothing here.
-    fn key_input_support(
+    fn key_support(
         &mut self,
         _key: actingcommand_execution_kernel::StepKey,
-    ) -> Result<actingcommand_execution_kernel::KeyInputSupport, Self::Error> {
+    ) -> Result<actingcommand_execution_kernel::KeyInputSupport, RequestFailure> {
         use actingcommand_contract::{EmulatorCapability, EmulatorCapabilityImplementation};
         use actingcommand_execution_kernel::KeyInputSupport;
         self.ensure_active()?;
@@ -6115,14 +6559,39 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         })
     }
 
-    fn record(&mut self, mut trace: ContainedTaskTrace) -> Result<(), Self::Error> {
+    fn record_trace(&mut self, mut trace: ContainedTaskTrace) -> Result<(), RequestFailure> {
         self.kernel_clock_read()?;
         // Workflow #308: the interpreter does not return a `run_ending` select record's failure
         // (it returns the run-ending capture error); it is recorded as it happens.
-        if let ContainedTaskTrace::SelectionEvaluated { run_ending, .. } = &mut trace
+        if let ContainedTaskTrace::SelectionEvaluated {
+            run_ending,
+            selection,
+            ..
+        } = &mut trace
             && std::mem::take(run_ending)
         {
-            let recorded = self.record(trace);
+            // RUN-SCOPE (0.12.149; P5 A2): a run-ending record that its own check refuses (too
+            // large, or not well formed) is not written. The run already ends with its own failure,
+            // which it keeps: the refusal is no breach the run ends with, only told once
+            // (`contained_task_breach_contained` with the check's code). A warning the ledger
+            // refused joins the run's failure as a refused select record does.
+            if let Err(error) = selection.validate_for_append() {
+                let refused = RuntimeHostError::request(
+                    error.code(),
+                    HostLocation::RecordContainedTaskSelection,
+                    RuntimeErrorCode::BackendOperationFailed,
+                );
+                if let Err(warning) = self.tell_breach(&refused) {
+                    self.record_unwritten_selection(&warning);
+                    return Err(warning);
+                }
+                return Err(RequestFailure::request(
+                    refused,
+                    RuntimeReceiptState::Failed,
+                    None,
+                ));
+            }
+            let recorded = self.record_trace(trace);
             if let Err(failure) = &recorded {
                 self.record_unwritten_selection(failure);
             }
@@ -6224,11 +6693,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 );
                 let result = (|| {
                     let frame_id = self.last_frame_id.ok_or_else(|| {
-                        RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                        run_breach(
                             HostCode::ContainedTaskFrameIdentityMissing,
                             ContractLocation::RunContainedTask,
-                            RuntimeErrorCode::RuntimeHalted,
-                        ))
+                        )
                     })?;
                     let input_action_id = self.last_capture_input_action_id.take();
                     let capture_acquire_us = self.last_capture_acquire_us.take();
@@ -6305,22 +6773,18 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 );
                 let result = (|| {
                     if self.current_recognition_id.is_some() {
-                        return Err(RequestFailure::poison_without_terminal(
-                            RuntimeHostError::fatal(
-                                HostCode::ContainedTaskRecognitionStateInvalid,
-                                ContractLocation::RunContainedTask,
-                                RuntimeErrorCode::RuntimeHalted,
-                            ),
+                        return Err(run_breach(
+                            HostCode::ContainedTaskRecognitionStateInvalid,
+                            ContractLocation::RunContainedTask,
                         ));
                     }
                     self.capture_evidence
                         .pin_last(PinnedFrameReason::RecognitionEvidence)?;
                     let frame_id = self.last_frame_id.ok_or_else(|| {
-                        RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                        run_breach(
                             HostCode::ContainedTaskFrameIdentityMissing,
                             ContractLocation::RunContainedTask,
-                            RuntimeErrorCode::RuntimeHalted,
-                        ))
+                        )
                     })?;
                     let recognition_id =
                         self.host
@@ -6403,18 +6867,16 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 let budget_before = self.task_timing.budget_at(started);
                 let result = (|| {
                     let frame_id = self.last_frame_id.ok_or_else(|| {
-                        RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                        run_breach(
                             HostCode::ContainedTaskFrameIdentityMissing,
                             ContractLocation::RunContainedTask,
-                            RuntimeErrorCode::RuntimeHalted,
-                        ))
+                        )
                     })?;
                     let recognition_id = self.current_recognition_id.ok_or_else(|| {
-                        RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                        run_breach(
                             HostCode::ContainedTaskRecognitionIdentityMissing,
                             ContractLocation::RunContainedTask,
-                            RuntimeErrorCode::RuntimeHalted,
-                        ))
+                        )
                     })?;
                     let links = self
                         .links()
@@ -6512,18 +6974,16 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             // recognition, as its completion would.
             ContainedTaskTrace::RecognitionAbandoned { outcome } => {
                 let frame_id = self.last_frame_id.ok_or_else(|| {
-                    RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                    run_breach(
                         HostCode::ContainedTaskFrameIdentityMissing,
                         ContractLocation::RunContainedTask,
-                        RuntimeErrorCode::RuntimeHalted,
-                    ))
+                    )
                 })?;
                 let recognition_id = self.current_recognition_id.ok_or_else(|| {
-                    RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                    run_breach(
                         HostCode::ContainedTaskRecognitionIdentityMissing,
                         ContractLocation::RunContainedTask,
-                        RuntimeErrorCode::RuntimeHalted,
-                    ))
+                    )
                 })?;
                 let links = self
                     .links()
@@ -6564,17 +7024,26 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 // Workflow #373 NAV-6: an interrupt layer's steps follow every step so far.
                 self.next_free_step_index =
                     self.next_free_step_index.max(step_index.saturating_add(1));
+                // RUN-SCOPE (0.12.149), tests only: the step the test names finds itself open
+                // already, as a kernel that started it a second time would leave it.
+                #[cfg(test)]
+                if self.host.step_reopen_for_test.try_update(
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                    |left| left.checked_sub(1),
+                ) == Ok(1)
+                {
+                    self.step_actions
+                        .insert(step_index, (action_id, operation_label.clone()));
+                }
                 if self
                     .step_actions
                     .insert(step_index, (action_id, operation_label.clone()))
                     .is_some()
                 {
-                    return Err(RequestFailure::poison_without_terminal(
-                        RuntimeHostError::fatal(
-                            HostCode::ContainedTaskStepIdentityReused,
-                            ContractLocation::RunContainedTask,
-                            RuntimeErrorCode::RuntimeHalted,
-                        ),
+                    return Err(run_breach(
+                        HostCode::ContainedTaskStepIdentityReused,
+                        ContractLocation::RunContainedTask,
                     ));
                 }
                 self.append_task(
@@ -6607,13 +7076,11 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 run_ending: _,
             } => {
                 // The interpreter validates a record it can still fail the task with; a
-                // `run_ending` record reaches this check unvalidated.
+                // `run_ending` record reaches this check unvalidated (and is checked before it
+                // comes here, RUN-SCOPE P5 A2). RUN-SCOPE (0.12.149): any other record that fails
+                // it is a breach of the run ([`run_breach`]).
                 selection.validate_for_append().map_err(|error| {
-                    RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
-                        error.code(),
-                        HostLocation::RecordContainedTaskSelection,
-                        RuntimeErrorCode::RuntimeHalted,
-                    ))
+                    run_breach(error.code(), HostLocation::RecordContainedTaskSelection)
                 })?;
                 let action_id =
                     contained_task_step_action(&self.step_actions, step_index, &operation_label)?;
@@ -6642,23 +7109,19 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 guard: _,
             } => {
                 action.validate().map_err(|_| {
-                    RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                    run_breach(
                         HostCode::ContainedTaskEffectInvalid,
                         ContractLocation::RunContainedTask,
-                        RuntimeErrorCode::RuntimeHalted,
-                    ))
+                    )
                 })?;
                 let action_id =
                     contained_task_step_action(&self.step_actions, step_index, &operation_label)?;
                 let frame_extent = match (&self.geometry_frame, self.last_frame_id) {
                     (Some(frame), Some(frame_id)) => {
                         if frame.frame_id != *frame_id.transport() {
-                            return Err(RequestFailure::poison_without_terminal(
-                                RuntimeHostError::fatal(
-                                    HostCode::ContainedTaskEffectFrameIdentityMismatch,
-                                    ContractLocation::RunContainedTask,
-                                    RuntimeErrorCode::RuntimeHalted,
-                                ),
+                            return Err(run_breach(
+                                HostCode::ContainedTaskEffectFrameIdentityMismatch,
+                                ContractLocation::RunContainedTask,
                             ));
                         }
                         Some(frame.extent)
@@ -6778,11 +7241,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 self.post_input_action_id = None;
                 contained_task_step_action(&self.step_actions, step_index, &operation_label)?;
                 let (action_id, _) = self.step_actions.remove(&step_index).ok_or_else(|| {
-                    RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                    run_breach(
                         HostCode::ContainedTaskStepIdentityMissing,
                         ContractLocation::RunContainedTask,
-                        RuntimeErrorCode::RuntimeHalted,
-                    ))
+                    )
                 })?;
                 let finished_operation = operation_label.clone();
                 let finished = self.host.append_event(
@@ -6857,19 +7319,19 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             // handed off before Finalizing and before the run joins any.
             ContainedTaskTrace::ResourceReadingFrame { captured_at } => {
                 if self.finalizing.is_some() || self.joined_reading_frames != 0 {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingDuplicate,
                     ));
                 }
                 let (Some(frame_id), Some(frame_captured_at)) =
                     (self.last_frame_id, self.last_frame_captured_at)
                 else {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMissing,
                     ));
                 };
                 if frame_captured_at != captured_at {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMismatch,
                     ));
                 }
@@ -6885,7 +7347,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 unresolved,
             } => {
                 if self.finalizing.is_some() {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingDuplicate,
                     ));
                 }
@@ -6916,14 +7378,14 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                     || self.joined_reading_frames != 0
                     || self.joined_adjustment_confirmations != 0
                 {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingDuplicate,
                     ));
                 }
                 let (Some(frame_id), Some(frame_captured_at)) =
                     (self.last_frame_id, self.last_frame_captured_at)
                 else {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMissing,
                     ));
                 };
@@ -6935,7 +7397,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 let Some(step_sequence) =
                     step_sequence.filter(|_| frame_captured_at == captured_at)
                 else {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMismatch,
                     ));
                 };
@@ -6954,7 +7416,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 if self.finalizing.is_some()
                     || self.joined_reading_frames != self.reading_frames.len()
                 {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingDuplicate,
                     ));
                 }
@@ -6982,19 +7444,19 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             // last, before Finalizing; the step's list, when it holds, is observed on it.
             ContainedTaskTrace::ListReadingFrame { captured_at } => {
                 if self.finalizing.is_some() || self.list_end_frame.is_some() {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingDuplicate,
                     ));
                 }
                 let (Some(frame_id), Some(frame_captured_at)) =
                     (self.last_frame_id, self.last_frame_captured_at)
                 else {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMissing,
                     ));
                 };
                 if frame_captured_at != captured_at {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMismatch,
                     ));
                 }
@@ -7011,7 +7473,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 list,
             } => {
                 if self.finalizing.is_some() {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingDuplicate,
                     ));
                 }
@@ -7021,12 +7483,12 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 match list {
                     Ok(list) => {
                         let Some((end_captured_at, frame_id)) = end_frame else {
-                            return Err(resource_reading_poison(
+                            return Err(resource_reading_breach(
                                 HostCode::ContainedTaskResourceReadingFrameMissing,
                             ));
                         };
                         if end_captured_at != captured_at {
-                            return Err(resource_reading_poison(
+                            return Err(resource_reading_breach(
                                 HostCode::ContainedTaskResourceReadingFrameMismatch,
                             ));
                         }
@@ -7067,12 +7529,12 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                         let (Some(frame_id), Some(frame_captured_at)) =
                             (self.last_frame_id, self.last_frame_captured_at)
                         else {
-                            return Err(resource_reading_poison(
+                            return Err(resource_reading_breach(
                                 HostCode::ContainedTaskResourceReadingFrameMissing,
                             ));
                         };
                         if frame_captured_at != captured_at {
-                            return Err(resource_reading_poison(
+                            return Err(resource_reading_breach(
                                 HostCode::ContainedTaskResourceReadingFrameMismatch,
                             ));
                         }
@@ -7124,20 +7586,36 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                         || self.joined_adjustment_confirmations
                             != self.adjustment_confirmations.len()
                         || self.list_end_frame.is_some());
-                if self.finalizing.replace(outcome).is_some()
+                // RUN-SCOPE (0.12.149), tests only: the test's `Finalizing` finds one step of the
+                // run still open, as a kernel that finalized before it finished that step would.
+                #[cfg(test)]
+                if self
+                    .host
+                    .finalizing_open_step_for_test
+                    .swap(false, Ordering::AcqRel)
+                {
+                    let Ok(action_id) = self.host.events.issuer().mint_action_id() else {
+                        panic!("the test's action id");
+                    };
+                    self.step_actions
+                        .insert(u32::MAX, (action_id, "open".to_owned()));
+                }
+                // RUN-SCOPE (0.12.149): a breach of the run ([`run_breach`]). The run's
+                // `Finalizing` is noted only once it passed, so a run that breached here writes
+                // the `Finalizing` its failure terminal needs itself (or keeps the one its first
+                // `Finalizing` wrote).
+                if self.finalizing.is_some()
                     || !self.step_actions.is_empty()
                     || stability_finalization_invalid
                     || post_admission_ocr_finalization_invalid
                     || readings_finalization_invalid
                 {
-                    return Err(RequestFailure::poison_without_terminal(
-                        RuntimeHostError::fatal(
-                            HostCode::ContainedTaskFinalizingStateInvalid,
-                            ContractLocation::RunContainedTask,
-                            RuntimeErrorCode::RuntimeHalted,
-                        ),
+                    return Err(run_breach(
+                        HostCode::ContainedTaskFinalizingStateInvalid,
+                        ContractLocation::RunContainedTask,
                     ));
                 }
+                self.finalizing = Some(outcome);
                 self.append_task(
                     EventSeverity::Info,
                     self.links(),
@@ -7163,11 +7641,10 @@ fn contained_task_step_action(
         .filter(|(_, expected)| expected == operation_label)
         .map(|(action_id, _)| *action_id)
         .ok_or_else(|| {
-            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+            run_breach(
                 HostCode::ContainedTaskStepIdentityMismatch,
                 ContractLocation::RunContainedTask,
-                RuntimeErrorCode::RuntimeHalted,
-            ))
+            )
         })
 }
 
@@ -7391,12 +7868,13 @@ fn contained_task_package_failure(code: impl Into<Code>) -> RequestFailure {
 }
 
 /// Workflow #369 S3a: a host package run's own request did not validate (an invariant).
+/// RUN-SCOPE (0.12.149; H2): the host's state of that run alone, a breach of the run
+/// ([`run_breach`]).
 fn startup_package_request_invalid() -> RequestFailure {
-    RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+    run_breach(
         HostCode::StartupPackageRequestInvalid,
         HostLocation::RunStartupPackage,
-        RuntimeErrorCode::RuntimeHalted,
-    ))
+    )
 }
 
 /// Types a startup package admission refusal (slice #316-B3): a locator that does not exist
@@ -7835,6 +8313,16 @@ pub(super) fn contained_task_sampling_seed<T: serde::Serialize>(
     Ok(u64::from_be_bytes(seed))
 }
 
+/// RUN-SCOPE (0.12.149): a seed of one run whose input to the derivation would not encode, a
+/// breach of that run ([`run_breach`], `contained_task_sampling_seed_encode_failed`). A Lab
+/// operation's seeds keep their own handling (`contained_task_sampling_seed`).
+fn sampling_seed_unencoded() -> RequestFailure {
+    run_breach(
+        HostCode::ContainedTaskSamplingSeedEncodeFailed,
+        HostLocation::DeriveContainedTaskSamplingSeed,
+    )
+}
+
 pub(crate) fn require_contained_task_sampling_run_seed(
     run_seed: Option<u64>,
 ) -> RuntimeHostResult<u64> {
@@ -7848,6 +8336,168 @@ pub(crate) fn require_contained_task_sampling_run_seed(
 }
 
 impl HostShared {
+    /// RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P4): a breach of one run's own
+    /// account, `error` ([`run_breach`]), of the run of request `request_id` on the instance
+    /// `instance_alias`, ends only that run, so it is told: one warning
+    /// `contained_task_breach_contained` (the breach's code as `failure_code`, its operation, the
+    /// instance's alias and the run's request), a `runtime.failed` record under `links`, the run's,
+    /// handed to the daemon's log too. The run's terminal keeps the breach's own code. A record the
+    /// ledger refused is that refusal, which stops the Runtime as any refused record does.
+    pub(super) fn warn_run_breach(
+        &self,
+        error: &RuntimeHostError,
+        instance_alias: &str,
+        request_id: RequestId,
+        links: EventLinksDraft,
+    ) -> Result<(), RequestFailure> {
+        let operation: Location = Location::relayed(error.operation())
+            .unwrap_or_else(|| ContractLocation::RunContainedTask.into());
+        let failure_code = Code::relayed(error.code()).unwrap_or_else(|| {
+            actingcommand_contract::codes::ContractCode::OutcomeRelayUnregistered.code()
+        });
+        let outcome = Outcome::new(HostCode::ContainedTaskBreachContained)
+            .operation(operation)
+            .failure_code(failure_code)
+            .alias(instance_alias)
+            .request_id(crate::failure_identity::identifier_text(&request_id));
+        // RUN-SCOPE fix round 1 (U3), tests only: the ledger refuses this warning, as it refuses a
+        // record it cannot write.
+        #[cfg(test)]
+        if self
+            .breach_warning_refusal_for_test
+            .swap(false, Ordering::AcqRel)
+        {
+            return Err(RequestFailure::poison_without_terminal(
+                RuntimeHostError::fatal(
+                    crate::codes::test_spellings::TestCode::RunBreachWarningInjectedRefusal,
+                    crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+                    RuntimeErrorCode::LedgerFailure,
+                ),
+            ));
+        }
+        self.append_event(
+            EventSeverity::Warning,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                outcome.clone(),
+                DiagnosticDetailDraft::new(
+                    "contained_task",
+                    operation,
+                    "runtime_host",
+                    operation.as_str(),
+                ),
+                AuditInput::new(),
+            ),
+        )?;
+        self.fatal.report_warning(&outcome);
+        Ok(())
+    }
+
+    /// RUN-SCOPE (0.12.149), tests only: runs the hook a test set for the next run of the instance
+    /// `instance_alias` (`RuntimeHost::before_run_kernel_for_test`) on `runtime`, that run's run
+    /// object; a hook set for another instance stays.
+    #[cfg(test)]
+    fn run_before_kernel_for_test(
+        &self,
+        instance_alias: &str,
+        runtime: &mut RuntimeContainedTask<'_>,
+    ) {
+        let hook = {
+            let mut slot = self
+                .run_object_hook_for_test
+                .lock()
+                .expect("the run object hook of the tests");
+            match slot.take() {
+                Some((alias, hook)) if alias == instance_alias => Some(hook),
+                other => {
+                    *slot = other;
+                    None
+                }
+            }
+        };
+        if let Some(hook) = hook {
+            hook(&mut RunObjectForTest { run: runtime });
+        }
+    }
+
+    /// RUN-SCOPE fix round 1 (U1), tests only: an identifier issued now while a test watches the
+    /// identifiers host package runs issue (`RuntimeHost::watch_held_package_identifiers_for_test`);
+    /// nothing is issued otherwise.
+    #[cfg(test)]
+    fn held_package_probe_for_test(&self) -> Option<ActionId> {
+        let watched = self
+            .held_package_windows_for_test
+            .lock()
+            .expect("the identifier windows of the tests")
+            .is_some();
+        if !watched {
+            return None;
+        }
+        self.events
+            .issuer()
+            .mint_action_id()
+            .ok()
+            .map(|id| *id.transport())
+    }
+
+    /// RUN-SCOPE fix round 1 (U1), tests only: keeps the window from `entered`, issued as a host
+    /// package run began, to an identifier issued now, just before the run executes.
+    #[cfg(test)]
+    fn note_held_package_window_for_test(&self, entered: Option<ActionId>) {
+        let (Some(entered), Some(left)) = (entered, self.held_package_probe_for_test()) else {
+            return;
+        };
+        if let Some(windows) = self
+            .held_package_windows_for_test
+            .lock()
+            .expect("the identifier windows of the tests")
+            .as_mut()
+        {
+            windows.push((entered, left));
+        }
+    }
+
+    /// RUN-SCOPE (P1, P4): `failure`, met while the run of request `request_id` on the instance
+    /// `instance_alias` was prepared or its deadline derived, before it executes: a breach of the
+    /// run ([`run_breach`]) is told once under `links` (`Self::warn_run_breach`) and returned, a
+    /// warning the ledger refused in its place; any other failure is returned as it is. The run
+    /// ends with it as with any of its refusals before it executes.
+    fn told_breach(
+        &self,
+        failure: RequestFailure,
+        instance_alias: &str,
+        request_id: RequestId,
+        links: EventLinksDraft,
+    ) -> RequestFailure {
+        if !is_run_breach(&failure) {
+            return failure;
+        }
+        match self.warn_run_breach(&failure.error, instance_alias, request_id, links) {
+            Ok(()) => failure,
+            Err(warning) => warning,
+        }
+    }
+
+    /// RUN-SCOPE (0.12.149; H3): a run's deadline as received, now plus its response deadline
+    /// `response_deadline_ms`; a sum beyond `u64` is a breach of the run ([`run_breach`],
+    /// `contained_task_deadline_overflow`), a clock that failed the Runtime's.
+    fn run_receipt_deadline(&self, response_deadline_ms: u64) -> Result<u64, RequestFailure> {
+        self.monotonic_ms()
+            .map_err(RequestFailure::poison_without_terminal)?
+            .checked_add(response_deadline_ms)
+            .ok_or_else(|| {
+                run_breach(
+                    HostCode::ContainedTaskDeadlineOverflow,
+                    HostLocation::DeriveContainedTaskDeadline,
+                )
+            })
+    }
+
     /// Workflow #406 T12 (plan Q15, Q16): where a single-region press of a run on
     /// `instance_alias` lands among its `candidates` in the box `region`, chosen by the
     /// instance's landing history and recorded in it as the newest use, within the
@@ -8120,6 +8770,17 @@ impl HostShared {
             .issuer()
             .mint_correlation_id()
             .map_err(|_| RequestFailure::poison_without_terminal(runtime_identifier_error()))?;
+        // RUN-SCOPE (0.12.149; H2, H3): a breach of the run before its claim is told once and
+        // refuses the run, which holds no lease yet.
+        let told = |failure: RequestFailure| {
+            self.told_breach(
+                failure,
+                instance_alias,
+                original.request_id(),
+                self.events
+                    .request_links(request, Some(resolved.instance_id()), None, None),
+            )
+        };
         active_run
             .control
             .note_ladder_source(super::recovery_ladder::LadderSource {
@@ -8127,24 +8788,14 @@ impl HostShared {
                 recovery: task_request.recovery().cloned(),
                 direct: true,
             })
-            .map_err(RequestFailure::poison_without_terminal)?;
+            .map_err(|error| told(run_breach_failure(error)))?;
+        let receipt_deadline = self
+            .run_receipt_deadline(task_request.response_deadline_ms())
+            .map_err(told)?;
         active_run
             .control
-            .set_deadline(
-                self.monotonic_ms()
-                    .and_then(|now| {
-                        now.checked_add(task_request.response_deadline_ms())
-                            .ok_or_else(|| {
-                                RuntimeHostError::fatal(
-                                    HostCode::ContainedTaskDeadlineOverflow,
-                                    HostLocation::DeriveContainedTaskDeadline,
-                                    RuntimeErrorCode::RuntimeHalted,
-                                )
-                            })
-                    })
-                    .map_err(RequestFailure::poison_without_terminal)?,
-            )
-            .map_err(RequestFailure::poison_without_terminal)?;
+            .set_deadline(receipt_deadline)
+            .map_err(|error| told(run_breach_failure(error)))?;
         let (prepared, package_load) = prepare_measured_contained_task(
             instance_alias,
             task_request,
@@ -8217,17 +8868,19 @@ impl HostShared {
             },
             cap_ms,
         )?;
-        let deadline_monotonic_ms =
-            match self.contained_task_deadline_until(receipt_deadline_monotonic_ms, &token) {
-                Ok(deadline) => deadline,
-                Err(failure) => {
-                    return Err(self.cleanup_composite_failure(token, connection_id, failure));
-                }
-            };
-        active_run
-            .control
-            .set_deadline(deadline_monotonic_ms)
-            .map_err(RequestFailure::poison_without_terminal)?;
+        // RUN-SCOPE (0.12.149; H2, H3): a breach of the run under its lease is told once and ends
+        // the lease, as the run's refused deadline does.
+        if let Err(failure) = self
+            .contained_task_deadline_until(receipt_deadline_monotonic_ms, &token)
+            .and_then(|deadline| {
+                active_run
+                    .control
+                    .set_deadline(deadline)
+                    .map_err(run_breach_failure)
+            })
+        {
+            return Err(self.cleanup_composite_failure(token, connection_id, told(failure)));
+        }
         // Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run"): a direct
         // run of a member switches as a policy run does, on its claim's key once granted, before
         // it executes. Its deadline, anchored at its receipt, moves on by the switch's time,
@@ -8293,19 +8946,20 @@ impl HostShared {
                 return Err(self.cleanup_composite_failure(token, connection_id, failure));
             }
             active_run.control.postpone_deadline(switch_ms);
-            let deadline_monotonic_ms = match self.contained_task_deadline_until(
-                receipt_deadline_monotonic_ms.saturating_add(switch_ms),
-                &token,
-            ) {
-                Ok(deadline) => deadline,
-                Err(failure) => {
-                    return Err(self.cleanup_composite_failure(token, connection_id, failure));
-                }
-            };
-            active_run
-                .control
-                .set_deadline(deadline_monotonic_ms)
-                .map_err(RequestFailure::poison_without_terminal)?;
+            if let Err(failure) = self
+                .contained_task_deadline_until(
+                    receipt_deadline_monotonic_ms.saturating_add(switch_ms),
+                    &token,
+                )
+                .and_then(|deadline| {
+                    active_run
+                        .control
+                        .set_deadline(deadline)
+                        .map_err(run_breach_failure)
+                })
+            {
+                return Err(self.cleanup_composite_failure(token, connection_id, told(failure)));
+            }
             token
         } else {
             token
@@ -8559,18 +9213,7 @@ impl HostShared {
         request: &ContainedTaskRequest,
         token: &LeaseToken,
     ) -> Result<u64, RequestFailure> {
-        let now = self
-            .monotonic_ms()
-            .map_err(RequestFailure::poison_without_terminal)?;
-        let requested = now
-            .checked_add(request.response_deadline_ms())
-            .ok_or_else(|| {
-                RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
-                    HostCode::ContainedTaskDeadlineOverflow,
-                    HostLocation::DeriveContainedTaskDeadline,
-                    RuntimeErrorCode::RuntimeHalted,
-                ))
-            })?;
+        let requested = self.run_receipt_deadline(request.response_deadline_ms())?;
         self.contained_task_deadline_until(requested, token)
     }
 
@@ -8585,18 +9228,7 @@ impl HostShared {
         token: &LeaseToken,
         need: super::switch::RunNeed,
     ) -> Result<u64, RequestFailure> {
-        let now = self
-            .monotonic_ms()
-            .map_err(RequestFailure::poison_without_terminal)?;
-        let requested = now
-            .checked_add(request.response_deadline_ms())
-            .ok_or_else(|| {
-                RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
-                    HostCode::ContainedTaskDeadlineOverflow,
-                    HostLocation::DeriveContainedTaskDeadline,
-                    RuntimeErrorCode::RuntimeHalted,
-                ))
-            })?;
+        let requested = self.run_receipt_deadline(request.response_deadline_ms())?;
         let handed_back = token
             .expires_at_monotonic_ms()
             .saturating_sub(need.after_ms());
@@ -8620,15 +9252,16 @@ impl HostShared {
         )?
         .config()
         .maximum_client_heartbeat_interval_ms;
+        // RUN-SCOPE (0.12.149; H3): a lease that expires before its reserve is this run's
+        // deadline out of reach, a breach of the run ([`run_breach`]).
         let lease_boundary = token
             .expires_at_monotonic_ms()
             .checked_sub(reserve)
             .ok_or_else(|| {
-                RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                run_breach(
                     HostCode::ContainedTaskLeaseDeadlineInvalid,
                     HostLocation::DeriveContainedTaskDeadline,
-                    RuntimeErrorCode::RuntimeHalted,
-                ))
+                )
             })?;
         let deadline = requested.min(lease_boundary);
         if deadline <= now {
@@ -8678,14 +9311,25 @@ impl HostShared {
         let instance_alias = pending.instance_alias.as_str();
         let task_request = &pending.request;
         let resolved = self.resolve_instance(instance_alias)?;
-        if resolved.instance_id() != pending.instance_id {
-            return Err(RequestFailure::poison_without_terminal(
-                RuntimeHostError::fatal(
-                    HostCode::StartupPackageInstanceMismatch,
-                    HostLocation::RunStartupPackage,
-                    RuntimeErrorCode::RuntimeHalted,
+        // RUN-SCOPE (0.12.149; H2): a breach of the host's run before it has a request of its own
+        // is told under the instance and the request that asked for the run, and refuses the run,
+        // which takes no lease here.
+        let told = |failure: RequestFailure| -> RequestFailure {
+            let links = match self.events.system_links() {
+                Ok(links) => links.with_instance_id(
+                    self.events
+                        .issuer()
+                        .issue_registered_instance(resolved.instance_id()),
                 ),
-            ));
+                Err(error) => return RequestFailure::poison_without_terminal(error),
+            };
+            self.told_breach(failure, instance_alias, pending.control_request_id, links)
+        };
+        if resolved.instance_id() != pending.instance_id {
+            return Err(told(run_breach(
+                HostCode::StartupPackageInstanceMismatch,
+                HostLocation::RunStartupPackage,
+            )));
         }
         let execution_provenance = resolved.provenance();
         let (task_actor, task_source) = scheduled_request_transport_origin(execution_provenance);
@@ -8708,10 +9352,10 @@ impl HostShared {
                 request: task_request.clone(),
             },
         )
-        .map_err(|_| startup_package_request_invalid())?;
+        .map_err(|_| told(startup_package_request_invalid()))?;
         let validated = task_request_message
             .validate()
-            .map_err(|_| startup_package_request_invalid())?;
+            .map_err(|_| told(startup_package_request_invalid()))?;
         self.require_business_capacity(self.events.request_links(
             &validated,
             Some(resolved.instance_id()),
@@ -8726,23 +9370,13 @@ impl HostShared {
             false,
             true,
         )?;
+        let receipt_deadline = self
+            .run_receipt_deadline(task_request.response_deadline_ms())
+            .map_err(told)?;
         active_run
             .control
-            .set_deadline(
-                self.monotonic_ms()
-                    .and_then(|now| {
-                        now.checked_add(task_request.response_deadline_ms())
-                            .ok_or_else(|| {
-                                RuntimeHostError::fatal(
-                                    HostCode::ContainedTaskDeadlineOverflow,
-                                    HostLocation::DeriveContainedTaskDeadline,
-                                    RuntimeErrorCode::RuntimeHalted,
-                                )
-                            })
-                    })
-                    .map_err(RequestFailure::poison_without_terminal)?,
-            )
-            .map_err(RequestFailure::poison_without_terminal)?;
+            .set_deadline(receipt_deadline)
+            .map_err(|error| told(run_breach_failure(error)))?;
         let material_deadline = self.package_material_deadline(active_run.control.deadline())?;
         let (prepared, package_load) = prepare_measured_contained_task(
             instance_alias,
@@ -8980,6 +9614,10 @@ impl HostShared {
         held: HeldPackageLease,
         borrowed_need: Option<super::switch::RunNeed>,
     ) -> Result<OperationSuccess, RequestFailure> {
+        // RUN-SCOPE fix round 1 (U1), tests only: the first identifier of the window a test
+        // watches, issued as the host's run begins.
+        #[cfg(test)]
+        let entered_for_test = self.held_package_probe_for_test();
         let PreparedPackageRun {
             instance_id,
             instance_alias,
@@ -9000,42 +9638,73 @@ impl HostShared {
             token,
             connection_id,
         } = held;
-        let validated = task_request_message
-            .validate()
-            .map_err(|_| startup_package_request_invalid())?;
+        // RUN-SCOPE (0.12.149; H2, H3): a breach of the host's run before it executes is told once
+        // under the run's links and refuses the run; the key it was handed stays with its holder,
+        // who ends it, until its deadline is derived, and a breach from there on ends it under the
+        // run's links as a refused deadline does. RUN-SCOPE fix round 1 (U1): the links are made
+        // for a breach only, so a run that meets none issues no identifier more than it did before
+        // 0.12.149: a request that does not validate is told under links issued for it then (as
+        // `prepare_package_run` tells its own), every later breach under the run's own request.
+        let validated = match task_request_message.validate() {
+            Ok(validated) => validated,
+            Err(_) => {
+                let links = match self.events.system_links() {
+                    Ok(links) => links
+                        .with_instance_id(
+                            self.events.issuer().issue_registered_instance(instance_id),
+                        )
+                        .with_task_id(task_id)
+                        .with_run_id(run_id),
+                    Err(error) => return Err(RequestFailure::poison_without_terminal(error)),
+                };
+                return Err(self.told_breach(
+                    startup_package_request_invalid(),
+                    &instance_alias,
+                    task_request_message.request_id(),
+                    links,
+                ));
+            }
+        };
+        let told = |failure: RequestFailure| {
+            self.told_breach(
+                failure,
+                &instance_alias,
+                task_request_message.request_id(),
+                self.events
+                    .request_links(&validated, Some(instance_id), None, None)
+                    .with_task_id(task_id)
+                    .with_run_id(run_id),
+            )
+        };
         let holder_matches = matches!(
             task_request_message.operation(),
             RuntimeOperation::RunContainedTask { holder_id, .. } if *holder_id == token.holder_id()
         );
         if token.instance_id() != instance_id || !holder_matches {
-            return Err(RequestFailure::poison_without_terminal(
-                RuntimeHostError::fatal(
-                    HostCode::HostPackageLeaseIdentityMismatch,
-                    HostLocation::RunPreparedPackage,
-                    RuntimeErrorCode::RuntimeHalted,
-                ),
-            ));
+            return Err(told(run_breach(
+                HostCode::HostPackageLeaseIdentityMismatch,
+                HostLocation::RunPreparedPackage,
+            )));
         }
         let deadline = match borrowed_need {
             None => self.contained_task_deadline(&task_request, &token),
             Some(need) => self.borrowed_key_deadline(&task_request, &token, need),
-        };
-        let deadline_monotonic_ms = match deadline {
-            Ok(deadline) => deadline,
-            Err(failure) => {
-                return Err(self.cleanup_composite_failure_with_run_links(
-                    &validated,
-                    token,
-                    connection_id,
-                    Some(run_links),
-                    failure,
-                ));
-            }
-        };
-        active_run
-            .control
-            .set_deadline(deadline_monotonic_ms)
-            .map_err(RequestFailure::poison_without_terminal)?;
+        }
+        .and_then(|deadline| {
+            active_run
+                .control
+                .set_deadline(deadline)
+                .map_err(run_breach_failure)
+        });
+        if let Err(failure) = deadline {
+            return Err(self.cleanup_composite_failure_with_run_links(
+                &validated,
+                token,
+                connection_id,
+                Some(run_links),
+                told(failure),
+            ));
+        }
         // Workflow #429 R-0b (register §1.238): the host's run shows while it executes, on its
         // claim's key or on the ladder's; its guard drops however the run returns.
         let _activity = self
@@ -9048,6 +9717,10 @@ impl HostShared {
                 },
             )
             .map_err(RequestFailure::poison_without_terminal)?;
+        // RUN-SCOPE fix round 1 (U1), tests only: the window's last identifier, issued just before
+        // the run executes.
+        #[cfg(test)]
+        self.note_held_package_window_for_test(entered_for_test);
         self.execute_contained_task_with_lease(
             &task_request_message,
             &validated,
@@ -9190,12 +9863,31 @@ impl HostShared {
         // deadline is bounded by the lease, so the lease is fenced first: a run whose lease has
         // expired is `lease_mismatch`, never a deadline that has passed (host gate key 29).
         self.validated_instance(&validated, token, connection_id)?;
-        let source_deadline = self.contained_task_deadline(task_request, token)?;
+        // RUN-SCOPE (0.12.149; H2, H3): a breach of the run before it executes is told once and
+        // refuses the run; its settlement ends the dispatch's lease, as for the run's other
+        // refusals before it executes.
+        let told = |failure: RequestFailure| {
+            self.told_breach(
+                failure,
+                instance_alias,
+                task_request_message.request_id(),
+                self.events.request_links(
+                    &validated,
+                    Some(resolved.instance_id()),
+                    Some(token.lease_id()),
+                    None,
+                ),
+            )
+        };
+        let source_deadline = self
+            .contained_task_deadline(task_request, token)
+            .map_err(told)?;
         let material_deadline = self.package_material_deadline(source_deadline)?;
         // Workflow #336 L2b: a prerequisite package's admission deadline is the run's own,
         // derived when its layer is admitted.
         let prerequisite_deadline = || {
             self.contained_task_deadline(task_request, token)
+                .map_err(told)
                 .and_then(|deadline| self.package_material_deadline(deadline))
         };
         // Workflow #429 R-6b2 (register §1.314 answer 8, §1.316): the run's control enters the
@@ -9218,28 +9910,18 @@ impl HostShared {
                 recovery: task_request.recovery().cloned(),
                 direct: false,
             })
-            .map_err(RequestFailure::poison_without_terminal)?;
+            .map_err(|error| told(run_breach_failure(error)))?;
+        let receipt_deadline = self
+            .run_receipt_deadline(task_request.response_deadline_ms())
+            .map_err(told)?;
         active_run
             .control
-            .set_deadline(
-                self.monotonic_ms()
-                    .and_then(|now| {
-                        now.checked_add(task_request.response_deadline_ms())
-                            .ok_or_else(|| {
-                                RuntimeHostError::fatal(
-                                    HostCode::ContainedTaskDeadlineOverflow,
-                                    HostLocation::DeriveContainedTaskDeadline,
-                                    RuntimeErrorCode::RuntimeHalted,
-                                )
-                            })
-                    })
-                    .map_err(RequestFailure::poison_without_terminal)?,
-            )
-            .map_err(RequestFailure::poison_without_terminal)?;
+            .set_deadline(receipt_deadline)
+            .map_err(|error| told(run_breach_failure(error)))?;
         active_run
             .control
             .set_deadline(source_deadline)
-            .map_err(RequestFailure::poison_without_terminal)?;
+            .map_err(|error| told(run_breach_failure(error)))?;
         #[cfg(test)]
         self.consume_contained_task_checkpoint_for_test(
             ContainedTaskCheckpointPoint::ScheduledPreparation,
@@ -9412,22 +10094,23 @@ impl HostShared {
             run_links,
             execution_provenance,
         )?;
-        let deadline_monotonic_ms = match self.contained_task_deadline(task_request, token) {
-            Ok(deadline) => deadline,
-            Err(failure) => {
-                return Err(self.cleanup_composite_failure_with_run_links(
-                    &validated,
-                    token.clone(),
-                    connection_id,
-                    Some(run_links),
-                    failure,
-                ));
-            }
-        };
-        active_run
-            .control
-            .set_deadline(deadline_monotonic_ms)
-            .map_err(RequestFailure::poison_without_terminal)?;
+        if let Err(failure) =
+            self.contained_task_deadline(task_request, token)
+                .and_then(|deadline| {
+                    active_run
+                        .control
+                        .set_deadline(deadline)
+                        .map_err(run_breach_failure)
+                })
+        {
+            return Err(self.cleanup_composite_failure_with_run_links(
+                &validated,
+                token.clone(),
+                connection_id,
+                Some(run_links),
+                told(failure),
+            ));
+        }
         // Workflow #463 U1, fix round 2 (rule 6): where the run's admitted runtime budget ends, so
         // that a linear step's closing decision that would outlast it is not made
         // (`RuntimeContainedTask::run_time_left`); read after the switch, which the run's own
@@ -9623,13 +10306,43 @@ impl HostShared {
         // only, so its terminal is not severe (`terminal_failure_severe`).
         let linear_main = prepared.execution_mode() == "linear_steps";
         let expects_post_admission_ocr = prepared.has_post_admission_ocr();
+        // RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P1, P4): a breach of the run
+        // before it executes ([`run_breach`]) is told once and ends the run's lease as a failed
+        // run's, with no terminal, as the run's other refusals before it executes end.
+        let breach_before_run = |failure: RequestFailure| {
+            let links = self
+                .events
+                .request_links(
+                    request,
+                    Some(token.instance_id()),
+                    Some(token.lease_id()),
+                    None,
+                )
+                .with_task_id(task_id)
+                .with_run_id(run_id);
+            if let Err(warning) =
+                self.warn_run_breach(&failure.error, instance_alias, control.request_id, links)
+            {
+                return warning;
+            }
+            self.cleanup_composite_failure_with_run_links(
+                request,
+                token.clone(),
+                connection_id,
+                run_links,
+                failure,
+            )
+        };
         let sampling_run_seed = Some(
             contained_task_sampling_seed(&("xorshift64_uniform_rect_v1/run", run_id.transport()))
-                .map_err(RequestFailure::poison_without_terminal)?,
+                .map_err(|_| breach_before_run(sampling_seed_unencoded()))?,
         );
-        control
-            .note_package(&prepared)
-            .map_err(RequestFailure::poison_without_terminal)?;
+        control.note_package(&prepared).map_err(|_| {
+            breach_before_run(run_breach(
+                HostCode::ContainedTaskPackageStateInvalid,
+                HostLocation::NoteContainedTaskPackage,
+            ))
+        })?;
         let mut runtime = RuntimeContainedTask {
             host: self,
             request,
@@ -9737,6 +10450,9 @@ impl HostShared {
             pacing: RunPacing::UNPACED,
             run_parameters,
             next_input_foreground: InputForeground::Assigned,
+            breach: None,
+            breach_told: false,
+            breach_refusal: None,
         };
         // Workflow #373 NAV-5 (M-373 §4.4, 「不递归」): a run the host starts itself (a startup
         // package, a ladder rung) keeps today's gate; it never navigates.
@@ -9753,10 +10469,15 @@ impl HostShared {
         // captures before the kernel's own admission), and the start gate does not count that
         // store as another application in front.
         let store_application_id = prepared.store_application_id();
-        let mut execution = if let Err(failure) = runtime
+        let started = runtime
             .begin_diagnostic()
-            .and_then(|()| runtime.record_initial_configuration(task_request, &prepared))
-        {
+            .and_then(|()| runtime.record_initial_configuration(task_request, &prepared));
+        // RUN-SCOPE (0.12.149), tests only: a test's requests of the run, before its kernel's.
+        #[cfg(test)]
+        if started.is_ok() {
+            self.run_before_kernel_for_test(instance_alias, &mut runtime);
+        }
+        let mut execution = if let Err(failure) = started {
             Err(ContainedTaskRunError::Boundary(failure))
         } else if let Err(error) = prepared.refuse_maximum_press(&mut runtime) {
             // Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): a package that presses
@@ -9826,15 +10547,22 @@ impl HostShared {
             // Workflow #373 NAV-6: the run's steps include those of its interrupt layers.
             execution.and_then(|outcome| runtime.with_layer_end(outcome))
         };
+        // RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P2, P3; P5 B5): a run that met a
+        // breach of its own account ends failed with its first one, whatever its kernel returned;
+        // a success its `Finalizing` did not announce is such a breach. A failure that poisons
+        // stays.
+        runtime.settle_breach(&mut execution);
         // Workflow #398 RD-2 (model-398 v1.1 §4.4): a device failure met while the instance's
         // handset is no longer `device` ends the run with `device_link_lost`, the device failure
         // its `caused_by` link; the run sends nothing more to the device. The lost link explains
         // the failure, so a device failure the device layer called fatal no longer poisons the
         // Runtime (only this handset's run ends); a select record's poison below still joins.
+        // RUN-SCOPE: a breach of the run is no device failure and keeps its code.
         if let Err(
             ContainedTaskRunError::Boundary(failure)
             | ContainedTaskRunError::NonfatalOperation(failure),
         ) = &mut execution
+            && !is_run_breach(failure)
             && let Some(lost) = self
                 .device_link_lost(control.instance_id, &failure.error)
                 .map_err(RequestFailure::poison_without_terminal)?
@@ -9851,7 +10579,8 @@ impl HostShared {
         // Workflow #308: a select record that could not be written after the confirmation
         // capture ended the run is already in the ledger as its own failure; the run's failure
         // keeps its code, carries its poison, and joins it only when the ledger refused it.
-        if let Some((poison, unrecorded)) = runtime.unwritten_selection_record.take() {
+        if let Some((poisoned, unrecorded)) = runtime.unwritten_selection_record.take() {
+            let poison = poisoned.is_some();
             match &mut execution {
                 Err(
                     ContainedTaskRunError::Boundary(failure)
@@ -9867,17 +10596,29 @@ impl HostShared {
                     failure.poison_runtime |= poison || unrecorded.is_some();
                 }
                 // The interpreter returns a run-ending error whenever it leaves a select record
-                // to the runtime; anything else is an invariant breach and ends the runtime.
+                // to the runtime. A record the ledger refused, or whose own failure poisoned,
+                // stays the Runtime's; RUN-SCOPE fix round 1 (U4): with that record's own failure
+                // (joined with the ledger's refusal of its failure record, when there is one),
+                // never `contained_task_selection_record_unreturned`.
+                // RUN-SCOPE (0.12.149; P5 B10): any other return is a breach of this run's own
+                // account ([`run_breach`]), met once its kernel returned and before any terminal:
+                // the run ends failed with `contained_task_selection_record_unreturned`, told once.
                 _ => {
-                    execution = Err(ContainedTaskRunError::Boundary(
-                        RequestFailure::poison_without_terminal(unrecorded.unwrap_or_else(|| {
-                            RuntimeHostError::fatal(
+                    execution = Err(match unrecorded.or(poisoned) {
+                        Some(selection_failure) => ContainedTaskRunError::Boundary(
+                            RequestFailure::poison_without_terminal(selection_failure),
+                        ),
+                        None => {
+                            let breach = run_breach(
                                 HostCode::ContainedTaskSelectionRecordUnreturned,
                                 ContractLocation::RunContainedTask,
-                                RuntimeErrorCode::RuntimeHalted,
-                            )
-                        })),
-                    ));
+                            );
+                            match runtime.keep_breach(&breach.error) {
+                                Ok(()) => ContainedTaskRunError::NonfatalOperation(breach),
+                                Err(warning) => ContainedTaskRunError::Boundary(warning),
+                            }
+                        }
+                    });
                 }
             }
         }
@@ -9955,6 +10696,13 @@ impl HostShared {
                 runtime.record_post_admission_ocr_failure(error.code().as_str(), error.detail())
             }
             _ => Ok(()),
+        };
+        // RUN-SCOPE (0.12.149; P5 C3, B12): a failure diagnostic that breaches the run's own
+        // account (a detail over its bound, a diagnostic its run cannot name) is not written; the
+        // run keeps its own failure, and the breach is told once. Any other failure is as before.
+        let post_admission_ocr_failure_diagnostic = match post_admission_ocr_failure_diagnostic {
+            Err(failure) if is_run_breach(&failure) => runtime.keep_breach(&failure.error),
+            diagnostic => diagnostic,
         };
         let fatal = post_admission_ocr_failure_diagnostic.is_err()
             || matches!(&execution,
@@ -10053,9 +10801,29 @@ impl HostShared {
             .map(|(_, frame_id, _)| *frame_id)
             .collect::<Vec<_>>();
         let mut capture_evidence = std::mem::take(&mut runtime.capture_evidence);
+        let breach_told = std::cell::Cell::new(runtime.breach_told);
         drop(runtime);
         // #411 A64 (ruling C-43): the terminal and the lease end use the renewed token.
         let token = end_token;
+        // RUN-SCOPE (0.12.149; P4; P5 H5): a breach of the run's own account met in its end work
+        // (its capture summary, the publication of its readings) is told under the run's links,
+        // once per run with every breach the run met before.
+        let end_links = self
+            .events
+            .request_links(
+                request,
+                Some(token.instance_id()),
+                Some(token.lease_id()),
+                None,
+            )
+            .with_task_id(task_id)
+            .with_run_id(run_id);
+        let warn_breach = |error: &RuntimeHostError| {
+            if breach_told.replace(true) {
+                return Ok(());
+            }
+            self.warn_run_breach(error, instance_alias, control.request_id, end_links.clone())
+        };
         // Workflow #457: a direct run whose terminal step returns a failure that does not poison
         // (the fact store refused a list or a reading it would publish, a store update's refusal,
         // a refused settlement projection, each committing a failed terminal; a terminal already
@@ -10119,30 +10887,54 @@ impl HostShared {
                 },
             }
         };
+        // RUN-SCOPE fix round 1 (U6; the coordinator's ruling of 12-09, P3): a run that ends with
+        // a breach of its own account hands its failed terminal to no recovery ladder, whatever
+        // `recovery_ladder.triggers` lists (a code prefix that matches the breach's code
+        // included): once the terminal is written, the run takes it off its own control, as a
+        // boundary terminal's is taken below, so its lease end finds no trigger. Only the run's
+        // own knowledge decides (its failure is a breach); the settlement and the ladder are as
+        // before.
+        let no_ladder_for_breach = |error: &RuntimeHostError| -> Result<(), RequestFailure> {
+            if error.is_run_breach() {
+                control
+                    .take_failed_terminal()
+                    .map_err(RequestFailure::poison_without_terminal)?;
+            }
+            Ok(())
+        };
         let outcome = match execution {
             Ok(outcome) => outcome,
             Err(
                 ContainedTaskRunError::Boundary(mut failure)
                 | ContainedTaskRunError::NonfatalOperation(mut failure),
             ) => {
-                if matches!(
+                let cancellation = if matches!(
                     failure.error.projection().code,
                     RuntimeErrorCode::ContainedTaskDeadlineExceeded
                         | RuntimeErrorCode::ContainedTaskCancelled
                         | RuntimeErrorCode::ContainedTaskPaused
                 ) {
-                    let reason = control
-                        .cancellation_reason(
-                            self.monotonic_ms()
-                                .map_err(RequestFailure::poison_without_terminal)?,
-                        )
-                        .ok_or_else(|| {
-                            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
-                                HostCode::ContainedTaskCancellationStateMissing,
-                                HostLocation::FinalizeContainedTaskCancellation,
-                                RuntimeErrorCode::RuntimeHalted,
-                            ))
-                        })?;
+                    let reason = control.cancellation_reason(
+                        self.monotonic_ms()
+                            .map_err(RequestFailure::poison_without_terminal)?,
+                    );
+                    // RUN-SCOPE (0.12.149; P5 H5): a cancellation the run's control does not hold
+                    // is a breach of the run's own account ([`run_breach`]): the run ends failed
+                    // with `contained_task_cancellation_state_missing` as any failure below, told
+                    // once.
+                    if reason.is_none() {
+                        let breach = run_breach(
+                            HostCode::ContainedTaskCancellationStateMissing,
+                            HostLocation::FinalizeContainedTaskCancellation,
+                        );
+                        warn_breach(&breach.error)?;
+                        failure = breach;
+                    }
+                    reason
+                } else {
+                    None
+                };
+                if let Some(reason) = cancellation {
                     // Workflow #429 R-6 (register §1.302) and R-6b2 (§1.314 R6B-2, §1.316): a run
                     // that `StopInstanceRun` stopped, a client's direct run or a policy run, is
                     // reset by the Runtime with the run's own lease, before its terminal and its
@@ -10167,6 +10959,7 @@ impl HostShared {
                     };
                     let capture_summary = summary_unless_capacity_refused(
                         capture_evidence.finalize(terminal_outcome, self),
+                        &warn_breach,
                     )
                     .map_err(|summary_failure| {
                         self.cleanup_composite_failure_with_run_links(
@@ -10330,6 +11123,7 @@ impl HostShared {
                 {
                     let capture_summary = match summary_unless_capacity_refused(
                         capture_evidence.finalize(TaskOutcome::Failure, self),
+                        &warn_breach,
                     ) {
                         Ok(Ok(summary)) => Some(summary),
                         // #411 A34: the run's terminal still comes; the refusal is kept.
@@ -10411,6 +11205,8 @@ impl HostShared {
                             .take_failed_terminal()
                             .map_err(RequestFailure::poison_without_terminal)?;
                     }
+                    // RUN-SCOPE fix round 1 (U6): nor is a breach's.
+                    no_ladder_for_breach(&failure.error)?;
                     if failure.error.lifecycle.capacity.is_none()
                         && task_failure.as_ref().is_none_or(|evidence| {
                             evidence.outcome.code().as_str() == failure.error.code()
@@ -10443,16 +11239,27 @@ impl HostShared {
                 ) && let Err(pin_failure) =
                     capture_evidence.pin_last(PinnedFrameReason::GuardRejection)
                 {
-                    return Err(self.cleanup_composite_failure_with_run_links(
-                        request,
-                        token,
-                        connection_id,
-                        run_links,
-                        pin_failure,
-                    ));
+                    // RUN-SCOPE (0.12.149; P5 H5): a pin the run's own summary refuses is a
+                    // breach of the run, told once; the run keeps its own failure and its
+                    // terminal, without that pin.
+                    let pin_failure = if is_run_breach(&pin_failure) {
+                        warn_breach(&pin_failure.error).err()
+                    } else {
+                        Some(pin_failure)
+                    };
+                    if let Some(pin_failure) = pin_failure {
+                        return Err(self.cleanup_composite_failure_with_run_links(
+                            request,
+                            token,
+                            connection_id,
+                            run_links,
+                            pin_failure,
+                        ));
+                    }
                 }
                 let (capture_summary, summary_refusal) = match summary_unless_capacity_refused(
                     capture_evidence.finalize(TaskOutcome::Failure, self),
+                    &warn_breach,
                 ) {
                     Ok(Ok(summary)) => (Some(summary), None),
                     // #411 A34: the run's terminal still comes; the refusal is kept.
@@ -10648,19 +11455,9 @@ impl HostShared {
                 ));
             }
         };
-        if finalizing != Some(outcome.outcome) {
-            return Err(self.cleanup_composite_failure_with_run_links(
-                request,
-                token,
-                connection_id,
-                run_links,
-                RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
-                    HostCode::ContainedTaskFinalizingStateInvalid,
-                    ContractLocation::RunContainedTask,
-                    RuntimeErrorCode::RuntimeHalted,
-                )),
-            ));
-        }
+        // RUN-SCOPE (0.12.149; P5 B5): a success whose `Finalizing` did not announce it ended the
+        // run failed before any of its end work (`RuntimeContainedTask::settle_breach`), so every
+        // success here was announced.
         // #503 UPD-START (contracts/instance-fact-store.md, "Application update facts"): whether a
         // successful run is one of the instance's own startup package, the one its configuration
         // registers, told by location (`HostShared::runs_own_startup_package`); the fact store is
@@ -10682,66 +11479,69 @@ impl HostShared {
         } else {
             false
         };
-        let capture_summary =
-            match summary_unless_capacity_refused(capture_evidence.finalize(outcome.outcome, self))
-            {
-                Ok(Ok(summary)) => summary,
-                // #411 A34: a capacity refusal that left the summary unfinished fails the run,
-                // which still commits its terminal.
-                Ok(Err(refusal)) => {
-                    let event = self.append_contained_task_terminal(
-                        request,
-                        &token,
-                        ContainedTaskTerminalDraft {
-                            task_id,
-                            run_id,
-                            outcome: TaskOutcome::Failure,
-                            intent_already_recorded: true,
-                            final_page: None,
-                            executed_steps: Some(outcome.executed_steps),
-                            own_executed_steps,
-                            failure: Some(refusal.outcome()),
-                            failure_severe: false,
-                            scheduling_outcome: None,
-                            selected_scheduling_outcome: None,
-                            designated_effect_caps: Vec::new(),
-                            capture_summary: None,
-                            task_timing: Some(task_timing),
-                            resource_readings: None,
-                            update_clear_alias: None,
-                        },
-                    );
-                    let event = event.map_err(|refused| {
-                        give_back(token.clone(), refused, TerminalStepEnd::FailedRun)
-                    })?;
-                    let task_failure = scheduled.then(|| TaskFailureEvidence {
-                        outcome: refusal.outcome(),
-                        severe: false,
-                    });
-                    let mut failure = RequestFailure::request(
-                        refusal,
-                        RuntimeReceiptState::Failed,
-                        Some(terminal(&event)),
-                    );
-                    failure.task_failure = task_failure;
-                    return Err(self.cleanup_composite_failure_with_run_links(
-                        request,
-                        token,
-                        connection_id,
-                        run_links,
-                        failure,
-                    ));
-                }
-                Err(failure) => {
-                    return Err(self.cleanup_composite_failure_with_run_links(
-                        request,
-                        token,
-                        connection_id,
-                        run_links,
-                        failure,
-                    ));
-                }
-            };
+        let capture_summary = match summary_unless_capacity_refused(
+            capture_evidence.finalize(outcome.outcome, self),
+            &warn_breach,
+        ) {
+            Ok(Ok(summary)) => summary,
+            // #411 A34: a capacity refusal that left the summary unfinished fails the run,
+            // which still commits its terminal.
+            Ok(Err(refusal)) => {
+                let event = self.append_contained_task_terminal(
+                    request,
+                    &token,
+                    ContainedTaskTerminalDraft {
+                        task_id,
+                        run_id,
+                        outcome: TaskOutcome::Failure,
+                        intent_already_recorded: true,
+                        final_page: None,
+                        executed_steps: Some(outcome.executed_steps),
+                        own_executed_steps,
+                        failure: Some(refusal.outcome()),
+                        failure_severe: false,
+                        scheduling_outcome: None,
+                        selected_scheduling_outcome: None,
+                        designated_effect_caps: Vec::new(),
+                        capture_summary: None,
+                        task_timing: Some(task_timing),
+                        resource_readings: None,
+                        update_clear_alias: None,
+                    },
+                );
+                let event = event.map_err(|refused| {
+                    give_back(token.clone(), refused, TerminalStepEnd::FailedRun)
+                })?;
+                // RUN-SCOPE fix round 1 (U6): a breach of the run's own summary starts no ladder.
+                no_ladder_for_breach(&refusal)?;
+                let task_failure = scheduled.then(|| TaskFailureEvidence {
+                    outcome: refusal.outcome(),
+                    severe: false,
+                });
+                let mut failure = RequestFailure::request(
+                    refusal,
+                    RuntimeReceiptState::Failed,
+                    Some(terminal(&event)),
+                );
+                failure.task_failure = task_failure;
+                return Err(self.cleanup_composite_failure_with_run_links(
+                    request,
+                    token,
+                    connection_id,
+                    run_links,
+                    failure,
+                ));
+            }
+            Err(failure) => {
+                return Err(self.cleanup_composite_failure_with_run_links(
+                    request,
+                    token,
+                    connection_id,
+                    run_links,
+                    failure,
+                ));
+            }
+        };
         let task_terminal = self.append_contained_task_terminal(
             request,
             &token,
@@ -10784,9 +11584,14 @@ impl HostShared {
             },
         );
         // Workflow #457: a terminal step that failed (its terminal rewritten as failed) ends the
-        // lease as a failed run's before the answer.
-        let task_terminal = task_terminal
-            .map_err(|refused| give_back(token.clone(), refused, TerminalStepEnd::FailedRun))?;
+        // lease as a failed run's before the answer. RUN-SCOPE fix round 1 (U6): a breach of the
+        // run's own account in that step (the publication of its readings) starts no ladder.
+        let task_terminal = task_terminal.map_err(|refused| {
+            if let Err(poison) = no_ladder_for_breach(&refused.error) {
+                return poison;
+            }
+            give_back(token.clone(), refused, TerminalStepEnd::FailedRun)
+        })?;
         let completed = OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: Some(terminal(&task_terminal)),
@@ -13169,8 +13974,41 @@ impl HostShared {
     ///   a fatal one, already marked, poisons the Runtime.
     ///
     /// A refusal rewrites the draft to that failure and returns it, to be answered after the
-    /// failure terminal.
+    /// failure terminal. RUN-SCOPE (0.12.149; P5 H5): so does a breach of the run's own account
+    /// met here (the publication's own index of the run's frames, readings and lists, an
+    /// identifier of the run with no text, [`run_breach`]): the terminal is written failed with the
+    /// breach's code, not severe, and the breach is told once (`HostShared::warn_run_breach`).
     fn publish_contained_task_resource_readings(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        links: &EventLinksDraft,
+        draft: &mut ContainedTaskTerminalDraft,
+        readings: ContainedTaskResourceReadings,
+    ) -> Result<Option<RequestFailure>, RequestFailure> {
+        let instance_alias = readings.instance_alias.clone();
+        match self.publish_resource_readings_in_order(request, token, links, draft, readings) {
+            Err(failure) if is_run_breach(&failure) => {
+                self.warn_run_breach(
+                    &failure.error,
+                    &instance_alias,
+                    request.request_id(),
+                    links.clone(),
+                )?;
+                draft.outcome = TaskOutcome::Failure;
+                draft.final_page = None;
+                draft.failure = Some(failure.error.outcome());
+                draft.failure_severe = false;
+                draft.scheduling_outcome = None;
+                draft.selected_scheduling_outcome = None;
+                Ok(Some(failure))
+            }
+            published => published,
+        }
+    }
+
+    /// [`Self::publish_contained_task_resource_readings`] before a breach of the run is taken.
+    fn publish_resource_readings_in_order(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         token: &LeaseToken,
@@ -13234,7 +14072,7 @@ impl HostShared {
                             .get(*frame)
                             .and_then(|joined| joined.readings.get(*reading)),
                     ) else {
-                        return Err(resource_reading_poison(
+                        return Err(resource_reading_breach(
                             HostCode::ContainedTaskResourceReadingFrameMissing,
                         ));
                     };
@@ -13341,7 +14179,7 @@ impl HostShared {
             planned_times.push(match publication {
                 PlannedPublication::Reading { frame, .. } => {
                     let joined = readings.frames.get(*frame).ok_or_else(|| {
-                        resource_reading_poison(HostCode::ContainedTaskResourceReadingFrameMissing)
+                        resource_reading_breach(HostCode::ContainedTaskResourceReadingFrameMissing)
                     })?;
                     reading_unix_ms(joined.captured_at)?
                 }
@@ -13409,7 +14247,7 @@ impl HostShared {
                 PublicationStep::Planned(position) => position,
                 PublicationStep::List(list) => {
                     let Some((operation_id, _, record, count)) = list_records[list].take() else {
-                        return Err(resource_reading_poison(
+                        return Err(resource_reading_breach(
                             HostCode::ContainedTaskResourceReadingFrameMissing,
                         ));
                     };
@@ -13464,7 +14302,7 @@ impl HostShared {
                 publications.get(position),
                 reading_records.get_mut(position).map(Option::take),
             ) else {
-                return Err(resource_reading_poison(
+                return Err(resource_reading_breach(
                     HostCode::ContainedTaskResourceReadingFrameMissing,
                 ));
             };
@@ -13473,7 +14311,7 @@ impl HostShared {
                 (PlannedPublication::Adjustment(adjustment), None) => {
                     let Some(frame_id) = readings.confirmation_frames.get(adjustment.confirmation)
                     else {
-                        return Err(resource_reading_poison(
+                        return Err(resource_reading_breach(
                             HostCode::ContainedTaskResourceReadingFrameMissing,
                         ));
                     };
@@ -13503,7 +14341,7 @@ impl HostShared {
                     )
                 }
                 (PlannedPublication::Reading { .. }, None) => {
-                    return Err(resource_reading_poison(
+                    return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMissing,
                     ));
                 }

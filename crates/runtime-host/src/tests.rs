@@ -530,6 +530,10 @@ mod gate_sched_terminal;
 // A press step of four presses runs to its end on one seed of the host's, and a seed asked for
 // again fails only its own run.
 mod gate_press_seed;
+// RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09): a breach of one run's own account fails
+// only that run, which reaches the device and the ledger no more; the poisons left on its path are
+// the Runtime's.
+mod gate_run_scope;
 // Workflow #437 ORD-1c (0.12.60; register §1.373): the host passes the order within one device: the
 // member in front, the queue waits and the configured default limit.
 mod gate_ord1c;

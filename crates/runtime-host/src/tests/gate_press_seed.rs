@@ -18,12 +18,12 @@
 use super::*;
 use serde_json::json;
 
-const ALIAS: &str = "neutral.instance";
+pub(super) const ALIAS: &str = "neutral.instance";
 const REUSED: &str = "contained_task_sampling_seed_reused";
 const PRESSES: usize = 4;
 
 // The press package.
-fn press_package() -> Vec<u8> {
+pub(super) fn press_package() -> Vec<u8> {
     let space = json!({"width": 2, "height": 1});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
@@ -114,7 +114,7 @@ fn screens(inputs: usize) -> Vec<(usize, [u8; 3])> {
 }
 
 // The device shows a run's `screens` counted from its `inputs_before`-th input on.
-fn show_from(state: &FakeState, inputs_before: usize) {
+pub(super) fn show_from(state: &FakeState, inputs_before: usize) {
     *state.pixel_script.lock().expect("pixel script") =
         Some(Arc::new(move |_capture: usize, inputs: usize| {
             screens(inputs.saturating_sub(inputs_before))
@@ -165,7 +165,7 @@ fn direct_run(
 }
 
 // The run is Completed on `done` after its three steps.
-fn assert_completed(receipt: &RuntimeReceipt) {
+pub(super) fn assert_completed(receipt: &RuntimeReceipt) {
     assert_eq!(
         receipt.state(),
         RuntimeReceiptState::Completed,

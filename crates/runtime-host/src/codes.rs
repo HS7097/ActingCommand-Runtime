@@ -1954,6 +1954,15 @@ actingcommand_contract::outcome_codes! {
         /// person, the instance's own or another member's of its device).
         InstanceSwitchFailingAwaitingPerson => "instance_switch_failing_awaiting_person": warning / none,
         // ---- SWITCH-ALERT: end
+        // ---- RUN-SCOPE (`contracts/runtime-outcomes.md`, "A breach of one run's own account")
+        // begin
+        /// Warning (since 0.12.149). A check of what one run's kernel sent the host, or of the
+        /// host's own state of that run, failed (a breach of the run's own account): only that
+        /// run ends, with the check's own code (`failure_code`, at `operation`), its failure
+        /// terminal written and its lease ended; nothing more of the run reaches the device or the
+        /// ledger. Once per run, under the run's links (keys `alias`, `request_id`).
+        ContainedTaskBreachContained => "contained_task_breach_contained": warning / none,
+        // ---- RUN-SCOPE: end
         // ---- Workflow #437 G1 (`contracts/device-group.md`, "A failure stays where it belongs"): begin
         /// Error. A request of a member of a device group of several that asks for the device (a
         /// client's lease, a Lab operation, a direct run, an input or application command, a
@@ -3176,6 +3185,9 @@ pub(crate) mod test_spellings {
             PolicyOutcomeProjectionInjectedFailure => "policy_outcome_projection_injected_failure": error / none,
             PolicyOutcomeTransitionTestHookAlreadyInstalled => "policy_outcome_transition_test_hook_already_installed": error / none,
             QueueOperationTestHookAlreadyInstalled => "queue_operation_test_hook_already_installed": error / none,
+            // RUN-SCOPE fix round 1 (U3): the ledger refused a run's breach warning, as it refuses
+            // a record it cannot write.
+            RunBreachWarningInjectedRefusal => "run_breach_warning_injected_refusal": error / none,
             ScheduledPolicyCheckpointMarkerWriteFailed => "scheduled_policy_checkpoint_marker_write_failed": error / none,
             ScheduledPolicyCheckpointTestHookAlreadyInstalled => "scheduled_policy_checkpoint_test_hook_already_installed": error / none,
             SchedulingTerminalAppendInjectedFailure => "scheduling_terminal_append_injected_failure": error / none,
@@ -3238,6 +3250,9 @@ pub(crate) mod test_spellings {
             InjectInstanceWorkerPanicForTest => "inject_instance_worker_panic_for_test",
             // A test makes a seed of a run count as handed out already.
             InjectTestActionSeedReuse => "inject_test_action_seed_reuse",
+            // RUN-SCOPE (0.12.149): a test sends a run's requests on its run object, or makes a
+            // step or a `Finalizing` of a run meet its run's state out of order.
+            InjectTestRunBreach => "inject_test_run_breach",
             InjectTestContainedTaskOcrFailurePersistence => "inject_test_contained_task_ocr_failure_persistence",
             InjectTestContainedTaskStabilityEventAppendFailure => "inject_test_contained_task_stability_event_append_failure",
             InjectTestContainedTaskStabilityPersistenceFailure => "inject_test_contained_task_stability_persistence_failure",

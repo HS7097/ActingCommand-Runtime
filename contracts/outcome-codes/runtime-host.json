@@ -2937,9 +2937,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports capture summary frame missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run pinned a frame it had not stored (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "capture_summary_phase_conflict": {
       "category": "error",
@@ -2957,9 +2957,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports capture summary phase conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's step completed its effect twice with no frame of the run stored between (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "capture_summary_state_conflict": {
       "category": "error",
@@ -4243,9 +4243,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task cancellation state invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's control held a cancellation reason no control asks for (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_cancellation_state_missing": {
       "category": "error",
@@ -4263,9 +4263,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task cancellation state missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run ended as cancelled while its control held no cancellation reason (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_deadline_overflow": {
       "category": "error",
@@ -4283,9 +4283,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task deadline overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's deadline, or the deadline of its package's reading, went past the clock's bound (a response deadline too far ahead). Before its package is read the run is refused (Denied); once its deadline is derived it is a breach of the run (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A request whose response deadline is out of the clock's range.",
+      "handling": "Send the run again with a response deadline within range."
     },
     "contained_task_deadline_state_invalid": {
       "category": "error",
@@ -4303,9 +4303,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task deadline state invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's control was given a deadline of none, or one another had set meanwhile (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_deadline_unavailable": {
       "category": "error",
@@ -4343,9 +4343,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task effect frame identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's effect intent was made on another frame than the run's last one (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime. On a Lab declared operation (since 0.12.25; contracts/contained-lab-operation.md) an input on another frame than the one captured last fails only that operation, not fatal: its record is written with the failure, the instance is not fenced, and no contained_task_breach_contained warning is written.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_effect_invalid": {
       "category": "error",
@@ -4363,9 +4363,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task effect invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel worked out an input that is no valid input (a point outside the frame, a duration out of range); nothing was sent (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime. On a Lab declared operation (since 0.12.25; contracts/contained-lab-operation.md) the same check fails only that operation, not fatal: its record is written with the failure, the instance is not fenced, and no contained_task_breach_contained warning is written.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_finalizing_state_invalid": {
       "category": "error",
@@ -4383,9 +4383,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task finalizing state invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel sent its Finalizing while a step of the run was still open, a second time, or with its stability, post-admission OCR or readings not closed; or it returned a success its Finalizing did not announce with that outcome (then before any terminal) (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_frame_identity_missing": {
       "category": "error",
@@ -4403,9 +4403,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task frame identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel sent a capture's completion, or a recognition's start, completion or abandonment, with no frame of the run captured (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_geometry_aspect_mismatch": {
       "category": "error",
@@ -4813,9 +4813,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task input result invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's input was answered with no committed input (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_ladder_source_state_invalid": {
       "category": "error",
@@ -4833,9 +4833,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task ladder source state invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's control was given its ladder source a second time (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_lease_deadline_invalid": {
       "category": "error",
@@ -4853,9 +4853,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task lease deadline invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's lease expires before its heartbeat reserve, so the run's deadline is out of reach (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_lease_terminal_state_inconsistent": {
       "category": "error",
@@ -5193,9 +5193,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task package state invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's control was given its package a second time (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_path_not_absolute": {
       "category": "error",
@@ -5233,9 +5233,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr comparison invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR comparison came out of order (unexpected, twice, before any observation, for another count of frames, or with no outcome key) (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_post_admission_ocr_count_overflow": {
       "category": "error",
@@ -5253,9 +5253,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr count overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's count of post-admission OCR observations went past its bound (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_post_admission_ocr_evidence_encode_failed": {
       "category": "error",
@@ -5273,9 +5273,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr evidence encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR record could not be encoded (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_post_admission_ocr_failure_correlation_missing": {
       "category": "error",
@@ -5293,9 +5293,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr failure correlation missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR failure diagnostic found no correlation among the run's links (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run already fails with its own code, which its terminal keeps: the diagnostic is not written, nothing is latched, and one warning contained_task_breach_contained tells of it. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_post_admission_ocr_failure_detail_too_large": {
       "category": "error",
@@ -5313,9 +5313,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr failure detail too large.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR failure carried a detail over 64 KiB (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run already fails with its own code, which its terminal keeps: the failure diagnostic is not written (the code stays, the detail is dropped), nothing is latched, and one warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "An OCR backend that answered a failure with a very long text.",
+      "handling": "Nothing to undo. Report the package and the OCR backend's failure; the run's own failure stays on its terminal."
     },
     "contained_task_post_admission_ocr_failure_evidence_encode_failed": {
       "category": "error",
@@ -5333,9 +5333,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr failure evidence encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR failure diagnostic could not be encoded (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run already fails with its own code, which its terminal keeps: the diagnostic is not written, nothing is latched, and one warning contained_task_breach_contained tells of it. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_post_admission_ocr_failure_frame_missing": {
       "category": "error",
@@ -5353,9 +5353,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr failure frame missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR failure diagnostic came with no frame of the run captured (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run already fails with its own code, which its terminal keeps: the diagnostic is not written, nothing is latched, and one warning contained_task_breach_contained tells of it. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_post_admission_ocr_failure_request_missing": {
       "category": "error",
@@ -5373,9 +5373,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr failure request missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR failure diagnostic found no request among the run's links (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run already fails with its own code, which its terminal keeps: the diagnostic is not written, nothing is latched, and one warning contained_task_breach_contained tells of it. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_post_admission_ocr_frame_artifact_missing": {
       "category": "error",
@@ -5393,9 +5393,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr frame artifact missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR observation named a frame whose stored picture is not the run's last (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_post_admission_ocr_frame_missing": {
       "category": "error",
@@ -5413,9 +5413,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr frame missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR record came with no frame of the run captured (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_post_admission_ocr_state_invalid": {
       "category": "error",
@@ -5433,9 +5433,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task post admission ocr state invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's post-admission OCR observation came out of order (unexpected, after its comparison, or with a frame index not the next) (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_prerequisite_admission_failed": {
       "category": "error",
@@ -5534,9 +5534,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task recognition identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel completed or abandoned a recognition it never started (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_recognition_state_invalid": {
       "category": "error",
@@ -5554,9 +5554,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task recognition state invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel started a recognition while the one before it was still open (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_recovered_after_restart": {
       "category": "error",
@@ -5734,9 +5734,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task resource reading duplicate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel handed over a reading frame, readings, an adjustment confirmation or a list out of order (after its Finalizing, or again) (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_resource_reading_frame_mismatch": {
       "category": "error",
@@ -5754,9 +5754,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task resource reading frame mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's readings, adjustments or lists named another frame than the one the run handed over in that order (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_resource_reading_frame_missing": {
       "category": "error",
@@ -5774,9 +5774,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task resource reading frame missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's readings, adjustments or lists named a frame the run did not hand over (or none), in the run or while its successful terminal publishes them (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_resource_reading_live_pool_unsupported": {
       "category": "error",
@@ -5855,9 +5855,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task sampling seed encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A seed of a run could not be derived (its input would not encode; a Lab operation's seed keeps its own handling) (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_sampling_seed_missing": {
       "category": "error",
@@ -5875,9 +5875,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task sampling seed missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run asked for a seed while the host held no seed of the run (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_sampling_seed_reused": {
       "category": "error",
@@ -5895,7 +5895,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A run asked for an action seed it had been handed already (operation derive_contained_task_action_seed). Only that run ends, not severe, before the input the seed was asked for is sent: its failure terminal is written and its lease ended as for any failure of a run in its course, and the Runtime, its other instances and later runs go on.",
+      "description": "A run asked for an action seed it had been handed already (operation derive_contained_task_action_seed). Only that run ends, not severe, before the input the seed was asked for is sent: its failure terminal is written and its lease ended as for any failure of a run in its course, and the Runtime, its other instances and later runs go on. Since 0.12.149 it is one breach of a run's own account among the others (contracts/runtime-outcomes.md, \"A breach of one run's own account\"): every later request of the run's kernel is answered with it, the run ends with it whatever its kernel returned, and one warning contained_task_breach_contained tells of it.",
       "common_causes": "A kernel path that asks for the seed of one start of a step a second time in one run. A start asks once: a draw made again after the observation before its input ran past its sampling deadline takes the first draw, a press step's later presses draw from its seed with their numbers mixed in, a scan's drags with their indexes; a package's retry and a page graph's new attempt are new starts and ask afresh. Earlier Runtimes, 0.12.147 among them, asked again at every press of a press step after its first, and at that draw made again (a press step's first press, a linear click or non-scan select step, a page graph's click or non-scan select step).",
       "handling": "Nothing to undo: the next run asks afresh. Report the package and the step whose start the run recorded last, with the run's records: a path that asks twice is a fault of the Runtime to fix."
     },
@@ -5915,9 +5915,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task selection record unreturned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel ended without a failure while it had left a run-ending select record to the host, before any terminal (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_baseline_invalid": {
       "category": "error",
@@ -5935,9 +5935,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability baseline invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability baseline did not match the package's declaration or came at another step than the run's first (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_baseline_missing": {
       "category": "error",
@@ -5955,9 +5955,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability baseline missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability comparison or terminal came with no baseline (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_comparison_invalid": {
       "category": "error",
@@ -5975,9 +5975,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability comparison invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability comparison did not follow the one before it (its step, its count or its declaration) (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_count_invalid": {
       "category": "error",
@@ -5995,9 +5995,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability count invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability comparison carried another count of unchanged frames than the one it follows from (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_count_overflow": {
       "category": "error",
@@ -6015,9 +6015,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability count overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's count of unchanged stability comparisons went past its bound (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_evidence_encode_failed": {
       "category": "error",
@@ -6035,9 +6035,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability evidence encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability comparison record could not be encoded (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_frame_identity_missing": {
       "category": "error",
@@ -6055,9 +6055,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability frame identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability record came with no frame of the run captured (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_frame_identity_reused": {
       "category": "error",
@@ -6075,9 +6075,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability frame identity reused.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability comparison was made on the frame its comparison before it was made on (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_state_missing": {
       "category": "error",
@@ -6095,9 +6095,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability state missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability state was gone while its comparison was recorded (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_step_invalid": {
       "category": "error",
@@ -6115,9 +6115,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability step invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability comparisons went past the declaration's step bound (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_step_overflow": {
       "category": "error",
@@ -6135,9 +6135,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability step overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability step index went past its bound (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_terminal_mismatch": {
       "category": "error",
@@ -6155,9 +6155,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability terminal mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability terminal did not match the comparison that reached it, or came twice (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_terminal_missing": {
       "category": "error",
@@ -6175,9 +6175,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability terminal missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability terminal came with no comparison that reached one (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_stability_terminal_reason_invalid": {
       "category": "error",
@@ -6195,9 +6195,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task stability terminal reason invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's stability comparison carried another terminal reason than its counts give (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_step_identity_mismatch": {
       "category": "error",
@@ -6215,9 +6215,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task step identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel asked for a step's seed or sent a step's record for a step that is not open, or under another operation's label (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_step_identity_missing": {
       "category": "error",
@@ -6235,9 +6235,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task step identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel finished a step the host could not find (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_step_identity_reused": {
       "category": "error",
@@ -6255,9 +6255,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task step identity reused.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's kernel started a step whose index was still open (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_step_index_overflow": {
       "category": "error",
@@ -6275,9 +6275,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports contained task step index overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's step index, with its layers' offset, went past its bound (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "contained_task_terminal_already_committed": {
       "category": "error",
@@ -8097,9 +8097,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports host package lease identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A host package run was handed a key of another instance or holder (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "host_test_observation_install_lock_poisoned": {
       "category": "error",
@@ -19904,9 +19904,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports startup package instance mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The instance a host package run was queued for is registered under another id now (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "startup_package_instance_unknown": {
       "category": "error",
@@ -19964,9 +19964,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports startup package request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The request the host made for its own package run (a startup package, a ladder rung's) did not validate (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "startup_package_requires_physical_instance": {
       "category": "error",
@@ -25394,6 +25394,28 @@
       "description": "The switch before a run of the instance instance_id has failed count times in a row (SWITCH-ALERT, contracts/device-group.md \"A switch that keeps failing\"): each application_switch_failed of a scheduled or a direct run's switch, at any step, counts, but one whose step's own code is of the ladder class planned_stop (the game's update dialog, a page for a person, a handset's start gate), which neither counts nor ends the series. A switch of the instance that succeeds, a scheduled or a direct run of it that succeeds, a resume of it or the global one (a person's, or a tool's that hands back a pause it set itself; the series ends before the pause is lifted), its removal and a restart end the series. Once the series holds two failures at least and has lasted elapsed_ms from its first, at least scheduling.unavailable_probe.attention_after_ms (limit_ms, the threshold instance_unavailable_awaiting_person reads), a person is told once per series, at a lease sweep tick at which nothing owns the instance: no pause, fence or idle stop, and no wait for a person, the instance's own or another member's of its device (the series' clock runs on meanwhile), as a runtime.failed record under the instance's links, handed to the daemon's log too. application_switch_step and failure_code name the latest failure's step and that step's own code. Nothing else follows: each failed switch still starts the switch cooldown, its run still settles failed, and no recovery ladder starts.",
       "common_causes": "The instance's application does not come to the front: it closes as it starts, a sign-in prompt, a permission dialog or a store page covers it, the device's ADB connection does not answer the foreground read, or the startup package does not reach its home page.",
       "handling": "Look at the instance's screen. When the application does not start, restart the application or the emulator with the Runtime's own tools (actingctl, the Lab). The next switch that succeeds, or a run that succeeds, ends the series; a resume of the instance ends it too."
+    },
+    "contained_task_breach_contained": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "failure_code": "required",
+        "alias": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.149",
+      "description": "A check of what one run's kernel sent the host (the order, pairing, identity, count or size of its records), or of the host's own state of that run, failed: a breach of that run's own account (contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with the check's own code (failure_code, at operation), not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with that first failure, so nothing more of the run reaches the device or the ledger. Told once per run, a runtime.failed record under the run's links (alias, the run's request_id), handed to the daemon's log too. The run's terminal keeps the check's code; this code is only the warning's.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Look at the run that failed with failure_code: its records and its package. Nothing is to be undone and the Runtime goes on; a run that breaks its own account is a fault of the Runtime or its kernel to report."
     },
     "device_held_for_member_close": {
       "category": "error",

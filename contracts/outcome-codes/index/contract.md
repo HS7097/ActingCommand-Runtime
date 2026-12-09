@@ -46,10 +46,10 @@ column means. 933 codes.
 | `capture_summary_bound_exceeded` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): capture summary bound exceeded. |
 | `capture_summary_completeness_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: capture summary completeness mismatch. |
 | `capture_summary_count_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: capture summary count mismatch. |
-| `capture_summary_count_overflow` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): capture summary count overflow. |
-| `capture_summary_frame_conflict` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): capture summary frame conflict. |
+| `capture_summary_count_overflow` | error | none | 0.12.0 | active | pending | written | A run's count of captured or stored frames went past its bound (a breach of one run's own account; contracts/runtime-outcomes.md, "A breach of one run's own… |
+| `capture_summary_frame_conflict` | error | none | 0.12.0 | active | pending | written | A run stored a frame under an index it had stored one under already (a breach of one run's own account; contracts/runtime-outcomes.md, "A breach of one run's… |
 | `capture_summary_pin_artifact_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: capture summary pin artifact mismatch. |
-| `capture_summary_pin_conflict` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): capture summary pin conflict. |
+| `capture_summary_pin_conflict` | error | none | 0.12.0 | active | pending | written | A run pinned another picture under a pin it had made already (a breach of one run's own account; contracts/runtime-outcomes.md, "A breach of one run's own… |
 | `catalog_transition_failed` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: catalog transition failed. |
 | `client_action_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): client action invalid. |
 | `command_rejected` | error | none | 0.12.0 | active | pending | written | The diagnostic code of a command.rejected record: a request the Runtime refused, or a Lab operation that failed. |
