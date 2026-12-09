@@ -425,7 +425,10 @@ impl ScanDeclaration {
         }
         // `package` revision 42: the drag within a sought page (a drag, its pause and brake already
         // judged with the moves): its two rectangles in the frame, its finger displacement at most
-        // its largest step, and its steps as a drag advance's, 1 ≤ min ≤ max ≤ b − e.
+        // its largest step, and its steps as a drag advance's, 1 ≤ min ≤ max ≤ b − e, with
+        // min ≤ 2t + 1 (t the position tolerance): a page read by the drag has no end check, so its
+        // last move onto the foot is often shorter than a step, and only then do the window of no
+        // move and the window of a step join (`ScanSession::within_window`, which stays as it is).
         if let Some(DeclaredAdvance::Drag {
             from,
             to,
@@ -443,6 +446,7 @@ impl ScanDeclaration {
             if *min_content_step_px == 0
                 || min_content_step_px > max_content_step_px
                 || i64::from(*max_content_step_px) > room
+                || i64::from(*min_content_step_px) > 2 * i64::from(track.position_tolerance_px) + 1
             {
                 return refused("seek within_page=steps_invalid");
             }

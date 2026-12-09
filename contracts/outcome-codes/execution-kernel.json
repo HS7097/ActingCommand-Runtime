@@ -3003,7 +3003,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session advanced twice without the list moving (two consecutive forward viewports repeated the one before them) and without the declared end check passing; the scan is stuck, and repeats never end a scan by themselves.",
+      "description": "A select step's scan session advanced twice without the list moving (two consecutive forward viewports repeated the one before them) and without the declared end check passing; the scan is stuck, and repeats never end a scan by themselves. Package 42: likewise a scan that reads its sought page by its seek's within_page drag and whose page stopped moving (its foot, viewport_index) before every key of the page's group of members was read, the positive evidence of a whole page; nothing is tapped.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

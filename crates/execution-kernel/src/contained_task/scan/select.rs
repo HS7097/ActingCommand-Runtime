@@ -885,15 +885,17 @@ impl ScanSession<'_> {
     /// interval.
     /// Every settled frame passes the page and the guard, is aligned against the content map
     /// within its move's window and counts toward `max_reposition_viewports`. `package` revision
-    /// 42: a scan that read its sought page by the drag within it moves by that drag alone, never
-    /// by a flip or the reposition, each move within its window of a return of at most the drag's
-    /// largest step, and each frame passes its page checks too (the sought page alone, at the
-    /// stage `select_return`).
+    /// 42: a scan that declares the drag within its sought page moves by that drag alone on every
+    /// path, never by a flip or the reposition (whether it read the page by the drag or decided on
+    /// its first frame, where no move is needed and none is made), each move within its window of
+    /// a return of at most the drag's largest step, and each frame passes its page checks too (the
+    /// sought page alone, at the stage `select_return`).
     fn return_to<S: ScanSource>(
         &mut self,
         source: &mut S,
         member: usize,
     ) -> Result<(), ContainedTaskRunError<S::Error>> {
+        let within = self.moves.within.is_some();
         let target = self.positions[member].rect;
         let band = self.geometry.band;
         let (low, high) = (target.axis_end() - band.axis_end(), target.axis - band.axis);
@@ -922,7 +924,7 @@ impl ScanSession<'_> {
                 )
                 .into());
             }
-            let motion = if self.within {
+            let motion = if within {
                 ScanDragMotion::WithinPage { toward_start }
             } else {
                 ScanDragMotion::Return {
@@ -932,13 +934,13 @@ impl ScanSession<'_> {
             };
             self.drag(source, motion)?;
             let index = self.return_viewports;
-            let reading = if self.within {
+            let reading = if within {
                 self.within_screen(source, (ExecutionKernelLocation::SelectReturn, index))?
             } else {
                 self.settle(source, None, index)?
             };
             self.return_viewports += 1;
-            let window = if self.within {
+            let window = if within {
                 self.within_return_window(last, toward_start)
             } else {
                 self.return_window(last, toward_start, reposition)

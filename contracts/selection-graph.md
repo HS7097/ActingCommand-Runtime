@@ -1305,44 +1305,69 @@ frame shows. Its `seek` may then write `within_page`, a drag of the shape of a d
 and `max_ms` hold for it too. Admission (`contained_task_select_invalid`, `scan seek
 within_page=…`) refuses another `kind` (`not_drag`), a pause of 0 or a brake that does not move or
 takes no time (`hold_invalid`), a rectangle outside the frame (`outside_frame`), a finger
-displacement above `max_content_step_px` (`finger_beyond_max_step`) and steps outside
-1 ≤ `min_content_step_px` ≤ `max_content_step_px` ≤ *b* − *e* (`steps_invalid`); the member written
-anywhere else is the kernel reader's unknown member. `package check` measures its largest step
-against the window of a step (above). The run:
+displacement above `max_content_step_px` (`finger_beyond_max_step`), and steps outside
+1 ≤ `min_content_step_px` ≤ `max_content_step_px` ≤ *b* − *e* or a `min_content_step_px` above
+2 × `position_tolerance_px` + 1 (`steps_invalid`: the page has no end check to widen the window
+below, so its two parts must join). Written beside `seek` in `page_order` the member is the kernel
+reader's unknown member (`contained_task_program_invalid`); written at the scan's top level the
+declaration gate refuses it (`resource_declaration_invalid`, `UnknownField` at
+`/operations/<i>/select/scan/within_page`). `package check` measures its largest step against the
+window of a step (above). The run:
 
-- The first frame of page *t* is read as above. Where the scan declares `early_stop` and the early
-  stop holds on that frame, the step decides there and nothing changes: no drag, and the record
-  is the one the same scan without `within_page` writes. An evaluator abort there ends the step as
-  before. A scan without `early_stop` reads the whole page first.
+- The first frame of page *t* is read as above. It decides the step only where the scan declares
+  `early_stop`, the early stop holds on that frame **and** the frame's own coverage checks pass
+  there: its leading spacing, and `Decide`'s coverage checks with the scan stopped at it (no
+  position before the readable band that was tracked and not read, the rows before its tracking
+  area full, every row close along the cross axis). A frame scrolled a few pixels into the page,
+  whose first row lies in `track.area` but out of the band, does not decide. Where it decides
+  nothing changes: no drag, and the record is the one the same scan without `within_page` writes.
+  An evaluator abort there ends the step as before. A scan without `early_stop` reads the whole page
+  first.
 - Otherwise that frame leaves the coverage (its captures stay recorded). The drag reversed moves
   up, each a reposition viewport at the stage `select_scan_start`, until two frames in a row repeat
-  the one before them: the page's top, the start evidence `rewind_check`. Past
-  `max_reposition_viewports` it fails `selection_scan_bounds_exceeded` (`reposition_viewports`);
-  `rewind_viewports` counts the flips and these drags together.
+  the one before them: the page's top, the start evidence `rewind_check`. `rewind_viewports` counts
+  the flips and these drags together.
 - From the top the page is read as a scan reads its list: the top is the start viewport at offset
   0; each drag down is a coverage viewport aligned against the one before it in the window of no
-  move or one full step of the drag, [*p* − *t*, *p* + *t*] or [*p* + *m* − *t*, *p* + *M* + *t*]
-  (never wider: a last move onto the page's foot between *t* and *m* − *t* fails
-  `selection_scan_alignment_rejected`, so the author writes *m* ≤ 2*t* + 1), read, checked for
-  spacing, a gap between bands closed by one reversed drag. The page's `start` and `end` checks are
-  not read. The scan stops where its early stop holds, the positions it has not seen bounded by
-  page *t*'s group of `members` alone; where two forward frames in a row repeat the one before
-  them (the page's foot) its trailing spacing is checked and the coverage is `complete`, recorded
-  with the end evidence `end_check` (no other word exists for it). Past `max_viewports` it fails
-  `selection_scan_bounds_exceeded` (`coverage_viewports`), past the time `duration`.
+  move or one full step of the drag, [*o* − *τ*, *o* + *τ*] or [*o* + *m* − *τ*, *o* + *M* + *τ*]
+  (*o* the offset before it, *τ* `position_tolerance_px`, *m* and *M* the drag's smallest and
+  largest steps; never wider, and admission's *m* ≤ 2*τ* + 1 makes the two one interval, so a last
+  move onto the page's foot shorter than a step aligns), read, checked for spacing, a gap between
+  bands closed by one reversed drag. The page's `start` and `end` checks are evaluated on every
+  viewport as on any scan's, and judge nothing here: they judge the list, not the page. The scan
+  stops where its early stop holds, the positions it has not seen bounded by page *t*'s group of
+  `members` alone, and is then not held to the next rule.
+- Where two forward frames in a row repeat the one before them (the page's foot), its trailing
+  spacing and `Decide`'s coverage checks are judged, and then every key of page *t*'s group of
+  `members` must have been read at some position. Frames that do not move are weak evidence of a
+  top or a foot (two drags the list did not take look the same); the page's declared keys all read
+  are the positive evidence that it was read whole. A key not read fails
+  `selection_scan_end_unconfirmed` (stage `select_scan_end`, `viewport_index` the foot's), as a list
+  that stopped without positive evidence of its end; a false top fails so too, its first keys never
+  read. The wanted key is one of page *t*'s, so it is read there or the step fails there; a page
+  that never shows one of its declared keys fails as well, nothing pressed, and its author corrects
+  the group. With every key read the coverage is `complete`, recorded with the end evidence
+  `end_check` (no other word exists for it).
+- The bounds are the scan's. The two frames at the foot that do not move are coverage viewports and
+  count against `max_viewports` as every coverage viewport does (past it
+  `selection_scan_bounds_exceeded`, `coverage_viewports`); past `max_ms` the same code with
+  `duration`. The flips to page *t*, the drags up to its top and the return's drags share one
+  `max_reposition_viewports` (past it the same code, `reposition_viewports`): an author who raises
+  it so that a long page can be read raises the bound of the flips with it.
 - Every frame after such a drag (up, down, a corrective, a return and F2) is judged by its guard and
   its page left or kept as every frame is, and by its page checks: exactly one passes and it is
   page *t*'s, else `selection_scan_alignment_rejected` (on F2, `reposition_failed` at `confirm`).
   Recognition, the readable band and the alignment's rules are those of every scan: a row out of
   the band is not read until a frame shows it whole, and one position read as two identities fails
   `selection_scan_identity_mismatch`.
-- `Decide` follows. The return moves by the drag alone, never by a flip or the reposition, in the
-  window of a return of at most `max_content_step_px`, each frame counted as a return viewport;
-  `Confirm` reads the chosen identity on a fresh F2 and taps its own click box there. The wanted key
-  at neither end is `selection_not_selected`. Every failure comes before the tap.
+- `Decide` follows. On every path the return moves by the drag alone (the frame that decided at
+  once needs none), never by a flip or the reposition, in the window of a return of at most
+  `max_content_step_px`, each frame counted as a return viewport; `Confirm` reads the chosen
+  identity on a fresh F2 and taps its own click box there. Every failure comes before the tap.
 
-A replay takes these drags, either way, from its next frames. The recorder does not write the member:
-a package gains it by hand.
+A replay takes these drags, either way, from its next frames, and fails
+`selection_scan_replay_frame_missing` where they run out. The recorder does not write the member: a
+package gains it by hand.
 
 The same scan session reads a list for a `read_list` step (Workflow #428 S168-4,
 [resource-readings.md](resource-readings.md), "List readings"), of a page graph or (Workflow #428

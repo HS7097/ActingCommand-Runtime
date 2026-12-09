@@ -1595,6 +1595,10 @@ const POSITION_UNREAD: &str = ExecutionKernelCode::SelectionScanPositionUnread.a
 const IDENTITY_MISMATCH: &str = ExecutionKernelCode::SelectionScanIdentityMismatch.as_str();
 const IDENTITY_UNCONFIRMED: &str = ExecutionKernelCode::SelectionIdentityUnconfirmed.as_str();
 const PROGRAM_INVALID: &str = ExecutionKernelCode::ContainedTaskProgramInvalid.as_str();
+const END_UNCONFIRMED: &str = ExecutionKernelCode::SelectionScanEndUnconfirmed.as_str();
+const GUARD_REFUSED: &str = ExecutionKernelCode::ContainedTaskGuardRefused.as_str();
+const PAGE_CHANGED: &str = ExecutionKernelCode::SelectionPageChanged.as_str();
+const FRAME_MISSING: &str = ExecutionKernelCode::SelectionScanReplayFrameMissing.as_str();
 
 // The groups of members of the within tests: page 1, the sought one, shows five stages.
 const WITHIN_MEMBERS: [&[&str]; 3] = [
@@ -1697,12 +1701,22 @@ fn scrolled(rows: &[&str], scroll: i32) -> View {
     }
 }
 
-// The stand-in of the within tests: as `Device`, and from its capture `at` on (`then`) it shows
-// another view without a move.
+// What the stand-in of the within tests refuses from one of its captures on: the step's guard on
+// its frame, or the capture itself, whose frame shows another page than the step's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    Guard,
+    Page,
+}
+
+// The stand-in of the within tests: as `Device`; from its capture `at` on (`then`) it shows
+// another view without a move, and from its capture `at` on (`refused`) it refuses its guard or
+// its capture.
 struct Scrolled {
     current: View,
     moved: VecDeque<View>,
     then: Option<(u32, View)>,
+    refused: Option<(u32, Refused)>,
     clock: Duration,
     captures: u32,
     drags: Vec<ScanDrag>,
@@ -1713,6 +1727,7 @@ fn scrolled_device(first: View, moved: Vec<View>) -> Scrolled {
         current: first,
         moved: moved.into(),
         then: None,
+        refused: None,
         clock: Duration::ZERO,
         captures: 0,
         drags: Vec::new(),
@@ -1726,6 +1741,12 @@ impl Scrolled {
             .iter()
             .map(|instance| instance.rect)
             .collect()
+    }
+
+    // Whether it refuses `what` at its latest capture.
+    fn refuses(&self, what: Refused) -> bool {
+        self.refused
+            .is_some_and(|(at, refused)| refused == what && self.captures >= at)
     }
 }
 
@@ -1746,6 +1767,14 @@ impl ScanSource for Scrolled {
     ) -> Result<Vec<CandidateRect>, ContainedTaskRunError<String>> {
         self.clock += interval;
         self.captures += 1;
+        // As a run's capture does when the frame shows another page than the step's.
+        if self.refuses(Refused::Page) {
+            return Err(ContainedTaskError::with_detail(
+                ExecutionKernelCode::SelectionPageChanged.code(),
+                "operation=pick from=list observed_page=detail",
+            )
+            .into());
+        }
         let switch = self
             .then
             .as_ref()
@@ -1763,6 +1792,16 @@ impl ScanSource for Scrolled {
             end_check: self.current.end,
             frame_id: Some(frame_id(self.captures)),
         })
+    }
+
+    fn guard(&mut self) -> Result<(), ContainedTaskRunError<String>> {
+        if self.refuses(Refused::Guard) {
+            return Err(ContainedTaskError::new(
+                ExecutionKernelCode::ContainedTaskGuardRefused.code(),
+            )
+            .into());
+        }
+        Ok(())
     }
 
     fn drag(&mut self, drag: ScanDrag) -> Result<(), ContainedTaskRunError<String>> {
@@ -1814,13 +1853,22 @@ struct Selected {
     device: Scrolled,
 }
 
-fn within_select(scan: &ScanDeclaration, stage: &str, mut device: Scrolled) -> Selected {
-    let layout = stand_in_layout();
+fn within_select(scan: &ScanDeclaration, stage: &str, device: Scrolled) -> Selected {
+    within_select_in(&stand_in_layout(), scan, stage, device)
+}
+
+// The same over `layout` in place of the stand-in's.
+fn within_select_in(
+    layout: &CandidateLayout,
+    scan: &ScanDeclaration,
+    stage: &str,
+    mut device: Scrolled,
+) -> Selected {
     let policy = stand_in_policy();
     let facts = wanted(stage);
     let mut session = ScanSession::new(
         scan,
-        &layout,
+        layout,
         &policy,
         &facts,
         NOW,
@@ -2013,37 +2061,40 @@ fn within_a_page_at_its_foot_is_dragged_up_to_its_top_and_read_from_there() {
     );
 }
 
-// Within test 4: a page that shows the wanted stage at neither end (four cards, which the drags
-// move neither way): two drags up, two down that do not move (its foot), coverage `complete`, the
-// decision `empty`, and the step, which declares no `on_empty`, fails `selection_not_selected`.
+// Within test 4 (fix round 1, in place of the first round's "the stage at neither end is
+// not selected"): the page's foot is complete only once every stage of its group of members was
+// read. A page that shows four of its five stages (the wanted one never), which the drags move
+// neither way: two drags up, two down that do not move (its foot, viewport 2), and the step fails
+// `selection_scan_end_unconfirmed` at `select_scan_end` with that viewport, before any decision.
+// A false top: a page stopped at its foot whose drags up are not taken, read without `early_stop`
+// from there down to the same foot, never shows its first stage: the same failure, where the
+// frames alone would have made the foot the top and the coverage complete.
 #[test]
-fn within_a_stage_at_neither_end_of_its_page_is_not_selected() {
+fn within_a_foot_that_leaves_a_stage_of_the_page_unread_fails_end_unconfirmed() {
     let rows = ["stage_0b", "stage_1a", "stage_1b", "stage_2a"];
     let page = || scrolled(&rows, 0);
-    let selected = within_select(
-        &within_scan(true, |_| {}),
-        "stage_2b",
-        scrolled_device(page(), vec![page(), page(), page(), page()]),
-    );
-    assert_eq!(scrolled_motions(&selected.device), [UP, UP, DOWN, DOWN]);
-    assert_eq!(selected.selection.coverage, ScanCoverageState::Complete);
-    assert_eq!(selected.selection.decision.outcome, SelectionOutcome::Empty);
-    let coverage = selected.projection.coverage();
-    assert_eq!(coverage.start, Some(ScanStartEvidence::RewindCheck));
-    assert_eq!(
-        coverage.end,
-        Some(actingcommand_contract::ScanEndEvidence::EndCheck)
-    );
-    assert_eq!(
-        recorded_viewports(&selected.projection),
-        [
-            (ScanViewportMotion::Start, 0),
-            (ScanViewportMotion::Forward, 0),
-            (ScanViewportMotion::Forward, 0)
-        ]
-    );
-    let error = select_failure("at neither end", &selected.selection.end);
-    assert_eq!(error.code().as_str(), NOT_SELECTED, "{error}");
+    let foot = || scrolled(&PAGE_ROWS, FOOT);
+    for (case, scan, stage, device) in [
+        (
+            "a stage the page never shows",
+            within_scan(true, |_| {}),
+            "stage_2b",
+            scrolled_device(page(), vec![page(), page(), page(), page()]),
+        ),
+        (
+            "a top that is the foot",
+            within_scan(false, |_| {}),
+            "stage_0b",
+            scrolled_device(foot(), vec![foot(), foot(), foot(), foot()]),
+        ),
+    ] {
+        let Ran { result, device } = within_run(&scan, stage, device);
+        let error = failure(case, &result);
+        assert_eq!(error.code().as_str(), END_UNCONFIRMED, "{case}: {error}");
+        assert_eq!(value(error, "stage"), "select_scan_end", "{case}");
+        assert_eq!(value(error, "viewport_index"), 2, "{case}");
+        assert_eq!(scrolled_motions(&device), [UP, UP, DOWN, DOWN], "{case}");
+    }
 }
 
 // Within test 5: every frame after a drag within the page shows the sought page by its page
@@ -2349,6 +2400,236 @@ fn within_the_return_drags_and_never_flips() {
     );
 }
 
+// Within test 13 (fix round 1): the first frame of the sought page decides only where its
+// own coverage checks pass too. A first frame scrolled 10 px into the page shows the wanted stage
+// whole and its early stop holds, but its first card, inside the tracking area and out of the
+// readable band, is tracked and not read. The same scan without `within_page` fails there,
+// `selection_scan_position_unread` (position 0, viewport 0); with it the frame does not decide:
+// three drags up (one that moves, two that do not), the top read as the start viewport, the early
+// stop holds there and the stage is pressed in its own box (y 180).
+#[test]
+fn within_a_first_frame_with_a_tracked_card_it_cannot_read_is_read_again_from_the_top() {
+    let top = || scrolled(&PAGE_ROWS, 0);
+    let first = || scrolled(&PAGE_ROWS, 10);
+    let without = stand_in_scan(|declared| {
+        declared["advance"]["page_order"]["seek"]["members"] = json!(WITHIN_MEMBERS);
+        declared["early_stop"] = json!("upper_bound");
+    });
+    let Ran { result, device } = within_run(&without, "stage_1a", scrolled_device(first(), vec![]));
+    let error = failure("without the drag", &result);
+    assert_eq!(error.code().as_str(), POSITION_UNREAD, "{error}");
+    assert_eq!(value(error, "position_index"), 0);
+    assert_eq!(value(error, "viewport_index"), 0);
+    assert!(device.drags.is_empty());
+
+    let selected = within_select(
+        &within_scan(true, |_| {}),
+        "stage_1a",
+        scrolled_device(first(), vec![top(), top(), top()]),
+    );
+    assert_eq!(scrolled_motions(&selected.device), [UP, UP, UP]);
+    let coverage = selected.projection.coverage();
+    assert_eq!(coverage.state, ScanCoverageState::EarlyStopped);
+    assert_eq!(coverage.start, Some(ScanStartEvidence::RewindCheck));
+    assert_eq!(selected.projection.reposition().rewind_viewports, 3);
+    assert_eq!(
+        recorded_viewports(&selected.projection),
+        [(ScanViewportMotion::Start, 0)]
+    );
+    assert_eq!(
+        recorded_members(&selected.projection),
+        [("stage_1a".to_owned(), 0)]
+    );
+    assert_eq!(
+        pressed(&selected.selection.end),
+        ("stage_1a".to_owned(), 180)
+    );
+}
+
+// Within test 14 (fix round 1): every frame after a drag within the page is judged as every
+// frame of a scan is. After the drag down (the captures of the first frame, 1, of the two drags
+// up, 2 to 5, and of the drag down, 6 and 7) a frame whose guard fails ends the step with the
+// guard's refusal, `contained_task_guard_refused`, and a capture that shows another page than the
+// step's with `selection_page_changed`; both before any decision.
+#[test]
+fn within_a_frame_whose_guard_fails_or_that_left_the_page_fails_the_step() {
+    let top = || scrolled(&PAGE_ROWS, 0);
+    for (case, refused, code) in [
+        ("the guard", Refused::Guard, GUARD_REFUSED),
+        ("another page", Refused::Page, PAGE_CHANGED),
+    ] {
+        let mut device = scrolled_device(top(), vec![top(), top(), scrolled(&PAGE_ROWS, FOOT)]);
+        device.refused = Some((6, refused));
+        let Ran { result, device } = within_run(&within_scan(true, |_| {}), "stage_2b", device);
+        let error = failure(case, &result);
+        assert_eq!(error.code().as_str(), code, "{case}: {error}");
+        assert_eq!(scrolled_motions(&device), [UP, UP, DOWN], "{case}");
+    }
+}
+
+// The stand-in's layout with a readable band of y 60 to 300, two cards whole (b − e = 160).
+fn narrow_layout() -> CandidateLayout {
+    let mut layout = stand_in_layout();
+    layout.readable_band =
+        serde_json::from_value(json!({"x": 0, "y": 60, "width": 400, "height": 240}))
+            .expect("the band");
+    layout
+}
+
+// The sought page under `narrow_layout`, scrolled by `scroll`: as `scrolled`, each card named only
+// where it lies whole in that band (y 60 to 220).
+fn narrow(scroll: i32) -> View {
+    let instances = PAGE_ROWS
+        .iter()
+        .zip(0_i32..)
+        .filter_map(|(stage, row)| {
+            let y = 60 + 120 * row - scroll;
+            let named = (60..=220).contains(&y);
+            (0..=520)
+                .contains(&y)
+                .then(|| within_card(stage, y, named, named.then_some(*stage)))
+        })
+        .collect();
+    View {
+        instances,
+        pages: vec![1],
+        start: false,
+        end: false,
+    }
+}
+
+// Within test 15 (fix round 1): a gap between the bands is closed by one reversed drag, as
+// an advance's corrective closes one. Under `narrow_layout` the drag's largest step is 160; from
+// the top a drag down moves the page 164 px (a full step and the tolerance, which its window
+// takes), so its band starts 4 px too late to overlap the top's by a card: one drag up, aligned in
+// the reversed window, brings it back to 84 and closes the gap; the next drag down (to 244) shows
+// the wanted stage whole and the early stop holds there. The record keeps the corrective as a
+// coverage viewport; the stage is fixed in viewport 3 and pressed in its own box (y 176).
+#[test]
+fn within_a_gap_between_two_bands_is_closed_by_one_reversed_drag() {
+    let scan = within_scan(true, |declared| {
+        declared["advance"]["page_order"]["seek"]["within_page"]["max_content_step_px"] =
+            json!(160);
+    });
+    let selected = within_select_in(
+        &narrow_layout(),
+        &scan,
+        "stage_2a",
+        scrolled_device(
+            narrow(0),
+            vec![narrow(0), narrow(0), narrow(164), narrow(84), narrow(244)],
+        ),
+    );
+    assert_eq!(scrolled_motions(&selected.device), [UP, UP, DOWN, UP, DOWN]);
+    assert_eq!(
+        selected.projection.coverage().state,
+        ScanCoverageState::EarlyStopped
+    );
+    assert_eq!(
+        recorded_viewports(&selected.projection),
+        [
+            (ScanViewportMotion::Start, 0),
+            (ScanViewportMotion::Forward, 164),
+            (ScanViewportMotion::Corrective, 84),
+            (ScanViewportMotion::Forward, 244)
+        ]
+    );
+    assert_eq!(
+        recorded_members(&selected.projection),
+        [("stage_2a".to_owned(), 3)]
+    );
+    assert_eq!(
+        pressed(&selected.selection.end),
+        ("stage_2a".to_owned(), 176)
+    );
+}
+
+// Within test 16 (fix round 1): a return longer than the drag's largest step takes more
+// than one drag, each a return viewport counted with the drags up against
+// `max_reposition_viewports`. With a largest step of 50 and no `early_stop` the page is read down
+// from its top (0, 50, 80 and the two frames at its foot that do not move); the wanted stage is at
+// the top, 80 px back: two drags up, to 40 and to 0, two return viewports, and the stage is pressed
+// at y 60 on F2. With `max_reposition_viewports` 3 the two drags up to the top and the first return
+// drag spend it: the second return drag is not made, `selection_scan_bounds_exceeded`
+// (`reposition_viewports`, 3) at `select_return`, recorded as `reposition_failed` at `return`, and
+// nothing is pressed.
+#[test]
+fn within_a_return_beyond_one_step_takes_more_drags_and_counts_against_the_bound() {
+    let short = |bound: u32| {
+        within_scan(false, move |declared| {
+            let within = &mut declared["advance"]["page_order"]["seek"]["within_page"];
+            // A finger displacement within the largest step, as admission holds it.
+            within["to"] = rect_json(ClickRect {
+                x: 150,
+                y: 300,
+                width: 100,
+                height: 20,
+            });
+            within["max_content_step_px"] = json!(50);
+            declared["bounds"]["max_reposition_viewports"] = json!(bound);
+        })
+    };
+    let top = || scrolled(&PAGE_ROWS, 0);
+    let read = || {
+        vec![
+            top(),
+            top(),
+            scrolled(&PAGE_ROWS, 50),
+            scrolled(&PAGE_ROWS, FOOT),
+            scrolled(&PAGE_ROWS, FOOT),
+            scrolled(&PAGE_ROWS, FOOT),
+            scrolled(&PAGE_ROWS, 40),
+        ]
+    };
+    let mut moved = read();
+    moved.push(top());
+    let selected = within_select(&short(4), "stage_0b", scrolled_device(top(), moved));
+    assert_eq!(
+        scrolled_motions(&selected.device),
+        [UP, UP, DOWN, DOWN, DOWN, DOWN, UP, UP]
+    );
+    assert_eq!(selected.selection.coverage, ScanCoverageState::Complete);
+    assert_eq!(selected.projection.reposition().rewind_viewports, 2);
+    assert_eq!(selected.projection.reposition().return_viewports, 2);
+    assert!(
+        matches!(
+            &selected.selection.confirmation,
+            TaskSelectionConfirmation::IdentityMatched {
+                content_offset_px: 0,
+                ..
+            }
+        ),
+        "{:?}",
+        selected.selection.confirmation
+    );
+    assert_eq!(
+        pressed(&selected.selection.end),
+        ("stage_0b".to_owned(), 60)
+    );
+
+    let selected = within_select(&short(3), "stage_0b", scrolled_device(top(), read()));
+    assert_eq!(
+        scrolled_motions(&selected.device),
+        [UP, UP, DOWN, DOWN, DOWN, DOWN, UP]
+    );
+    assert!(
+        matches!(
+            &selected.selection.confirmation,
+            TaskSelectionConfirmation::RepositionFailed {
+                stage: actingcommand_contract::TaskSelectionRepositionStage::Return,
+                ..
+            }
+        ),
+        "{:?}",
+        selected.selection.confirmation
+    );
+    let error = select_failure("the bound", &selected.selection.end);
+    assert_eq!(error.code().as_str(), BOUNDS_EXCEEDED, "{error}");
+    assert_eq!(value(error, "stage"), "select_return");
+    assert_eq!(value(error, "scan_bound"), "reposition_viewports");
+    assert_eq!(value(error, "limit_count"), 3);
+}
+
 // The drag within the sought page of the package's scan (`seek_scan`), down from y 40 to y 20.
 fn package_within(patch: impl FnOnce(&mut Value)) -> Value {
     let mut declared = json!({"kind": "drag", "from": tap_json([20, 40, 8, 4]),
@@ -2493,4 +2774,69 @@ fn within_a_replay_takes_each_drag_within_the_page_from_its_next_frames() {
     );
     let chosen = decided.chosen.expect("the default's stage");
     assert_eq!(chosen.identity, "stage_1b");
+}
+
+// Within test 17 (fix round 1), offline: a replay whose saved frames run out within the
+// page fails and never passes. The frames of the first frame, two drags up and one drag down (four
+// frames, each settling on two captures) leave the second drag down without its frame:
+// `selection_scan_replay_frame_missing`.
+#[test]
+fn within_a_replay_whose_frames_run_out_fails_frame_missing() {
+    let task = admitted(
+        "a drag within the sought page",
+        &control(stage_variable(|_| {})),
+        &pick_task(within_seek_scan(package_within(|_| {}))),
+    );
+    let error = dry_run_scan_decide(
+        &task,
+        "pick",
+        settled(&[Screen::Page(1); 4]),
+        (&snapshot(), NOW),
+        &task.default_run_values(),
+        None,
+    )
+    .expect_err("frames that run out within the page");
+    assert_eq!(error.code().as_str(), FRAME_MISSING, "{error}");
+}
+
+// Within test 18 (fix round 1), admission: the drag's smallest step is at most twice the
+// position tolerance and one (the package's tolerance is 1, so 3), the bound under which the
+// window of no move and the window of a step join; 3 is admitted and 4 refused,
+// `contained_task_select_invalid` with `scan seek within_page=steps_invalid`.
+#[test]
+fn within_admission_refuses_a_smallest_step_beyond_twice_the_tolerance_and_one() {
+    let declared = || control(stage_variable(|_| {}));
+    let smallest = |step: u32| {
+        pick_task(within_seek_scan(package_within(|drag| {
+            drag["min_content_step_px"] = json!(step);
+        })))
+    };
+    admitted("a smallest step of 3", &declared(), &smallest(3));
+    let error = match load(&declared(), &smallest(4)) {
+        Ok(_) => panic!("a smallest step of 4: admitted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code().as_str(), SELECT_INVALID, "{error}");
+    assert_eq!(
+        error.detail(),
+        Some("operation=pick scan seek within_page=steps_invalid")
+    );
+}
+
+// Within test 19 (fix round 1): a seek never ends empty, so a step whose seek drags within
+// its page is refused beside `on_empty` as every seek is (Workflow #500 SEEK), before any run:
+// `contained_task_select_invalid` with `scan seek on_empty=declared`.
+#[test]
+fn within_a_seek_beside_on_empty_is_refused() {
+    let mut task = pick_task(within_seek_scan(package_within(|_| {})));
+    task["operations"][0]["select"]["on_empty"] = json!({"outcome_key": "stage_empty"});
+    let error = match load(&control(stage_variable(|_| {})), &task) {
+        Ok(_) => panic!("a seek beside on_empty: admitted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code().as_str(), SELECT_INVALID, "{error}");
+    assert_eq!(
+        error.detail(),
+        Some("operation=pick scan seek on_empty=declared")
+    );
 }
