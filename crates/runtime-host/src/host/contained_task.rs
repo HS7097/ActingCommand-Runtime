@@ -5802,14 +5802,40 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             action_id.transport(),
         ))
         .map_err(RequestFailure::poison_without_terminal)?;
+        // Tests only: the seed the test names (the n-th asked from its injection on) counts as
+        // handed out already in this run, as a kernel that asked for it twice would leave it.
+        #[cfg(test)]
+        if self.host.action_seed_reuse_for_test.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |left| left.checked_sub(1),
+        ) == Ok(1)
+        {
+            self.used_action_seeds.insert(action_seed);
+        }
+        // A seed this run handed out already is asked for again ("One seed per step",
+        // `contracts/resource-declarations.md`): the input it is asked for would sample the points
+        // an earlier input sampled. The check guards one run's sampling, not the ledger or a lease,
+        // so only this run ends, before that input is sent: `contained_task_sampling_seed_reused`,
+        // not severe, its failure terminal written and its lease ended as for any failure of a run
+        // in its course (a run capture's refusal of a device system without its backend fails a
+        // run alike). The Runtime, its other instances and later runs go on.
         if !self.used_action_seeds.insert(action_seed) {
-            return Err(RequestFailure::poison_without_terminal(
-                RuntimeHostError::fatal(
-                    HostCode::ContainedTaskSamplingSeedReused,
-                    HostLocation::DeriveContainedTaskActionSeed,
-                    RuntimeErrorCode::RuntimeHalted,
-                ),
-            ));
+            let reused = RuntimeHostError::request(
+                HostCode::ContainedTaskSamplingSeedReused,
+                HostLocation::DeriveContainedTaskActionSeed,
+                RuntimeErrorCode::BackendOperationFailed,
+            );
+            return Err(RequestFailure {
+                state: RuntimeReceiptState::Failed,
+                terminal: None,
+                poison_runtime: false,
+                task_failure: Some(TaskFailureEvidence {
+                    outcome: reused.outcome(),
+                    severe: false,
+                }),
+                error: Box::new(reused),
+            });
         }
         Ok(Some(action_seed))
     }

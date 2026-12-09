@@ -163,6 +163,9 @@ mod gate_463_kp1;
 // Workflow #477 LR-1: a press step of a linear plan presses its count on its page.
 #[cfg(test)]
 mod gate_477_lr1;
+// A press step asks for its action seed once; each later press draws from it with its number.
+#[cfg(test)]
+mod gate_press_seed;
 // Workflow #506 S1: a bounded loop of a linear plan, each round decided on its own frame.
 #[cfg(test)]
 mod gate_506_loop;

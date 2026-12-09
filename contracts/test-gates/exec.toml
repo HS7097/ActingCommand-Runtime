@@ -5394,3 +5394,12 @@ tests = [
     "actingcommand-resource-tooling::lib::gate_variable_block::vb_t4_a_root_without_a_problem_is_checked_as_before",
 ]
 incident = ["LAB-GAPS D1"]
+
+# One seed per press step (the coordinator's ruling of 12-09, S1 and S5; contracts/linear-steps.md, "Pressing on one page", "One seed per step"; contracts/resource-declarations.md, "One seed per step"; no new code, no ledger word, no configuration key, no interface revision): a press step asks the runtime for its action seed once, at its first press, which draws from that seed; each later press draws, with the same touch keys, from the seed with its number mixed in by the kernel. On synthetic neutral zip packages in LR-1's fixture (2 x 1 frames, pixel 0 the page: home, list, done), the path open (home to list, a trusted point), plus (list to list, a trusted box over the whole frame) and start (list to done, a trusted point), on the kernel's scripted runtime and clock and a runtime around it that hands each step's seed out once per run as the host does (a second ask for one step's seed is an error) and has no touch configuration: plus declaring 4 starts once and presses four times, each step's seed asked once in path order, Completed on done after three steps and six inputs; the first press draws from plus's own seed, the four seeds pairwise different, each press's input the uniform draw (xorshift64_uniform_rect_v1, written again from its contract) of its own seed; a second run on a device handing out the same seeds draws the same four presses (1). plus declaring 1, and the maximum in a run without a dispatch, each ask each step's seed once, plus starting once and pressing once from its own seed, the run's three inputs open's tap, the uniform draw of plus's seed and start's tap, Completed on done (2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_press_seed::press_seed_t1_four_presses_ask_for_the_seed_once_and_each_draws_from_its_own",
+    "actingcommand-execution-kernel::lib::contained_task::gate_press_seed::press_seed_t2_a_count_of_one_and_the_maximum_draw_from_the_steps_seed_as_before",
+]
+incident = []
