@@ -20,6 +20,19 @@
 //! Fix round 1 (rd-1123/brief-503-memr-fix1.md): relief's stop reads the commit once more on its
 //! claim's key (ruling 4), so a seam may script its reads in order (`commit_scripted`); with no
 //! emulator on nothing is told (ruling 5); the planner's shared conditions (ruling 3).
+//!
+//! #71 (a read no test asked for): the lease sweep (`lease_sweep_loop`, every 50 ms of real time)
+//! runs the idle check at most once per second of the Runtime's clock, with the scheduler's plans,
+//! none here. It wakes an instance asleep after `stop_emulator` once the wake its stop planned is
+//! due on the Runtime's clock, and the wake's automatic start asks the start gate, which reads the
+//! commit at once. With the plans' next task three minutes ahead, the wake of relief's stop (the
+//! default lead of five minutes before that task) was due as soon as the stop had ended, so the
+//! sweep's first check after a step of the clock woke the instance whenever real time placed it
+//! after the stop: memr_8 counted a seventh read on a slow CI runner where it asserts six. The
+//! plans' next task is now ten minutes ahead (`idle_plan`): the wake of relief's stop is five
+//! minutes after the plan, later than any time a test here sets the clock to, so the sweep finds
+//! no wake due whenever it runs, and an instance is woken only where a test asks (memr_3's due
+//! plan). Every read is one a test makes or causes.
 
 use super::emulator_controller::stopped_state;
 use super::gate_369_s6c::{GATE_WAIT, connectivity, instance_scope, pause, resume, send};
@@ -211,13 +224,17 @@ fn relief_host(
         .expect("runtime host")
 }
 
-/// A plan evaluated at `at` with no task due and the next one three minutes later: an instance
-/// idle between wakes a few minutes apart, too close for its idle action to stop it by itself.
+/// A plan evaluated at `at` with no task due and the next one ten minutes later: an instance idle
+/// between wakes some minutes apart, too close for its idle action to stop it by itself (the
+/// default `idle.min_gap_ms` is 30 minutes). The wake relief's stop takes from it, five minutes
+/// before that task (the default `idle.stop_emulator_wake_lead_ms`), is five minutes after `at`:
+/// no test here sets the clock that far, so the lease sweep's idle check never finds it due (#71,
+/// in the module's notes).
 const fn idle_plan(at: u64) -> IdlePlan {
     IdlePlan {
         evaluated_at_unix_ms: at,
         due_now: false,
-        next_wake_unix_ms: Some(at + 3 * MINUTE_MS),
+        next_wake_unix_ms: Some(at + 10 * MINUTE_MS),
         reading_due_unix_ms: None,
     }
 }
@@ -353,7 +370,7 @@ fn of_alias(line: &Outcome, code: HostCode, alias: &str) -> bool {
     line.is(code) && line.value("alias") == Some(&json!(alias))
 }
 
-// An entry-blocked instance B and an instance A idle between wakes three minutes apart, the
+// An entry-blocked instance B and an instance A idle between wakes ten minutes apart, the
 // commit at 4 GiB, below the default line of 6 GiB. Below the line for 1 ms less than the confirm
 // time nothing is stopped and nothing told; at the confirm time exactly one emulator is stopped,
 // B's (entry_blocked before idle), told with its values under B after its stop. The run of
