@@ -182,7 +182,10 @@ outside the multi-Nemu gate, or it is a member of a device group of several) is 
 under the lapsed lease, which `begin_resource_close` refuses (`lease_expired`) every time: the
 lease sweep and an acquire that meets a due lease end only a lease whose time is over. A run's
 lease that lapsed in its end phase is #411 A64's: the refused close fences the instance and
-the session is closed once the lease has ended (`close_lapsed_run_session_guarded`). Workflow
+the session is closed once the lease has ended (`close_lapsed_run_session_guarded`). Not a lease
+that had lapsed already when an end that is not the run's deadline began (LEASE-GONE fix round 1,
+[runtime-config.md](runtime-config.md), "LEASE-GONE"): that end has its phase, but its closes are
+a holder's own end's of a lapsed lease, Workflows #461 and #475 below. Workflow
 #458 (Runtime 0.12.60) does the same for every other lease at its expiry (a client's, a Lab
 session's, a direct run's outside its end phase, an operator's claim, the Runtime's own claims
 and dedicated leases): the refusal is recorded once (it names the lease; its stage is the session
@@ -218,8 +221,8 @@ retention, and the request's boundary latches it with the owner not retained; Wo
 round 2). Workflow #475
 (Runtime 0.12.67) does the same for five closes made under a held key whose lease lapsed before
 the lease sweep met it: a failed run's hand-over of its key to its admitted ladder
-(`hand_off_to_ladder`, a run whose lease lapsed before its end began, which no end phase
-covers); a pre-emption's hand-over of an idle or preempted lease, and its end of that lease
+(`hand_off_to_ladder`, a run whose lease lapsed before its end began, which no end phase of #411
+A64 covers); a pre-emption's hand-over of an idle or preempted lease, and its end of that lease
 (`perform_transfer`, `promote_idle_preemption`, `transfer_preempted_while_guarded`); an
 application command's preparation (`prepare_application_resources_result`); a backend switch's
 close of the kept or the candidate session (`close_switch_session`); and a member switch's close

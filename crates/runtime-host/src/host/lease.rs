@@ -2217,9 +2217,11 @@ impl HostShared {
             .map_err(|failure| *failure.error)?;
         // Workflow #475 (`contracts/read-session-resource-close.md`): the hand-over is the run's
         // own end of its lease, which may meet the lease lapsed before the sweep did; a run whose
-        // lease lapsed before its end began has no end phase, so #411 A64 does not take the
-        // refusal. As at a backend failure's end (#461), a close the lapsed lease refuses is
-        // recorded once, fences this instance only and is owed (`fence_expired_lease_close`).
+        // lease lapsed before its end began has no end phase that #411 A64 takes (LEASE-GONE fix
+        // round 1, V2: its end phase is marked `lapsed_before`, which `close_lease_lapsed` passes
+        // over), so A64 does not take the refusal. As at a backend failure's end (#461), a close
+        // the lapsed lease refuses is recorded once, fences this instance only and is owed
+        // (`fence_expired_lease_close`).
         // Owed, from this end or from a close made under the lease before it (a failed input's),
         // the key is handed to no one: the ladder is returned, the caller's lease end
         // (`cleanup_token_guarded`, a backend failure's) makes the close once and clears the

@@ -1080,10 +1080,17 @@ impl StopReset {
 
 /// #411 A64 (ruling C-43): the end phase of a run that reached its deadline while it held its
 /// lease: the lease its end runs under and the Runtime-clock instant its end grace ends.
+/// LEASE-GONE fix round 1 (the coordinator's revision, V2): `lapsed_before` marks the end phase of
+/// a run that ended otherwise than at its deadline with its lease already lapsed, though still
+/// held by the scheduler. The phase keeps the lease from the sweep and lets the terminal through
+/// as any end phase does, but a close that meets that lapsed lease is not #411 A64's
+/// (`HostShared::close_lease_lapsed`): it is owed and fenced as #461 and #475 owe it, so the
+/// run's hand-over of its key withholds the key until that close is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct RunEndPhase {
     pub(super) lease_id: LeaseId,
     pub(super) until_monotonic_ms: u64,
+    pub(super) lapsed_before: bool,
 }
 
 /// LEASE-GONE (the coordinator's ruling of 12-10, G2, G3): the lease a run's end runs under, as
@@ -1094,7 +1101,8 @@ enum RunEndLease {
     /// left to the terminal's own check (a position the scheduler refused otherwise).
     Kept(LeaseToken),
     /// The scheduler holds the run's lease no more (`lease_missing`, `lease_mismatch`, naming the
-    /// lease): the run ends without it (`HostShared::end_run_without_lease`).
+    /// lease), a shutdown asked or not: the run ends without it
+    /// (`HostShared::end_run_without_lease`).
     Gone(Box<RuntimeHostError>),
 }
 
@@ -8543,14 +8551,16 @@ impl HostShared {
     /// CTX (the coordinator's ruling of 12-10, X1, X2): a check of the scheduling context
     /// `context` against the run it dispatches (its request's operation and identity, the
     /// instance its lease names, the package path its procedure's binding locates, the run's own
-    /// request) that failed with `code`, before the run's own request is validated and before any
-    /// device read or write. Only that run is refused, as a breach of its own account ([`run_breach`]:
-    /// its code, not severe, at `run_scheduled_contained_task`), with no terminal: its settlement
-    /// releases the dispatch's lease and records the failure, `recoverable`, as for the run's other
-    /// refusals before it executes; nothing latches. One warning tells of it
-    /// (`contained_task_breach_contained`, `Self::told_breach`) under the dispatch's run links,
-    /// with the dispatch's alias and request. Links that cannot be built (the dispatch's request no
-    /// longer validates, or no action identifier can be issued) are the Runtime's failure.
+    /// request, and, fix round 1 (V13), the instance the run's prepared execution was admitted on)
+    /// that failed with `code`, before any device read or write. Only that run is refused, as a
+    /// breach of its own account ([`run_breach`]: its code, not severe, at
+    /// `run_scheduled_contained_task`), with no terminal: its settlement releases the dispatch's
+    /// lease and records the failure, `recoverable`, as for the run's other refusals before it
+    /// executes; nothing latches. One warning tells of it (`contained_task_breach_contained`,
+    /// `Self::told_breach`) under the dispatch's run links, with the dispatch's alias and its
+    /// admission's request. Links that cannot be built are the Runtime's failure: the dispatch's
+    /// request no longer validates (its admission validated it, and the validation is
+    /// deterministic, so no path is known to reach it), or no action identifier can be issued.
     fn refuse_policy_run_context(
         &self,
         context: &PolicyRunContext,
@@ -9851,9 +9861,9 @@ impl HostShared {
         let token = context.lease_token();
         // CTX (the coordinator's ruling of 12-10, X1, X2): each check below of the scheduling
         // context against the run's request, its instance and its package refuses only this run,
-        // before any device read or write, with its own code (`refuse_policy_run_context`, or the
-        // run's `told` breach once its request exists); its settlement releases the dispatch's
-        // lease and records a failure that is not severe. Nothing latches.
+        // before any device read or write, with its own code (`refuse_policy_run_context`; fix
+        // round 1, V13: the fifth too, after the run's preparation); its settlement releases the
+        // dispatch's lease and records a failure that is not severe. Nothing latches.
         let RuntimeOperation::AcquireLease {
             instance_alias,
             holder_id,
@@ -10010,13 +10020,13 @@ impl HostShared {
             None
         };
         let admitted_instance = self.validated_instance(&validated, token, connection_id)?;
+        // CTX fix round 1 (V13): told as the four checks above are, under the dispatch's run links
+        // with the admission's request.
         if admitted_instance.instance_id() != resolved.instance_id()
             || admitted_instance.provenance() != execution_provenance
         {
-            return Err(told(run_breach(
-                HostCode::PolicyRunExecutionIdentityMismatch,
-                HostLocation::RunScheduledContainedTask,
-            )));
+            return Err(self
+                .refuse_policy_run_context(context, HostCode::PolicyRunExecutionIdentityMismatch));
         }
         let (prepared, prerequisites, package_load, standard_pack) = match prepared {
             Some(prepared) => prepared,
@@ -10755,7 +10765,9 @@ impl HostShared {
         // LEASE-GONE (the coordinator's ruling of 12-10, G2): whatever the run ended with, its end
         // enters the end phase while the scheduler holds its lease, lapsed or not; G3: a lease the
         // scheduler holds no more ends the run here, with no terminal and nothing that needs the
-        // lease (`HostShared::end_run_without_lease`).
+        // lease (`HostShared::end_run_without_lease`). Fix round 1 (V4): a run at its deadline
+        // whose failure poisons (a select record the ledger refused) and whose lease is gone ends
+        // with that failure, which stays the Runtime's; G3 never makes it one run's.
         let end_token = if deadline_end || !poisoned {
             match self.enter_run_end_phase(
                 request,
@@ -10766,7 +10778,7 @@ impl HostShared {
             )? {
                 RunEndLease::Kept(end_token) => end_token,
                 RunEndLease::Gone(gone) => {
-                    return Err(self.end_run_without_lease(&mut runtime, &execution, *gone));
+                    return Err(self.end_run_without_lease(&mut runtime, execution, *gone));
                 }
             }
         } else {
@@ -13293,8 +13305,18 @@ impl HostShared {
     /// a lease the scheduler no longer holds (`lease_missing`, `lease_mismatch`: the sweep took it
     /// past that bound, or it was released or handed on) is not the run's any more, and is answered
     /// [`RunEndLease::Gone`] with that refusal; the run then ends without it
-    /// ([`Self::end_run_without_lease`]). Any other refusal of the lease's position, and a lease
-    /// gone while a shutdown is asked, are left to the terminal's own check, as before.
+    /// ([`Self::end_run_without_lease`]). Any other refusal of the lease's position is left to the
+    /// terminal's own check, as before.
+    ///
+    /// Fix round 1 (the coordinator's revision): V2, an end that is not the run's deadline and
+    /// begins with its lease already lapsed enters an end phase marked so
+    /// ([`RunEndPhase::lapsed_before`]): a close that meets the lapsed lease is then owed and
+    /// fenced as #461 and #475 owe it, not as #411 A64's, and a failed run's hand-over of its key
+    /// withholds the key until that close is made, as before G2. V3, such an end attempts no
+    /// renewal (the lapsed lease refuses it every time) and goes on under the run's own token. A
+    /// deadline end is unchanged. V8: a lease gone while a shutdown is asked is answered
+    /// [`RunEndLease::Gone`] too: the run's end without it touches neither the device nor the
+    /// lease, so a shutdown has no reason to take another path.
     fn enter_run_end_phase(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -13310,6 +13332,9 @@ impl HostShared {
             .monotonic_ms()
             .map_err(RequestFailure::poison_without_terminal)?;
         let grace_end = now.saturating_add(grace_ms);
+        // Fix round 1 (V2, V3): an end that is not the run's deadline, its lease lapsed already
+        // (the scheduler refuses a lease whose end is not after now).
+        let lapsed_before = !deadline_end && token.expires_at_monotonic_ms() <= now;
         let held = {
             let scheduler = lock(&self.scheduler, HostLocation::ReadTaskLeaseConnection)?;
             match scheduler.connection_for_token(token) {
@@ -13317,12 +13342,11 @@ impl HostShared {
                     control.enter_end_phase(RunEndPhase {
                         lease_id: token.lease_id(),
                         until_monotonic_ms: grace_end,
+                        lapsed_before,
                     });
                     true
                 }
-                Err(error @ (SchedulerError::LeaseMissing | SchedulerError::LeaseMismatch))
-                    if !self.fatal.is_shutdown_requested() =>
-                {
+                Err(error @ (SchedulerError::LeaseMissing | SchedulerError::LeaseMismatch)) => {
                     return Ok(RunEndLease::Gone(Box::new(
                         RuntimeHostError::scheduler(HostLocation::ReadTaskLeaseConnection, &error)
                             .naming_lease(token.lease_id()),
@@ -13335,6 +13359,7 @@ impl HostShared {
         // token, and the run the key is handed back to checks the one it holds.
         if !held
             || control.borrows_key()
+            || lapsed_before
             || (!deadline_end && token.expires_at_monotonic_ms() >= grace_end)
         {
             return Ok(RunEndLease::Kept(token.clone()));
@@ -13360,19 +13385,45 @@ impl HostShared {
     /// `runtime.failed` record under the run's links, which the ledger takes from a run whose lease
     /// has ended as it takes the scheduler's refusals linked to that lease, and a line of the
     /// daemon's log. A warning the ledger refused is that refusal, the Runtime's; so is a diagnostic
-    /// stream whose abort poisons.
+    /// stream whose abort poisons. Fix round 1 (V14): the run's capture pipeline is left to its
+    /// drop with the run's object: it holds its frames in memory only (its frame store writes no
+    /// spill file), so nothing of it is on disk to clean.
+    ///
+    /// Fix round 1 (V4): a run whose kernel's failure poisons (a select record the ledger refused,
+    /// at the run's deadline) ends with that failure, as the Runtime's: the lease's refusal is
+    /// joined to it (`run_lease`), the run's diagnostic stream is aborted, and nothing is told; its
+    /// poison stops the Runtime at the request's boundary, as before G3.
     fn end_run_without_lease(
         &self,
         runtime: &mut RuntimeContainedTask<'_>,
-        execution: &Result<ContainedTaskOutcome, ContainedTaskRunError<RequestFailure>>,
+        execution: Result<ContainedTaskOutcome, ContainedTaskRunError<RequestFailure>>,
         gone: RuntimeHostError,
     ) -> RequestFailure {
         let prior = match execution {
             Ok(_) => None,
             Err(
+                ContainedTaskRunError::Boundary(mut failure)
+                | ContainedTaskRunError::NonfatalOperation(mut failure),
+            ) if failure.poison_runtime => {
+                *failure.error = failure
+                    .error
+                    .as_ref()
+                    .clone()
+                    .with_related_failure("run_lease", &gone);
+                failure.error.lifecycle.task_timing = Some(runtime.task_timing.snapshot());
+                if let Err(cleanup) = runtime.abort_diagnostic() {
+                    *failure.error = failure
+                        .error
+                        .as_ref()
+                        .clone()
+                        .with_related_failure("diagnostic_cleanup", &cleanup.error);
+                }
+                return failure;
+            }
+            Err(
                 ContainedTaskRunError::Boundary(failure)
                 | ContainedTaskRunError::NonfatalOperation(failure),
-            ) => Some(failure.error.as_ref().clone()),
+            ) => Some(*failure.error),
             Err(ContainedTaskRunError::Task(error)) => Some(RuntimeHostError::relayed_request(
                 error.code().as_str(),
                 ContractLocation::RunContainedTask.as_str(),

@@ -1146,9 +1146,12 @@ enum Kept {
     /// P6 C1: the lease the sweep took before the terminal. Since LEASE-GONE (the coordinator's
     /// ruling of 12-10, G1-G3) a running run's lapsed lease is left to it, its end enters its end
     /// phase whenever the scheduler holds its lease, and a run whose lease is gone when its end
-    /// begins writes no terminal: what still meets this is a lease gone while a shutdown is asked,
-    /// at the terminal of a run whose failure poisons (it enters no end phase), or another refusal
-    /// of the lease's position than its absence.
+    /// begins writes no terminal (fix round 1, V8: a shutdown asked or not). What still meets this:
+    /// the terminal of a run whose failure poisons and that did not end at its deadline (such a run
+    /// enters no end phase; one that ended at its deadline does, and, fix round 1, V4, its lease
+    /// gone, ends with its own poison and the lease's refusal joined to it, before any terminal), a
+    /// lease gone after the end phase began while a shutdown is asked, and another refusal of the
+    /// lease's position than its absence.
     LeaseSwept,
     /// P6 H1: the policy's own validation of the scheduling context against its dispatch and
     /// catalog. Since CTX (the coordinator's ruling of 12-10, X1) the checks of the context
@@ -1344,9 +1347,12 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "crate::codes::test_spellings::TestCode::RunBreachWarningInjectedRefusal",
         &[Kept::TestHook],
     ),
-    // CTX (X2): the links of a refused scheduling context's warning, the dispatch's request
-    // validated again and an action identifier issued for it.
-    ("refuse_policy_run_context", "error", &[Kept::Identifier]),
+    // CTX (X2): the links of a refused scheduling context's warning (`policy_run_event_links`).
+    // Fix round 1 (V12): they fail for one of two causes, the dispatch's request no longer
+    // validating (the fatal `policy_run_request_invalid`; its admission validated it and the
+    // validation is deterministic, so no path is known to reach it) or no action identifier
+    // issued; the first is the scheduling context's, so the class is the context's.
+    ("refuse_policy_run_context", "error", &[Kept::PolicyContext]),
     ("run_receipt_deadline", "monotonic_ms", &[Kept::Clock]),
     (
         "cancel_contained_task",
