@@ -859,16 +859,12 @@ fn run_scope_4_a_scheduled_run_that_breaches_at_its_finalizing_ends_alone() {
         device.input_count.load(Ordering::Acquire) + 1,
         Ordering::Release,
     );
-    let next = send(
+    // A direct run binds no recovery package (the scheduled request's binding has no use in one,
+    // `contained_task_recovery_binding_unused`), so the same package is run by its path alone.
+    let next = run_on(
         &host,
-        RuntimeOperation::run_contained_task(
-            POLICY_INSTANCE_ALIAS,
-            IdentifierIssuer::new()
-                .expect("identifier issuer")
-                .mint_holder_id()
-                .expect("holder"),
-            request.clone(),
-        ),
+        POLICY_INSTANCE_ALIAS,
+        &root.path().join("physical-scheduled-task.zip"),
         4_502,
     );
     assert_eq!(next.state(), RuntimeReceiptState::Completed, "{next:?}");
