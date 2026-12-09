@@ -5394,3 +5394,30 @@ tests = [
     "actingcommand-resource-tooling::lib::gate_variable_block::vb_t4_a_root_without_a_problem_is_checked_as_before",
 ]
 incident = ["LAB-GAPS D1"]
+
+# The drag within a sought page (package 42; contracts/selection-graph.md, "A scan that seeks its page", "The drag within the sought page"): a seek's within_page, a drag that moves the list inside the sought page. Over a stand-in whose sought page holds five cards (four whole on a frame): a first frame on which the early stop holds and its own coverage checks pass drags nothing and records as the same scan without the member, byte for byte; a first frame whose early stop holds but whose first card is tracked and not read (the scan without the member fails selection_scan_position_unread there) is read again from the page's top; else the frame leaves the coverage, drags up to the page's top (two frames that do not move, start rewind_check, rewind_viewports with the flips) and reads down as a scan aligned by overlap until the early stop holds (the stage below, one drag down; the stage at the top of a page stopped at its foot) or its foot (two frames that do not move: coverage complete once every stage of the page's group of members was read, else selection_scan_end_unconfirmed at the foot, a false top too); a gap between two bands is closed by one reversed drag; a frame of another page, of none or of two fails selection_scan_alignment_rejected, one whose guard fails contained_task_guard_refused and a capture of another page selection_page_changed; each bound its own value of selection_scan_bounds_exceeded; a card out of the readable band is not read until a frame shows it whole (never whole: selection_scan_position_unread); one position read as two stages selection_scan_identity_mismatch; an F2 that reads another stage, none or another page presses nothing; the return drags and never flips, takes more than one drag beyond a step and counts against max_reposition_viewports with the drags up. On packages: admission refuses each rule (scan seek within_page=..., a smallest step above twice the tolerance and one too) and a seek beside on_empty (scan seek on_empty=declared), package check measures the drag; a replay takes each drag from its next frames and fails selection_scan_replay_frame_missing where they run out. The revision table counts the member as 42.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_first_frame_that_decides_drags_nothing_and_records_as_without_the_drag",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_the_wanted_stage_below_the_first_frame_takes_one_drag_down",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_page_at_its_foot_is_dragged_up_to_its_top_and_read_from_there",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_foot_that_leaves_a_stage_of_the_page_unread_fails_end_unconfirmed",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_frame_of_another_page_or_of_none_fails_alignment",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_each_bound_ends_the_page_with_its_own_value",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_card_out_of_the_band_counts_only_once_a_frame_shows_it_whole",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_position_read_as_two_stages_fails",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_confirmation_frame_that_differs_presses_nothing",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_the_return_drags_and_never_flips",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_admission_takes_a_drag_within_the_sought_page_and_refuses_each_rule",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_replay_takes_each_drag_within_the_page_from_its_next_frames",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_first_frame_with_a_tracked_card_it_cannot_read_is_read_again_from_the_top",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_frame_whose_guard_fails_or_that_left_the_page_fails_the_step",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_gap_between_two_bands_is_closed_by_one_reversed_drag",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_return_beyond_one_step_takes_more_drags_and_counts_against_the_bound",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_replay_whose_frames_run_out_fails_frame_missing",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_admission_refuses_a_smallest_step_beyond_twice_the_tolerance_and_one",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::within_a_seek_beside_on_empty_is_refused",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_seek_within::within_a_seek_that_drags_within_its_page_needs_revision_42_and_nothing_else_does",
+]
+incident = ["SEEK-WITHIN"]

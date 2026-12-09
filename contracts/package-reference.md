@@ -844,8 +844,9 @@ order (empty when there is none): an operation's click whose declared box is one
 0.12.111): after them, one `package_check_scan_step_beyond_overlap` warning per operation whose
 scan (a select step's or a list reading's) declares a largest step beyond the window of its step,
 with `pack_operation_id` and `gap_px`, by how many pixels ([selection-graph.md](selection-graph.md),
-"The window of a step"); lower the step by that much, or shorten the drag. The package still
-passes. Workflow #407 LOAD-2
+"The window of a step"); lower the step by that much, or shorten the drag. A page flip by page-order
+evidence is not measured, but its seek's drag within the sought page (`within_page`, `package`
+42) is. The package still passes. Workflow #407 LOAD-2
 (since 0.12.37): a package that carries a loading copy also answers `loading: {pages, max_ms}`,
 the loading set its loader compiled (each page id without the game, in the copy's order, and the
 allowance of one confirmation; [resource-declarations.md](resource-declarations.md), "Loading

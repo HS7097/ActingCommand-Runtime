@@ -120,7 +120,9 @@ impl ScanDeclaration {
     /// Workflow #482 SC: how far the scan's declared largest step exceeds the window of its step
     /// ([`overlap_window`]) with a card of `instance`, the layout's `instance_rect`, when it does;
     /// `None` when it lies inside it, and for a page flip by page-order evidence, whose pages need
-    /// not overlap. Nothing of admission reads it.
+    /// not overlap. `package` revision 42: such a flip's seek that declares a drag within its
+    /// sought page is measured by that drag's largest step, whose frames align by overlap. Nothing
+    /// of admission reads it.
     pub(in crate::contained_task) fn step_beyond_overlap(
         &self,
         instance: CandidateRect,
@@ -134,7 +136,13 @@ impl ScanDeclaration {
                 max_content_step_px: Some(maximum),
                 ..
             } => *maximum,
-            DeclaredAdvance::Rect { .. } => return None,
+            DeclaredAdvance::Rect { .. } => match self.within_page() {
+                Some(DeclaredAdvance::Drag {
+                    max_content_step_px,
+                    ..
+                }) => *max_content_step_px,
+                _ => return None,
+            },
         };
         let track = self.track;
         let window = overlap_window(ScanOverlapGeometry {
@@ -160,6 +168,11 @@ impl ScanDeclaration {
             } => order.seek.as_ref(),
             DeclaredAdvance::Rect { .. } | DeclaredAdvance::Drag { .. } => None,
         }
+    }
+
+    /// `package` revision 42: the drag within the sought page its seek declares, as written.
+    fn within_page(&self) -> Option<&DeclaredAdvance> {
+        self.seek().and_then(|seek| seek.within_page.as_deref())
     }
 
     /// Workflow #500 SEEK: whether the scan seeks its page by a variable, which a list reading
@@ -409,6 +422,34 @@ impl ScanDeclaration {
             && (minimum == 0 || minimum > maximum || i64::from(maximum) > room)
         {
             return refused("advance=steps_invalid");
+        }
+        // `package` revision 42: the drag within a sought page (a drag, its pause and brake already
+        // judged with the moves): its two rectangles in the frame, its finger displacement at most
+        // its largest step, and its steps as a drag advance's, 1 ≤ min ≤ max ≤ b − e, with
+        // min ≤ 2t + 1 (t the position tolerance): a page read by the drag has no end check, so its
+        // last move onto the foot is often shorter than a step, and only then do the window of no
+        // move and the window of a step join (`ScanSession::within_window`, which stays as it is).
+        if let Some(DeclaredAdvance::Drag {
+            from,
+            to,
+            min_content_step_px,
+            max_content_step_px,
+            ..
+        }) = self.within_page()
+        {
+            if !inside(from.candidate(), frame_rect) || !inside(to.candidate(), frame_rect) {
+                return refused("seek within_page=outside_frame");
+            }
+            if finger_displacement(axis, *from, *to) > i64::from(*max_content_step_px) {
+                return refused("seek within_page=finger_beyond_max_step");
+            }
+            if *min_content_step_px == 0
+                || min_content_step_px > max_content_step_px
+                || i64::from(*max_content_step_px) > room
+                || i64::from(*min_content_step_px) > 2 * i64::from(track.position_tolerance_px) + 1
+            {
+                return refused("seek within_page=steps_invalid");
+            }
         }
         let reposition_max = match &self.reposition {
             DeclaredReposition::Drag {
