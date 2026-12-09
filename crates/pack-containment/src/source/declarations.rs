@@ -2307,15 +2307,22 @@ impl Declaration<'_> {
         )?;
         // Workflow #463 SEL-GRID G2: `{"max": m, "line_height": h}`, both unsigned; their values
         // are the derived recognition pack's (`contracts/selection-graph.md`, "The lines of a name
-        // box").
+        // box"). OCR-BAND: and an optional `band_height`, unsigned when it is written.
         if let Some(lines) = object.get("lines") {
             let lines_pointer = child(pointer, "lines");
-            let lines = self.object(lines, &lines_pointer, &["max", "line_height"])?;
+            let lines = self.object(
+                lines,
+                &lines_pointer,
+                &["max", "line_height", "band_height"],
+            )?;
             for field in ["max", "line_height"] {
                 self.unsigned(
                     self.required(lines, &lines_pointer, field)?,
                     &child(&lines_pointer, field),
                 )?;
+            }
+            if let Some(band_height) = lines.get("band_height") {
+                self.unsigned(band_height, &child(&lines_pointer, "band_height"))?;
             }
         }
         if let Some(preprocess) = object.get("preprocess") {

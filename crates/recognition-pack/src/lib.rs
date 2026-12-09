@@ -790,11 +790,15 @@ pub struct OcrProviderTextBlock {
 /// lines the name boxes of a layout's shared read hold, as [`VisionProvider::read_text_lines`] is
 /// given them: at most `max` lines of `line_height` pixels of the picture the provider is given
 /// (the package's base, which every frame is brought to before recognition, a chain's processed
-/// region moving it and never scaling it), as the layout declares them.
+/// region moving it and never scaling it), as the layout declares them. OCR-BAND: `band_height`,
+/// in the same pixels, the middle rows of a served block of one line taller than it that the
+/// provider recognizes of it, answering the block with that band as its one strip; `None`, every
+/// block as without it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OcrProviderLines {
     pub max: u8,
     pub line_height: u32,
+    pub band_height: Option<u32>,
 }
 
 /// Workflow #463 SEL-GRID G2: a provider's answer to a read with lines: the result as
@@ -1369,7 +1373,8 @@ pub struct OcrTextEvidence {
     /// Workflow #463 SEL-GRID G2: of a block a shared read with `lines` cut into its lines, the
     /// strips that read a text, top to bottom, each recognized on its own; the block's `text` is
     /// theirs joined as the blocks of a name box are and its `confidence` the lowest of theirs.
-    /// Absent for every other block.
+    /// OCR-BAND: of a block of one line read by its band, the band, its one strip. Absent for
+    /// every other block.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub strips: Vec<OcrStripEvidence>,
 }

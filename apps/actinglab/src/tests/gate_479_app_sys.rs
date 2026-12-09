@@ -7,8 +7,9 @@
 // member by the contract crate's one check and refuses a word of no system and a system written
 // twice as it refuses the table's other faults, naming the place; a table without the member is
 // valid as before. The revision table counts a table that writes the member as `package` 41, and
-// one without it as nothing of its own; this build declares [3, 42] (the drag within a sought page
-// raised it from 41). Every game, server and identifier is made up.
+// one without it as nothing of its own; this build declares [3, 42], which holds 41 (the drag
+// within a sought page and OCR-BAND raised it from 41). Every game, server and identifier is made
+// up.
 
 use super::*;
 use actingcommand_contract::{SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, package_edge_holds};
@@ -170,6 +171,7 @@ fn app_sys_l2_a_table_writing_the_member_needs_package_41_and_one_without_it_not
     );
     assert_eq!(revision_of(&table(None)), 3, "a table without the member");
 
+    // OCR-BAND raised the build's range to [3, 42]; 41 stays within it.
     let own = own_package_range();
     assert_eq!(own, [3, 42]);
     let needed = [

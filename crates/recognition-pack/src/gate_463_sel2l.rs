@@ -827,7 +827,8 @@ fn sel2l_a_layout_without_the_member_projects_as_before_and_package_20_is_in_ran
     // key for a passed-over end, Workflow #482 LOOP-EMPTY to 40, a loop's select first that
     // declares `on_empty`, Workflow #479 APP-SYS and PERSON to 41, a server's application per
     // device system and a shared interrupt's result `person_required`, and the drag within a
-    // sought page to 42, a seek's `within_page`; 20 stays within it.
+    // sought page and OCR-BAND to 42, a seek's `within_page` and a band of one line of a shared
+    // read's lines; 20 stays within it.
     assert_eq!(own, [3, SHARED_READ_REVISION + 22]);
     assert!(package_edge_holds(own, needs));
     assert!(!package_edge_holds([3, SHARED_READ_REVISION - 1], needs));

@@ -68,6 +68,10 @@ pub const NAME_BOX_LINES_MAX: u8 = 3;
 /// Workflow #463 SEL-GRID G2: the least line height a shared read may declare, in pixels of the
 /// package's base, which is the picture the text provider is given.
 pub const NAME_BOX_LINE_HEIGHT_MIN: u32 = 8;
+/// The least band height a shared read's lines may declare (`band_height`, `package` revision 42),
+/// in the same pixels: the band is one strip of a line, and the text provider makes no strip lower
+/// than this. Its most is the declared `line_height`.
+pub const NAME_BOX_BAND_HEIGHT_MIN: u32 = 8;
 
 /// One failure of this contract: its code, the item or field it concerns, and a detail.
 #[derive(Debug, Clone, PartialEq, Eq)]
