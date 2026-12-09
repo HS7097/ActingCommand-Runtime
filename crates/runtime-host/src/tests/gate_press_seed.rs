@@ -288,10 +288,10 @@ fn press_seed_h1_a_press_step_of_four_runs_to_its_end_on_one_seed_of_the_hosts()
 // The second seed asked for after the injection, `plus`'s at its first press, counts as handed out
 // already in its run, as a kernel that asked for it twice would leave it. That run fails, `Failed`
 // with `contained_task_sampling_seed_reused`, its projection not fatal; its one `task.failed`
-// terminal carries that code; `open`'s input went out and `plus`'s did not, so the device received
-// one input and the run recorded one effect intent. The Runtime is not halted, and the next direct
-// run of the same instance on the same host, the device showing its screens again, completes after
-// its six inputs.
+// terminal carries that code, a failed terminal not severe (no `failure_severe`); `open`'s input
+// went out and `plus`'s did not, so the device received one input and the run recorded one effect
+// intent. The Runtime is not halted, and the next direct run of the same instance on the same host,
+// the device showing its screens again, completes after its six inputs.
 #[test]
 fn press_seed_h2_a_seed_asked_for_again_fails_only_its_run_and_the_next_run_completes() {
     let root = TempDir::new().expect("tempdir");
@@ -324,6 +324,19 @@ fn press_seed_h2_a_seed_asked_for_again_fails_only_its_run_and_the_next_run_comp
         payload.outcome().map(|outcome| outcome.code().as_str()),
         Some(REUSED)
     );
+    let EventPayload::Task(TaskPayload::Semantic(semantic)) = payload.as_ref() else {
+        panic!("the terminal keeps its typed task payload")
+    };
+    let TaskSemanticFact::TerminalCommitted {
+        task_result,
+        failure_severe,
+        ..
+    } = semantic.fact()
+    else {
+        panic!("the terminal's fact")
+    };
+    assert_eq!(*task_result, TaskOutcome::Failure, "{terminal:#?}");
+    assert!(!*failure_severe, "a terminal not severe: {terminal:#?}");
     assert_eq!(state.input_count.load(Ordering::Acquire), 1);
     let intents = events
         .iter()

@@ -866,16 +866,18 @@ the next step decides on, and it is done (`executed_steps` counts it). On a last
 page that passes after a press ends the step there and the run finishes on it ("Endings"), the
 presses not made left.
 
-**One seed per step.** A press step is one step, so it has one action seed, which the runtime
-hands it once per run ([resource-declarations.md](resource-declarations.md), "One seed per step"):
-its first press asks for the seed and the touch keys in effect and draws its points from that seed
-itself; each later press `k` (from 2) asks for nothing and draws, with the same touch keys, from
-the seed with `k` mixed in by the kernel: the SplitMix64 finalizer (`z ^= z >> 30`,
-`z *= 0xbf58476d1ce4e5b9`, `z ^= z >> 27`, `z *= 0x94d049bb133111eb`, `z ^= z >> 31`, modulo
-2^64) of the seed XOR `0x7072657373657321` XOR `k · 0x9e3779b97f4a7c15`, a space apart from the
-one a scan's drags mix their indexes into. No two presses of a step draw from one seed, each
-press's sampling evidence names the seed it drew from, and a replay given the step's seed draws
-every press again. A step whose count is 1, the maximum's one press among them, draws as before.
+**One seed per step.** A press step is one step and starts once, so it has one action seed, which
+the runtime hands it once per run ([resource-declarations.md](resource-declarations.md), "One seed
+per step"): its first press asks for the seed and the touch keys in effect and draws its points
+from that seed itself (a draw made again before that press, after its observation ran past its
+sampling deadline, takes the same draw and asks for nothing, as a click step's does); each later
+press `k` (from 2) asks for nothing and draws, with the same touch keys, from the seed with `k`
+mixed in by the kernel: the SplitMix64 finalizer (`z ^= z >> 30`, `z *= 0xbf58476d1ce4e5b9`,
+`z ^= z >> 27`, `z *= 0x94d049bb133111eb`, `z ^= z >> 31`, modulo 2^64) of the seed XOR
+`0x7072657373657321` XOR `k · 0x9e3779b97f4a7c15`, a space apart from the one a scan's drags mix
+their indexes into. No two presses of a step draw from one seed, each press's sampling evidence
+names the seed it drew from, and a replay given the step's seed draws every press again. A step
+whose count is 1, the maximum's one press among them, draws as before.
 
 **Endings** (ruling 3; no new code).
 

@@ -5805,7 +5805,7 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         // Tests only: the seed the test names (the n-th asked from its injection on) counts as
         // handed out already in this run, as a kernel that asked for it twice would leave it.
         #[cfg(test)]
-        if self.host.action_seed_reuse_for_test.fetch_update(
+        if self.host.action_seed_reuse_for_test.try_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |left| left.checked_sub(1),

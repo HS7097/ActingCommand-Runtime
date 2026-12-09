@@ -6333,6 +6333,9 @@ impl PreparedContainedTask {
                                 pacing,
                                 ExecutionKernelLocation::ObservationBeforeInput,
                             );
+                            // One seed per step start: the attempt's first draw asks for it, a
+                            // draw made again after a sampling timeout below takes that draw.
+                            let mut step_draw = StepDraw::default();
                             let (guard, action, sampling, input_context, rechecked) = loop {
                                 let observed = observation.as_ref().ok_or_else(|| {
                                     ContainedTaskError::new(
@@ -6541,13 +6544,14 @@ impl PreparedContainedTask {
                                     };
                                 // Workflow #308 SEL-L4b: a scan select drew the step's seed for
                                 // its moves; its tap reuses it. Workflow #406 T12: with the touch
-                                // keys the scan was handed.
+                                // keys the scan was handed. Every other tap draws this start's
+                                // one draw.
                                 let draw = match selected
                                     .as_ref()
                                     .and_then(|selected| selected.draw)
                                 {
                                     Some(draw) => draw,
-                                    None => step_point_draw(runtime, step_index, &operation_id)?,
+                                    None => step_draw.draw(runtime, step_index, &operation_id)?,
                                 };
                                 let (action, sampling, input_context) = match selected {
                                     Some(selected) => {
@@ -13831,6 +13835,32 @@ fn step_point_draw<R: ContainedTaskRuntime>(
         .touch_sampling()
         .map_err(ContainedTaskRunError::operation::<R>)?;
     Ok(PointDraw { action_seed, touch })
+}
+
+/// The draw of one start of a step (`contracts/resource-declarations.md`, "One seed per step"):
+/// its first draw asks the runtime for the step's action seed and touch keys
+/// ([`step_point_draw`]); a draw made again in the same start, after the observation before its
+/// input ran past its sampling deadline, takes that draw again and asks for nothing. That first
+/// draw was never sent. A package's retry and a page graph's new attempt record a new start, with
+/// a new holder, and ask again.
+#[derive(Debug, Default)]
+struct StepDraw(Option<PointDraw>);
+
+impl StepDraw {
+    /// The draw of this start of the step, asked of the runtime the first time only.
+    fn draw<R: ContainedTaskRuntime>(
+        &mut self,
+        runtime: &mut R,
+        step_index: u32,
+        operation_label: &str,
+    ) -> Result<PointDraw, ContainedTaskRunError<R::Error>> {
+        if let Some(draw) = self.0 {
+            return Ok(draw);
+        }
+        let draw = step_point_draw(runtime, step_index, operation_label)?;
+        self.0 = Some(draw);
+        Ok(draw)
+    }
 }
 
 /// Workflow #406 T12 (`center_hotspot_least_recent_v1`; Alice 2026-10-14: 「我们选择距离上一次
