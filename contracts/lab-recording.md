@@ -1527,7 +1527,12 @@ select's layout of rows found by their anchor, whose shared read covers its read
   `record stop` writes it into the generated lines as declared, and every self-check reads
   through the same probe, so a block of one line taller than the band is read by its band, and
   the refusal of its name lists the block with the band as its one strip ("The refusal lists the
-  blocks"). A package whose lines write it needs `package` revision 42.
+  blocks"). A package whose lines write it needs `package` revision 42. Of a select of fixed
+  slots, the region of the generated shared read is the bounding rectangle of the slots' name
+  boxes, and the detector's margins of a block that reaches its edge are cut off by it, so that
+  the block is shorter and its band off the middle of the line; so the name boxes of a select
+  whose lines write `band_height` leave room around their names, more than the text
+  ([selection-graph.md](selection-graph.md), "A band of one line").
 - **The refusal lists the blocks** (Workflow #463 SEL-GRID G2): every `select_name_unread`, of the
   mark-time self-test and of `record ready`'s and `record stop`'s self-checks, of a slot or of a
   row, of a select with `lines` or without, lists what that slot's or row's read saw, so that an

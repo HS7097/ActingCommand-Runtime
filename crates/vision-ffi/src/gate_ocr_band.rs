@@ -140,29 +140,38 @@ fn band_t6_a_block_of_more_lines_than_max_is_read_whole_not_narrowed() {
 }
 
 // Without the member every block is planned as before. Lines {max 2, line_height 20}, blocks of 1
-// to 60 px at (20, 10): lower than 10 px below the floor; 10 to 24 px read whole; 25 to 49 px cut in
-// two at the equal row round(h / 2), half up, (h + 1) / 2, on the flat frame; 50 px and more, three
-// lines or more, read whole.
+// to 60 px at (20, 10), 120 px wide: lower than 10 px below the floor; 10 to 24 px read whole; 25 to
+// 49 px cut in two at the equal row round(h / 2), half up, (h + 1) / 2, on the flat frame; 50 px
+// and more, three lines or more, read whole. Under `max` 1 nothing is cut: lower than 10 px below
+// the floor, every other block read whole. A block 0 px wide, under `max` 1 or 2: lower than 10 px
+// below the floor (the floor is judged first), every other block read whole.
 #[test]
 fn band_t7_without_the_member_every_plan_is_the_plan_of_before() {
-    let lines = OcrNameLines {
-        max: 2,
-        line_height: 20,
-        band_height: None,
-    };
-    for height in 1..=60 {
-        let expected = match height {
-            1..=9 => OcrNameLinePlan::BelowFloor,
-            25..=49 => {
-                let cut = (height + 1) / 2;
-                OcrNameLinePlan::Cut(vec![
-                    rect(20, 10, 120, cut),
-                    rect(20, 10 + cut, 120, height - cut),
-                ])
-            }
-            _ => OcrNameLinePlan::Whole,
+    let frame = flat();
+    for (max, width) in [(2, 120), (1, 120), (2, 0), (1, 0)] {
+        let lines = OcrNameLines {
+            max,
+            line_height: 20,
+            band_height: None,
         };
-        assert_eq!(plan(10, height, lines), expected, "{height} px");
+        for height in 1..=60 {
+            let expected = match (max, width, height) {
+                (_, _, 1..=9) => OcrNameLinePlan::BelowFloor,
+                (2, 120, 25..=49) => {
+                    let cut = (height + 1) / 2;
+                    OcrNameLinePlan::Cut(vec![
+                        rect(20, 10, 120, cut),
+                        rect(20, 10 + cut, 120, height - cut),
+                    ])
+                }
+                _ => OcrNameLinePlan::Whole,
+            };
+            assert_eq!(
+                ocr_name_line_plan(&frame.view(), rect(20, 10, width, height), lines),
+                expected,
+                "max {max}, {width} px wide, {height} px"
+            );
+        }
     }
 }
 

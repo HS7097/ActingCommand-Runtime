@@ -497,7 +497,9 @@ shared read may declare the lines its name boxes hold, of a layout of either kin
     ([lab-recording.md](lab-recording.md), "The refusal lists the blocks"), from which the author
     sees that `max` must be raised;
   - every other block is recognized whole, as without lines; a name of one line in a box that
-    allows two is about one line high, under the factor, and reads as without the member.
+    allows two is about one line high, under the factor, and reads as without the member. Where
+    `lines` writes `band_height`, a block of one line taller than the band is the exception: it
+    is read by its band ("A band of one line", below).
 - **Where the cut goes.** Not blindly at the equal positions `round(k × height / n)`: within a
   quarter of `line_height` around each, the row with the least ink, the equal position when no
   row has less, and of rows with equally least ink the closest, the upper one at the same
@@ -552,7 +554,15 @@ shared read may declare the lines its name boxes hold, of a layout of either kin
     height of the ink; `band_height` is no lower than the tallest ink of a line;
   - a block cut short at the edge of the read's region is banded about its shortened middle; a
     region that leaves a margin around the names avoids it;
-  - a box that holds two lines and is not cut is read whole, as above.
+  - the plan sees a block's height alone, not the lines it holds. A block at the cut factor or
+    above that is not cut (`max` 1, or more lines than `max`) is read whole, as above. A box under
+    the cut factor that in fact holds two lines (a long name set in two lines of a smaller print,
+    say) is taken as one line and read by its band, which may hold one of its lines only and read
+    a clean but partial name; a layout whose names may be set so declares no `band_height`;
+  - the band is lower than its block and as wide, so the picture the recognizer is given is flatter
+    and wider: scaled to the folder's `recognizer.input_height`, a band whose width at that height
+    exceeds `recognizer.max_width` is squeezed across ([vision-model-folders.md](vision-model-folders.md),
+    Parameters), which an author weighs in setting `band_height` and the width of the name boxes.
 - **Package.** A pack that declares the member needs `package` revision 21
   ([component-interfaces.md](component-interfaces.md)): a Runtime before 0.12.76 refuses it at its
   declaration gate (`UnknownField` at `/candidate_layouts/<i>/shared_ocr/lines`). A pack without it
