@@ -6219,6 +6219,19 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// LEASE-GONE (the coordinator's ruling of 12-10, test 3), tests only: asks the run executing
+    /// on `instance_id` to stop at its next checkpoint, as its client's cancel (`pause` false) or
+    /// an instance pause's drain (`pause` true) asks it; `false` when no run executes there.
+    #[cfg(test)]
+    pub(crate) fn stop_executing_run_for_test(
+        &self,
+        instance_id: InstanceId,
+        pause: bool,
+    ) -> RuntimeHostResult<bool> {
+        self.shared_ref(HostLocation::ReadActiveContainedRun)?
+            .stop_executing_run_for_test(instance_id, pause)
+    }
+
     /// RUN-SCOPE fix round 1 (U1), tests only: from now on each host package run (a startup
     /// package's, a ladder rung's, a rest's) issues two identifiers for the test, one as it begins
     /// and one just before it executes, and keeps them

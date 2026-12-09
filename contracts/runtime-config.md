@@ -327,6 +327,31 @@ grace is kept as it is. The key is therefore read when any run's end begins. A s
 whose success terminal was committed and whose lease end then met its lease already ended (its end
 ran past the grace) settles as a success; only its receipt fails, never the Runtime.
 
+LEASE-GONE (the owner's rule that an error of one run fails only that run; no new key, no
+revision, no new code). A run's lease lasts
+its deadline plus the heartbeat reserve and is not renewed while the run runs, so a long wait, a
+device step or a stop can take the run past it before its end begins:
+- **The sweep waits for a running run.** A lapsed lease whose run still executes under it and has
+  not begun its end is left to that run until the run's host deadline plus `run_end_grace_ms`
+  (the value in effect, read at the sweep); meanwhile the instance stays the run's, as while it
+  runs, and the run reaches the device no more (its deadline and the lapsed lease stop its next
+  capture or write). Past that bound the sweep expires the lease as any lapsed lease, with its
+  device handling. So a lease's `lease.expired` can come up to that grace later than the lease's
+  own end. The scheduler's expiry itself is unchanged.
+- **Every end keeps a held lease.** Whatever the run ended with (a success, a failure, its
+  deadline, a cancel, a pause), its end enters the end phase above while the scheduler still holds
+  its lease, lapsed or not, renewed as before (a renewal the lapsed lease refuses is recorded by
+  the renewal, and the end goes on under the old token).
+- **A lease gone before the end.** A run whose lease the scheduler no longer holds when its end
+  begins (the sweep took it past that bound, or it was released or handed on, so the instance may
+  be another holder's) writes no terminal and makes no step that needs the lease (no capture
+  summary, reset, release, close, ladder or fence); it closes only its own diagnostic stream and
+  ends with the scheduler's refusal (`lease_missing` or `lease_mismatch`), not severe. A direct
+  run's receipt is that failure; a scheduled run settles as a run without a terminal, its
+  settlement writing the lease's run-linked release. It is told once as a breach of a run is
+  ([runtime-outcomes.md](runtime-outcomes.md), "A breach of one run's own account"). The Runtime
+  and the instance are not stopped or fenced.
+
 ## The `standard_packs` section (Workflow #373 NAV-6; moved by D1c)
 
 | Key | Type | Default |

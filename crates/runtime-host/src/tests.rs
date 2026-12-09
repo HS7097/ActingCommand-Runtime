@@ -534,6 +534,11 @@ mod gate_press_seed;
 // only that run, which reaches the device and the ledger no more; the poisons left on its path are
 // the Runtime's.
 mod gate_run_scope;
+// LEASE-GONE and CTX (the coordinator's ruling of 12-10): the sweep leaves a running run's lapsed
+// lease to it until its deadline plus the end grace, every end of a held lease enters its end
+// phase, a run whose lease is gone at its end writes no terminal; a scheduling context that does
+// not match its run refuses only that run.
+mod gate_lease_gone;
 // Workflow #437 ORD-1c (0.12.60; register §1.373): the host passes the order within one device: the
 // member in front, the queue waits and the configured default limit.
 mod gate_ord1c;

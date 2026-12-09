@@ -3126,8 +3126,10 @@ impl HostShared {
         }
         for token in due {
             // #411 A64 (ruling C-43): a run in its end phase keeps its lease until its end grace
-            // ends.
-            if self.run_end_keeps_lease(&token, now)? {
+            // ends. LEASE-GONE (the coordinator's ruling of 12-10, G1): a run still running under
+            // it keeps it until its host deadline plus that grace; the scheduler's expiry itself is
+            // unchanged, only this sweep waits.
+            if self.run_keeps_lease(&token, now)? {
                 continue;
             }
             let connection_id = {
@@ -3177,9 +3179,10 @@ impl HostShared {
             .find(|token| token.instance_id() == instance_id);
         if let Some(token) = due {
             // #411 A64 (ruling C-43): a run in its end phase keeps its lease until its end grace
-            // ends.
+            // ends; LEASE-GONE (G1): a run still running under it, until its host deadline plus
+            // that grace. The acquisition then finds the instance held, as while the run runs.
             if self
-                .run_end_keeps_lease(&token, now)
+                .run_keeps_lease(&token, now)
                 .map_err(RequestFailure::poison_without_terminal)?
             {
                 return Ok(());

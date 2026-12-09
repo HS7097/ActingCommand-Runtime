@@ -480,11 +480,27 @@ a contained run's do now too, on the run's path (`host/contained_task.rs`):
   breach's own code. A warning the ledger refuses is that refusal, the Runtime's failure: from then
   on it, not the breach, answers every later request of the run and is the run's end, which writes
   no terminal and stops the Runtime as any refused record does.
+- **A lease gone before the run's end** (LEASE-GONE). The sweep leaves a running run's lapsed
+  lease to it until the run's host deadline plus `host_claims.run_end_grace_ms`, and every end of
+  a run whose lease the scheduler still holds enters its end phase
+  ([runtime-config.md](runtime-config.md), "LEASE-GONE"). A run whose lease is gone when its end
+  begins writes no terminal and nothing that needs the lease, and ends with the scheduler's refusal
+  (`lease_missing`, `lease_mismatch`), not severe; a policy run settles as a run without a
+  terminal. It is told with the same warning, its `failure_code` the lease's code and its
+  `operation` `read_task_lease_connection`, besides any breach the run told before.
+- **A scheduling context that does not match its run** (CTX). The checks of a policy run's
+  context against the run (`policy_run_request_invalid`, `policy_run_identity_mismatch`, among them
+  the package path its procedure's binding locates, `policy_run_lease_instance_mismatch`,
+  `policy_task_request_invalid`, `policy_run_execution_identity_mismatch`) refuse only that run,
+  before any device read or write, with their own code, not severe and with no terminal: its
+  settlement releases the dispatch's lease and records a `recoverable` failure, as for its other
+  refusals before it executes. Each is told with the same warning.
 - **What stays the Runtime's.** The ledger (a record that cannot be written or read), identifier
   issuance, the clocks, a lock every instance shares, the configuration, frames and diagnostics
   written to disk, the fact store, the kernel's session table, and a device child not confirmed
-  closed with no instance to fence, on the same path as anywhere. A lease the sweep took before
-  the run's terminal, a scheduling context that does not match its run, and two terminals or two
+  closed with no instance to fence, on the same path as anywhere. The policy's own validation of a
+  scheduling context against its dispatch and catalog, a lease gone at the terminal of a run that
+  entered no end phase (one whose failure poisons, or during a shutdown), and two terminals or two
   summaries of one run in the ledger keep halting until their own slices. A run-ending select
   record whose write the ledger refused, or whose failure record it refused, stops the Runtime
   with that record's own failure, also when the kernel returned no failure;

@@ -715,7 +715,11 @@ fn scheduled_physical_provider_uses_scheduler_origin_and_original_owner_chain() 
 }
 
 // Workflow #336 PKG-S3 (M-PKG §4.4): the package case is a request naming another path than
-// the one the procedure's binding locates; no package digest is compared.
+// the one the procedure's binding locates; no package digest is compared. CTX (the coordinator's
+// ruling of 12-10, X1): that check of the scheduling context refuses only its run, with its code,
+// before any capture or input: the dispatch's lease is released once by its settlement, nothing
+// latches and the host closes. The other two cases meet the instance's backend resolution
+// (`runtime_instance_identity_mismatch`), the Runtime's own registry, which CTX leaves as it is.
 #[test]
 fn scheduled_physical_identity_and_package_path_mismatches_fail_before_io() {
     for case in ["provenance", "instance", "package"] {
@@ -785,6 +789,24 @@ fn scheduled_physical_identity_and_package_path_mismatches_fail_before_io() {
         assert_eq!(error.code(), expected_code, "{case}");
         assert_eq!(state.capture_count.load(Ordering::Acquire), 0, "{case}");
         assert_eq!(state.input_count.load(Ordering::Acquire), 0, "{case}");
+        if case == "package" {
+            assert!(!error.is_fatal(), "{case}: {error:?}");
+            assert!(
+                host.fatal_error().expect("runtime health").is_none(),
+                "{case}: the Runtime latched"
+            );
+            let releases = host
+                .query_persisted_events_for_test(EventQuery {
+                    event_type: Some(EventType::LeaseReleased),
+                    lease_id: Some(context.lease_token().lease_id()),
+                    ..EventQuery::default()
+                })
+                .expect("the dispatch's releases")
+                .len();
+            assert_eq!(releases, 1, "{case}: the dispatch's lease released once");
+            host.close().expect("the package case's host closes");
+            continue;
+        }
         let close = host.close();
         assert!(
             close.is_ok()
