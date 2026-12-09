@@ -4045,6 +4045,8 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
                 round_ms,
                 continue_mark,
                 reads,
+                // LAB-SELECT-B: the request form's alone; no flag gives it.
+                empty_ends_run: None,
             });
         }
         (None, None, None, None) => {

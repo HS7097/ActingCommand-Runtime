@@ -61,7 +61,7 @@ use actingcommand_contract::{
     TaskSelectionOutcome,
 };
 use actingcommand_device::Frame;
-use actingcommand_execution_kernel::{PreparedContainedTask, dry_run_select};
+use actingcommand_execution_kernel::{PreparedContainedTask, RunParameters, dry_run_select};
 use actingcommand_recognition_pack::{
     CandidateIdentityDeclaration, CandidateIdentityEntry, CandidateIdentityRecognition,
     CandidateNameBlock, CandidateNameRead, CandidateUnreadCause,
@@ -129,23 +129,22 @@ pub(crate) fn on_empty_key(task_id: &str, select: &SelectSpec) -> String {
 
 /// #482 L1 (`contracts/linear-steps.md`, "A bounded loop"): whether an empty decision of `select`
 /// ends the whole run normally, the select declaring `on_empty`: every select that can end a run
-/// so (`scan::ends_empty`) but the one that opens each round of a loop (`opens_loop`), whose empty
-/// decision ends the loop and hands the run to the step after the loop's last.
-pub(crate) fn ends_run_empty(select: &SelectSpec, opens_loop: bool) -> bool {
-    !opens_loop && super::scan::ends_empty(select)
+/// so (`scan::ends_empty`) but the one whose empty decision ends the loop it opens (`ends_loop`)
+/// and hands the run to the step after the loop's last. LAB-SELECT-B: that is the select that opens
+/// each round of a loop that does not declare `empty_ends_run`
+/// ([`super::looped::empty_ends_loop_at`]); where the loop declares it, the select ends the run as
+/// any other does, its `on_empty` the loop page's (the kernel's LOOP-EMPTY).
+pub(crate) fn ends_run_empty(select: &SelectSpec, ends_loop: bool) -> bool {
+    !ends_loop && super::scan::ends_empty(select)
 }
 
 /// #463 S2-9b: the `on_empty` key of a select that ends a run normally when the wanted name is in
 /// no slot or row ([`on_empty_key`]); `None` for a scrolling select straight to the wanted item
 /// without an end mark, which declares no `on_empty` (`scan::ends_empty`), and (#482 L1) for the
-/// select that opens each round of a loop (`opens_loop`, [`ends_run_empty`]), so that none of the
-/// key's rules applies to it.
-pub(crate) fn empty_end_key(
-    task_id: &str,
-    select: &SelectSpec,
-    opens_loop: bool,
-) -> Option<String> {
-    ends_run_empty(select, opens_loop).then(|| on_empty_key(task_id, select))
+/// select whose empty decision ends the loop it opens (`ends_loop`, [`ends_run_empty`]), so that
+/// none of the key's rules applies to it.
+pub(crate) fn empty_end_key(task_id: &str, select: &SelectSpec, ends_loop: bool) -> Option<String> {
+    ends_run_empty(select, ends_loop).then(|| on_empty_key(task_id, select))
 }
 
 /// `^[a-z][a-z0-9_]{0,63}$`: the parameter grammar of a name's id and of the wanted value's name.
@@ -371,10 +370,31 @@ fn validate_select_shape(step: Option<u32>, select: &SelectSpec) -> LabResult<()
     // #463 SEL-F: the wanted value is the default of the package's variable, or the names the
     // package fixes, one of the two.
     let wanted = &select.wanted;
+    // LAB-SELECT-B: or neither, a rule giving the variable's value, which has no default, so that
+    // `pressed` alone names the demonstrated name (a paged choice's own words refused a default,
+    // fixed names or no pressed name beside its seek, `scan::validate_scan_shape`).
+    if wanted.rule_given() {
+        if wanted.default.is_some() || wanted.fixed.is_some() {
+            return Err(shape(
+                "wanted gives given_by \"rule\" beside a default or fixed names: a rule gives the \
+                 value of the package's variable, which has no default; give wanted its name and \
+                 given_by alone"
+                    .to_string(),
+            ));
+        }
+        if select.pressed.is_none() {
+            return Err(shape(
+                "wanted gives given_by \"rule\" and the select names no pressed name: no default \
+                 stands for the name the demonstration pressed; give pressed"
+                    .to_string(),
+            ));
+        }
+    }
     let looked_for = match (&wanted.default, &wanted.fixed) {
         // #500 SEEK-REC: a rule gives the value of a paged choice's variable, which has no
         // default (`scan::validate_scan_shape` refused a default or fixed names beside it).
-        (None, None) if super::scan::seeks_page(select) => Vec::new(),
+        // LAB-SELECT-B: so does a rule the variable of a select whose wanted says so.
+        (None, None) if super::scan::seeks_page(select) || wanted.rule_given() => Vec::new(),
         (Some(_), None) => wanted.looked_for(),
         (None, Some(fixed)) => {
             // The count a value of the variable form holds: 1 to `min(32, names)`.
@@ -402,7 +422,8 @@ fn validate_select_shape(step: Option<u32>, select: &SelectSpec) -> LabResult<()
             return Err(shape(
                 "wanted needs exactly one of default (the default of the package's variable, a \
                  choice of taste a person makes) and fixed (the names the package itself looks \
-                 for, in an order of preference; no variable)"
+                 for, in an order of preference; no variable), or given_by \"rule\" alone (a \
+                 rule gives the variable's value)"
                     .to_string(),
             ));
         }
@@ -807,8 +828,9 @@ pub(crate) fn check_step_select(
         );
     }
     // #463 S2-9b: a select that declares no `on_empty` has no key to keep these rules; #482 L1:
-    // nor does the one that opens each round of the recording's loop.
-    let opening = super::looped::loop_page_taken(recording).map(|(_, first)| first);
+    // nor does the one whose empty decision ends the recording's loop (LAB-SELECT-B: not one whose
+    // loop declares `empty_ends_run`, whose key is the run's).
+    let opening = super::looped::empty_ends_loop_at(recording);
     let key = empty_end_key(&recording.task_id, spec, opening == Some(index));
     if let Some(key) = &key
         && *key == done_key(&recording.task_id)
@@ -961,13 +983,22 @@ pub(crate) fn check_step_select(
         .and_then(|click| click.execution.as_ref())
         .map(|execution| execution.point);
     let instant = recording.record_started_at_unix_ms;
+    // LAB-SELECT-B: a variable a rule gives is tried at the pressed name.
+    let given = rule_value(spec);
     let mut decisions = Vec::new();
     let mut rejections = Vec::new();
     let mut click_rect = None;
     for frame in frames {
         let frame_id = frame.entry.frame_id.as_str();
         let primary = frame.entry.role == "primary";
-        let default = match decide(&prepared, &operation, &frame.loaded.frame, None, instant)? {
+        let default = match decide(
+            &prepared,
+            &operation,
+            &frame.loaded.frame,
+            None,
+            &given,
+            instant,
+        )? {
             Ok(decided) => decided,
             Err(failure) => {
                 rejections.push(MarkRejection::new(
@@ -1010,6 +1041,7 @@ pub(crate) fn check_step_select(
                     &operation,
                     &frame.loaded.frame,
                     Some(document),
+                    &given,
                     instant,
                 )? {
                     Ok(decided) => decided.kind,
@@ -1038,6 +1070,7 @@ pub(crate) fn check_step_select(
                     &operation,
                     &frame.loaded.frame,
                     Some(&document),
+                    &given,
                     instant,
                 )?
                 .ok()
@@ -1212,19 +1245,56 @@ pub(crate) struct DecidedInstance {
     pub(crate) unread: Option<Value>,
 }
 
+/// LAB-SELECT-B (`contracts/lab-recording.md`, "A variable a rule gives"): the value a trial of
+/// the Lab hands the variable of `select` when a rule gives it (`wanted.given_by: "rule"`), which
+/// the package declares without a default: the name the demonstration pressed, `[(name,
+/// ["<pressed>"])]`, the form an `ordered` value takes. None for every other select, tried at its
+/// variable's default as before, and for a paged choice (#500 SEEK-REC), whose own runs hand each
+/// page its names ([`super::scan::rule_given_values`] hands the whole package's).
+pub(crate) fn rule_value(select: &SelectSpec) -> Vec<(String, Value)> {
+    if select.wanted.rule_given() && !super::scan::seeks_page(select) {
+        vec![(select.wanted.name.clone(), json!([select.pressed_name()]))]
+    } else {
+        Vec::new()
+    }
+}
+
+/// LAB-SELECT-B: what a trial of `prepared` reads without a dispatch: every parameter and variable
+/// the package declares at its default, and each value of `given` (a variable a rule gives, at the
+/// pressed name) in its place, judged by the kernel's one judgement of a given value
+/// (`given_variable_values`). With nothing given it is exactly `default_run_values`, as before.
+pub(crate) fn trial_values(
+    prepared: &PreparedContainedTask,
+    given: &[(String, Value)],
+) -> LabResult<RunParameters> {
+    if given.is_empty() {
+        return Ok(prepared.default_run_values());
+    }
+    let values = prepared.given_variable_values(given).map_err(|refusal| {
+        invalid(
+            "validation_failed",
+            format!("the package's variables take no value of {given:?}: {refusal:?}"),
+        )
+    })?;
+    Ok(prepared.default_run_parameters().with_variables(values))
+}
+
 /// The kernel's dry run of the select operation `operation` of `prepared` on `frame`
 /// (`dry_run_select`, called, never copied), with the package's sealed policy document or with
 /// `override_document`, an empty fact snapshot and the instant `now_unix_ms`. #463 S2-6: the run
 /// reads what a run without a dispatch reads, every variable the package declares at its default
 /// (`default_run_values`; a package that declares none reads its parameters alone, as before), so
 /// the policy of every select step (fix round 1) reads its wanted value's default; the overlay is
-/// observed at `now_unix_ms`, so the instant decides nothing. A refusal of the dry run (the frame
-/// shows another page, a name read fails, …) is its outcome, with the kernel's code and detail.
+/// observed at `now_unix_ms`, so the instant decides nothing. LAB-SELECT-B: a variable a rule gives
+/// reads its value of `given` ([`rule_value`], [`trial_values`]). A refusal of the dry run (the
+/// frame shows another page, a name read fails, …) is its outcome, with the kernel's code and
+/// detail.
 pub(crate) fn decide(
     prepared: &PreparedContainedTask,
     operation: &str,
     frame: &Frame,
     override_document: Option<&Value>,
+    given: &[(String, Value)],
     now_unix_ms: u64,
 ) -> LabResult<Result<Decided, Value>> {
     let snapshot = InstanceFactSnapshot {
@@ -1237,7 +1307,7 @@ pub(crate) fn decide(
         },
         records: Vec::new(),
     };
-    let parameters = prepared.default_run_values();
+    let parameters = trial_values(prepared, given)?;
     let run = match override_document {
         None => dry_run_select(
             prepared,

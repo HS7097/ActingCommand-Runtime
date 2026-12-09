@@ -21,7 +21,7 @@ use super::model::{
 use super::near::{NearThresholdAt, Nearest, TemplateNearThreshold, TemplateScore};
 use super::select::{
     NAME_UNREAD, PAGE_PASSES_ON_OTHER_FRAME, PRESS_MISMATCH, PRESSED_ABSENT, SELF_TEST_ERROR,
-    decide, empty_end_key, on_empty_key,
+    decide, empty_end_key, on_empty_key, rule_value, trial_values,
 };
 use super::store::{blocked, invalid, with_details};
 use crate::LabOcr;
@@ -38,8 +38,7 @@ use actingcommand_contract::{
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
 use actingcommand_execution_kernel::{
     ExternallyVerifiedBundle, OfflineDecision, OfflineDraw, OfflineSimulationResult,
-    PreparedContainedTask, RunTables, simulate_contained_task, simulate_contained_task_at,
-    simulate_contained_task_with_tables,
+    PreparedContainedTask, RunTables, simulate_contained_task, simulate_contained_task_with_tables,
 };
 use actingcommand_pack_containment::{
     ContainmentError, ContainmentLimits, ContentContainer, expand_content_container,
@@ -397,7 +396,8 @@ pub(crate) fn first_decision(
     let rechecks = follows_located_text(plan, first)?;
     // #500 SEEK-REC: a package with a paged choice runs with the value a rule gives its variable,
     // which has no default (a run without it is refused before any input): the simulation is handed
-    // the pressed name, as the demonstration was. A package without one is simulated as before.
+    // the pressed name, as the demonstration was. LAB-SELECT-B: so is one with a select whose
+    // variable a rule gives. A package without one is simulated as before.
     let given = super::scan::rule_given_values(plan);
     let parameters = if given.is_empty() {
         None
@@ -806,9 +806,12 @@ fn rect_holds(x: i32, y: i32, rect: RecordRect) -> bool {
 /// confirmation on the same frame), inside that slot's click box; an empty decision is the run's
 /// normal end with the `on_empty` key, which the simulation does not report
 /// (`offline_simulation_executed_step_invariant`); #482 L1: on the select that opens each round of
-/// the loop it is the loop's end (`would_end_loop`). #463 S2-1c: one frame's decision, each part
-/// read from the one before, so its first failure is the step's only one (`failures`: step 1, its
-/// primary frame).
+/// the loop it is the loop's end (`would_end_loop`; LAB-SELECT-B: not where the loop declares
+/// `empty_ends_run`, whose empty decision is the run's end with the key). #463 S2-1c: one frame's
+/// decision, each part read from the one before, so its first failure is the step's only one
+/// (`failures`: step 1, its primary frame). LAB-SELECT-B: the dry run hands a variable a rule
+/// gives the pressed name, and the simulation every such variable of the package its pressed name
+/// (`scan::rule_given_values`), as a run is handed its rule's value.
 fn select_first_decision(
     prepared: &PreparedContainedTask,
     plan: &Plan,
@@ -829,6 +832,7 @@ fn select_first_decision(
         &operation,
         &loaded.frame,
         None,
+        &rule_value(&select.declaration),
         plan.generated_at_unix_ms,
     )? {
         Ok(decided) => decided,
@@ -862,10 +866,11 @@ fn select_first_decision(
     }
     // #463 R1 fix 1: only an empty decision is the run's normal end; any other decision that
     // selects no slot is one the run fails on. #482 L1: on the select that opens each round of the
-    // loop, an empty decision ends the loop, and the step after its last decides on that frame.
+    // loop, an empty decision ends the loop, and the step after its last decides on that frame
+    // (LAB-SELECT-B: unless the loop declares `empty_ends_run`, the run's normal end below).
     let slot = match decided.kind {
         SelectDecision::Selected { slot } => slot,
-        SelectDecision::Empty if plan.opens_loop(first) => {
+        SelectDecision::Empty if plan.empty_ends_loop(first) => {
             return Ok(FirstDecision {
                 value: json!({
                     "status": "would_end_loop",
@@ -904,10 +909,16 @@ fn select_first_decision(
             format!("the dry run of step 1 selected slot {slot}, which it lacks"),
         )
     })?;
-    let result = match simulate_contained_task_at(
+    // LAB-SELECT-B: with nothing a rule gives, the defaults alone, as `simulate_contained_task_at`
+    // reads them.
+    let parameters = trial_values(prepared, &super::scan::rule_given_values(plan))?;
+    let result = match simulate_contained_task_with_tables(
         prepared,
         vec![device_frame(loaded)?],
-        plan.generated_at_unix_ms,
+        Some(plan.generated_at_unix_ms),
+        OfflineDraw::default(),
+        RunTables::default(),
+        parameters,
     ) {
         Ok(result) => result,
         Err(error) => {
@@ -1042,9 +1053,9 @@ pub(crate) fn select_checks(
             "layout": plan.select_layout_id(step),
             "wanted": spec.wanted,
             "pressed": spec.pressed_name(),
-            // #463 S2-9b: `null` for a select that declares no `on_empty` (#482 L1: the one that
-            // opens each round of the loop among them).
-            "on_empty_key": empty_end_key(&plan.task_id, spec, plan.opens_loop(step))
+            // #463 S2-9b: `null` for a select that declares no `on_empty` (#482 L1: the one whose
+            // empty decision ends the loop it opens among them).
+            "on_empty_key": empty_end_key(&plan.task_id, spec, plan.empty_ends_loop(step))
         });
         if ocr.ocr_provider().is_none() {
             not_evaluated.push(step.number);
@@ -1110,6 +1121,8 @@ pub(crate) fn select_checks(
             .filter(|click| click.executed())
             .and_then(|click| click.execution.as_ref())
             .map(|execution| execution.point);
+        // LAB-SELECT-B: a variable a rule gives is tried at the pressed name.
+        let given = rule_value(spec);
         let mut frames = Vec::new();
         for frame in step.live_frames() {
             let loaded = cached(cache, frame)?;
@@ -1124,6 +1137,7 @@ pub(crate) fn select_checks(
                     &operation,
                     &loaded.frame,
                     document,
+                    &given,
                     plan.generated_at_unix_ms,
                 )
                 .map(|decided| {
@@ -1272,7 +1286,7 @@ fn public_select_record(
         "layout": plan.select_layout_id(step),
         "wanted": public_wanted(&spec.wanted),
         "pressed": spec.pressed_name(),
-        "on_empty_key": empty_end_key(&plan.task_id, spec, plan.opens_loop(step)),
+        "on_empty_key": empty_end_key(&plan.task_id, spec, plan.empty_ends_loop(step)),
         "frames": frames
     });
     if let Some(scan) = scan {
@@ -1283,10 +1297,12 @@ fn public_select_record(
 
 /// #463 PRIV-SCAN fix round 1, #463 SEL-F: the wanted value as a public recording records it, of
 /// named members only: `{name, default}`, or of a select the package fixes `{name, fixed}`, the
-/// names the package declares.
+/// names the package declares; LAB-SELECT-B: of a select whose variable a rule gives `{name,
+/// given_by: "rule"}`.
 fn public_wanted(wanted: &SelectWantedSpec) -> Value {
     match &wanted.fixed {
         Some(fixed) => json!({"name": wanted.name, "fixed": fixed}),
+        None if wanted.rule_given() => json!({"name": wanted.name, "given_by": "rule"}),
         None => json!({"name": wanted.name, "default": wanted.default}),
     }
 }
