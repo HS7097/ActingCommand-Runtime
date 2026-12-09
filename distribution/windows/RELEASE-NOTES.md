@@ -9,6 +9,33 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.149
+
+本版是 v0.12.148 之后的 3 张 PR：两条易碎测试改稳 #2125、一趟运行自己的账破了只让这一趟失败 #2126、Lab 录制的滚动选取能另给跟踪区和签名区 #2127。
+接口：四个区间都不变（`package` [3, 42]、`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 22]）。
+新的码和词：新增一个警告码 `contained_task_breach_contained`；一批原来会让 Runtime 整机停下的码改成只让那一趟运行失败（见下）；Lab 录制请求多两个可选成员 `rows.signature`、`scan.track`（只在请求里，包的格式不变）。没有新配置键，没有新账本词。
+**使用中的安装会碰到的**：
+- **一趟运行自己的账对不上，不再让 Runtime 整机停下。** 宿主会检查一趟运行的内核送来的记录（先后、成对、标识、计数、大小）和宿主为这一趟记的状态。以前这类检查不过（约七十处）一律当成致命错误、整机停下，由看门狗拉起；看门狗半小时内只拉三次，连着碰上就要人来正式启动。现在只让这一趟以原来的码失败：照常写失败终态、放租约，不算严重，不交给恢复阶梯；Runtime、别的实例、同一实例后面的运行不受影响。
+- **破例以后这一趟不再碰设备。** 第一次破例记在这一趟上，之后它的每个请求（取帧、输入、要种子、送记录）都答同一个失败，不发输入、不取帧、不再往账里记；内核即使接着跑甚至返回成功，终态也是失败，码是第一次破例的码。
+- **每次破例在守护日志和账本里留一条警告** `contained_task_breach_contained`（带原来的码、位置、实例别名、请求号），一趟一条。看到它说明包或内核有一处要查，不是设备的毛病。
+- **真正的全局故障照旧让整机停**：账本写不进、存储、时钟、锁、发号、读配置。写这条警告时账本拒收，也当场停，不会被破例盖住。
+- **Lab：行很高的列表可以录成滚动选取了。** `record mark` 的请求里，`rows.signature` 可以把签名区缩成行里的一小块，`scan.track` 可以把跟踪区放得比列表大（锚点跟着在跟踪区里找）；滚动类也能给 `anchor_threshold_milli`。都不给时生成的包逐字节照旧。
+- **Lab：自检对不齐时说得出原因。** 以前只有一个码；现在带出断在第几下滑动、配上几对、要几对，配得太少时提示「滑短一点，或给更大的跟踪区、更小的签名区」。
+- 可以退回 v0.12.148；退回以后第一条回到整机停的老样子，带 `rows.signature` 或 `scan.track` 的录制旧版 Lab 读不了。
+
+- **一趟运行自己的账破了只让这一趟失败（#2126）**
+  - **为什么**：v0.12.148 修的是其中一处（重复要采样种子）。同一类的检查还有约七十处，都写成不带实例的致命错误，照兜底规则算全局。它们查的只是一趟运行自己的账，账本和别的实例都是好的。
+  - **现在**：这些检查走同一个出口。涉及的码：步的开闭（`contained_task_step_identity_mismatch`、`contained_task_step_identity_reused`、`contained_task_step_identity_missing`）、收尾（`contained_task_finalizing_state_invalid`）、识别和帧成对（`contained_task_recognition_state_invalid`、`contained_task_frame_identity_missing`、`contained_task_recognition_identity_missing`）、输入（`contained_task_effect_invalid`、`contained_task_effect_frame_identity_mismatch`）、选择记录（`contained_task_selection_record_unreturned`）、读数交接（`contained_task_resource_reading_duplicate`、`contained_task_resource_reading_frame_missing`、`contained_task_resource_reading_frame_mismatch`）、准入后 OCR 和稳定性的那两族、捕获摘要（`capture_summary_phase_conflict`）、步号溢出，以及宿主为这一趟记的几处状态。
+  - **几处单独的**：本来就在失败的一趟，收尾时选择记录或 OCR 失败诊断写不成（太大、不合法），不再比原来的失败更重：那条不写，终态保持原来的失败原因。运行开始以前就对不上的（宿主包的实例、截止时间算不出），这一趟不执行，已经拿到的租约照失败的一趟结束。
+  - **不开恢复阶梯**：这类失败的终态写完以后不交给阶梯，即使触发项按码前缀配到了它。
+  - **不改的**：账本、存储、时钟、锁、发号、配置的失败；设备的会话没确认关掉又没有实例可隔离；收尾以前租约被收走；调度上下文和请求对不上；这一趟的记录过不了账本的内容校验。这几样仍会让整机停，后三样在后面的版本里改。
+  - **绊线**：一条测试钉住这条路上还剩的每一处整机停各是哪一类；以后新加一处要改表、说明它凭什么算全局。
+- **Lab 录制的滚动选取：跟踪区和签名区（#2127）**
+  - **为什么**：自检把跟踪区写死成列表本身、签名区写死成整行。行高接近列表可见高的一半时，相邻两屏没有共同的整行，对不齐，录不成；内核本来就认更大的跟踪区和更小的签名区。
+  - **现在**：见上面两条。步长窗口照跟踪区算，封顶在可读带长减行长；行距改在跟踪区里被跟踪的全部行上量（以前只量可操作的行，一屏只有一整行时会量小）。翻页那一类不收这两个成员。
+  - **已知的限度**：包里每下拖多远仍是录制时第一下前进滑动，行很高时第一下要滑短；跟踪区里、可读带外的位置要是每一屏都读不到，会以读不到失败。
+- **两条易碎测试（#2125）**：只动测试。
+
 ## v0.12.148
 
 本版是 v0.12.147 之后的 3 张 PR：翻页选择翻到目标页以后在页内拖着读 #2121、共享读的名字块一行高的只读正中一条 #2122、按键步每按一下各用各的采样种子并且重复要种子只败那一趟 #2123。
