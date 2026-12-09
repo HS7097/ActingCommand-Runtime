@@ -2247,6 +2247,16 @@ fn ladder_hand_off_crash_child_process() {
     if let Some(lapse_point) = lapse_point {
         let clock = Arc::clone(expiry_clock.as_ref().expect("the manual clock"));
         let lapsed = Arc::clone(&lapsed);
+        // LEASE-GONE (the coordinator's ruling of 12-10, G1): the sweep leaves the lapsed lease of
+        // a run that still executes under it until the run's deadline plus the end grace (60 s
+        // plus 120 s), so test (g)'s run, executing at its package admission, moves past that
+        // bound; M-1's and (f)'s points lie in the run's end phase, which keeps its lease only
+        // until its own end grace, as before.
+        let lapse_ms = if lapse_point == LapsePoint::PackageAdmitted {
+            200_000
+        } else {
+            120_000
+        };
         host.run_at_leased_checkpoint_for_test(
             lapse_point,
             registered,
@@ -2254,7 +2264,7 @@ fn ladder_hand_off_crash_child_process() {
             move |_| {
                 // Past the lease's expiry (its TTL is the run's 60 s response deadline plus
                 // the heartbeat reserve), inside the task's 300 s runtime budget.
-                clock.advance(120_000);
+                clock.advance(lapse_ms);
                 let deadline = Instant::now() + WAIT;
                 while !lapsed.load(Ordering::Acquire) {
                     assert!(Instant::now() < deadline, "the run's lease did not lapse");
@@ -3324,11 +3334,12 @@ fn a_run_over_its_runtime_budget_is_settled_with_the_policy_rewrite() {
 }
 
 /// #670 final review, test (g): a run with no terminal and its run-linked release. The run's
-/// lease lapses before its package admission; its next fact under the lease fails
-/// (`lease_mismatch`), so the run ends with no terminal, and its settlement releases the lease
-/// (effect `not_performed`); the daemon ends before `policy.execution_recorded`. The restart
-/// writes no further release and settles the run once as interrupted, from that release; a new
-/// dispatch on the same instance proceeds.
+/// lease lapses before its package admission, past the run's deadline plus the end grace (the
+/// sweep leaves a running run's lapsed lease until then, LEASE-GONE G1), and the sweep expires
+/// it; the run's end finds the lease gone (LEASE-GONE G3), so the run ends with no terminal, and
+/// its settlement releases the lease (effect `not_performed`); the daemon ends before
+/// `policy.execution_recorded`. The restart writes no further release and settles the run once
+/// as interrupted, from that release; a new dispatch on the same instance proceeds.
 #[test]
 fn a_run_with_no_terminal_is_settled_as_interrupted_from_its_run_linked_release() {
     let (root, registered) = crash_root();

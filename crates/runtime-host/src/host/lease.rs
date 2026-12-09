@@ -2217,9 +2217,11 @@ impl HostShared {
             .map_err(|failure| *failure.error)?;
         // Workflow #475 (`contracts/read-session-resource-close.md`): the hand-over is the run's
         // own end of its lease, which may meet the lease lapsed before the sweep did; a run whose
-        // lease lapsed before its end began has no end phase, so #411 A64 does not take the
-        // refusal. As at a backend failure's end (#461), a close the lapsed lease refuses is
-        // recorded once, fences this instance only and is owed (`fence_expired_lease_close`).
+        // lease lapsed before its end began has no end phase that #411 A64 takes (LEASE-GONE fix
+        // round 1, V2: its end phase is marked `lapsed_before`, which `close_lease_lapsed` passes
+        // over), so A64 does not take the refusal. As at a backend failure's end (#461), a close
+        // the lapsed lease refuses is recorded once, fences this instance only and is owed
+        // (`fence_expired_lease_close`).
         // Owed, from this end or from a close made under the lease before it (a failed input's),
         // the key is handed to no one: the ladder is returned, the caller's lease end
         // (`cleanup_token_guarded`, a backend failure's) makes the close once and clears the
@@ -3126,8 +3128,10 @@ impl HostShared {
         }
         for token in due {
             // #411 A64 (ruling C-43): a run in its end phase keeps its lease until its end grace
-            // ends.
-            if self.run_end_keeps_lease(&token, now)? {
+            // ends. LEASE-GONE (the coordinator's ruling of 12-10, G1): a run still running under
+            // it keeps it until its host deadline plus that grace; the scheduler's expiry itself is
+            // unchanged, only this sweep waits.
+            if self.run_keeps_lease(&token, now)? {
                 continue;
             }
             let connection_id = {
@@ -3177,9 +3181,10 @@ impl HostShared {
             .find(|token| token.instance_id() == instance_id);
         if let Some(token) = due {
             // #411 A64 (ruling C-43): a run in its end phase keeps its lease until its end grace
-            // ends.
+            // ends; LEASE-GONE (G1): a run still running under it, until its host deadline plus
+            // that grace. The acquisition then finds the instance held, as while the run runs.
             if self
-                .run_end_keeps_lease(&token, now)
+                .run_keeps_lease(&token, now)
                 .map_err(RequestFailure::poison_without_terminal)?
             {
                 return Ok(());

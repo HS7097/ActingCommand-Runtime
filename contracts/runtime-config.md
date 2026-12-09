@@ -297,7 +297,7 @@ function.
 | Key | Type | Default (`actingd.defaults.json`) |
 |---|---|---|
 | `host_claims.renewal_slack_ms` | milliseconds, settable (read at the next renewal) | `1000` |
-| `host_claims.run_end_grace_ms` | milliseconds, `10000..=600000`, settable (read when a run reaches its deadline) | `120000` |
+| `host_claims.run_end_grace_ms` | milliseconds, `10000..=600000`, settable (read when any run's end begins, and by the lease sweep at a running run's lapsed lease; LEASE-GONE, below) | `120000` |
 
 Before a step a Runtime-held key renews to the step's bound (capped at a task's longest deadline
 plus the heartbeat bound, as every claim TTL), unless its remaining time plus
@@ -320,12 +320,55 @@ included) keeps its behaviour from before C-43.
 
 ISO-5a (Workflow #419, ISO-M rows A08, A11; C-43 point 3, since Runtime 0.12.27; no new key, no
 revision): a contained run that ends otherwise (a success, another failure, a cancel) enters its
-end phase the same way while it holds its lease and the lease has not lapsed yet; a run whose
-failure poisons (a ledger failure) ends as before. Its lease is renewed once to
+end phase the same way while it holds its lease and the lease has not lapsed yet (since LEASE-GONE,
+below, lapsed or not); a run whose failure poisons (a ledger failure) and that did not end at its
+deadline ends as before, with no end phase. Its lease is renewed once to
 `run_end_grace_ms` from then only when it would lapse inside that grace; a lease that outlasts the
 grace is kept as it is. The key is therefore read when any run's end begins. A scheduled run
 whose success terminal was committed and whose lease end then met its lease already ended (its end
 ran past the grace) settles as a success; only its receipt fails, never the Runtime.
+
+LEASE-GONE (the owner's rule that an error of one run fails only that run; no new key, no
+revision, no new code). A run's lease lasts
+its deadline plus the heartbeat reserve and is not renewed while the run runs, so a long wait, a
+device step or a stop can take the run past it before its end begins:
+- **The sweep waits for a running run.** A lapsed lease whose run still executes under it and has
+  not begun its end is left to that run until the run's host deadline plus `run_end_grace_ms`
+  (the value in effect, read at the sweep); meanwhile the instance stays the run's, as while it
+  runs, and the run reaches the device no more (its deadline and the lapsed lease stop its next
+  capture or write). Past that bound the sweep expires the lease as any lapsed lease, with its
+  device handling. So a lease's `lease.expired` can come up to that grace later than the lease's
+  own end. The scheduler's expiry itself is unchanged.
+- **Every end keeps a held lease.** Whatever the run ended with (a success, a failure, its
+  deadline, a cancel, a pause), its end enters the end phase above while the scheduler still holds
+  its lease, lapsed or not. A deadline end is renewed as before (a renewal the lapsed lease
+  refuses is recorded by the renewal, and the end goes on under the old token). An end that is not
+  the deadline and begins with its lease already lapsed attempts no renewal (the lapsed lease
+  refuses it every time) and goes on under its token; its closes under that lease are not #411
+  A64's but those of a holder's own end of a lapsed lease
+  ([read-session-resource-close.md](read-session-resource-close.md), Workflows #461 and #475):
+  recorded once, fenced, owed, and the key handed to no one until the close is made.
+- **A session closed at every lease end.** On an instance whose session closes at every lease end
+  (two or more instances on the Nemu IPC, a member of a device group of several) the close of an
+  end that runs under a lapsed lease is refused by it and fences that instance, as #411 A64's
+  deadline end does: the run's terminal is written, the Runtime goes on, the other instances (the
+  other members, whose device a refused close's fence does not hold) are untouched, and the fence
+  is lifted as any is, by a preparation whose self-check passes (the fence's recovery ladder, its
+  recheck while it waits for a person, a person's self-check or resume). Until then the fenced
+  instance gets no dispatch; on an instance that keeps its session the next run runs at once.
+- **A lease gone before the end.** A run whose lease the scheduler no longer holds when its end
+  begins (the sweep took it past that bound, or it was released or handed on, so the instance may
+  be another holder's), a shutdown asked or not, writes no terminal and makes no step that needs
+  the lease (no capture summary, reset, release, close, ladder or fence); it closes only its own
+  diagnostic stream and ends with the scheduler's refusal (`lease_missing` or `lease_mismatch`),
+  not severe. A direct run's receipt is that failure; a scheduled run settles as a run without a
+  terminal, its settlement writing the lease's run-linked release, and the settlement's end of
+  that lease under the run's old token does nothing to the device (the session may be the new
+  holder's). It is told once as a breach of a run is
+  ([runtime-outcomes.md](runtime-outcomes.md), "A breach of one run's own account"). The Runtime
+  and the instance are not stopped or fenced. A run whose failure poisons (a select record the
+  ledger refused) and that ended at its deadline ends with that failure instead, the lease's
+  refusal joined to it, and stops the Runtime as that failure does.
 
 ## The `standard_packs` section (Workflow #373 NAV-6; moved by D1c)
 

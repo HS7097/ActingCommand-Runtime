@@ -100,6 +100,21 @@ impl HostShared {
         end: LeaseDeviceEnd,
     ) -> Result<(), RequestFailure> {
         let instance_id = token.instance_id();
+        // LEASE-GONE fix round 1 (the coordinator's revision, V5): a holder's own end of a lease
+        // the scheduler no longer holds does nothing. That lease's own end (the sweep's expiry, a
+        // release, a hand-over) already did what the device needed, and the session, the
+        // instance's (Workflow #191 H), may be a new holder's now: its input frames are that
+        // holder's, and a close of a session that must close is refused and left as ISO-5a B18
+        // leaves it (`close_lease_ended`). A run whose lease the sweep took past its deadline plus
+        // its end grace reaches this through its settlement's clean-up under its old token.
+        if end == LeaseDeviceEnd::HolderEnd
+            && !lock(&self.scheduler, HostLocation::ReadResourceCloseLease)?
+                .active_tokens()
+                .into_iter()
+                .any(|active| active == *token)
+        {
+            return Ok(());
+        }
         // ISO-5a (#419, ISO-M row B02): an expiry that meets a write still in flight on the
         // lease (an input writes without the admission guard) closes nothing under that write.
         // The scheduler defers the expiry under the step (`cleanup_token_guarded`), and a later
@@ -452,7 +467,11 @@ impl HostShared {
     /// `begin_resource_close` answered `lease_expired`) or is already gone (`lease_missing`,
     /// `lease_mismatch`: the sweep expired it after the run's end grace), met before any close was
     /// attempted. Any other lease's refusal, an ordinary client lease's included, keeps its
-    /// fatality as before C-43.
+    /// fatality as before C-43. LEASE-GONE fix round 1 (the coordinator's revision, V2): not the end
+    /// phase of a run that ended otherwise than at its deadline with its lease already lapsed
+    /// (`RunEndPhase::lapsed_before`): that lease lapsed before its end began, so its closes are
+    /// #461's and #475's (`expiry_close_refused`), owed in `expired_lease_closes`, as before
+    /// LEASE-GONE gave such an end its phase.
     fn close_lease_lapsed(
         &self,
         token: &LeaseToken,
@@ -465,7 +484,9 @@ impl HostShared {
         {
             return Ok(false);
         }
-        Ok(self.run_end_phase_of_lease(token.lease_id())?.is_some())
+        Ok(self
+            .run_end_phase_of_lease(token.lease_id())?
+            .is_some_and(|phase| !phase.lapsed_before))
     }
 
     /// ISO-5a (#419, ISO-M row B18): whether `error` is the refusal of a lease end's resource

@@ -1114,7 +1114,8 @@ fn run_scope_u6_a_breach_starts_no_ladder_though_a_trigger_names_its_code() {
 /// - a run's record whose content the ledger's check refuses (`SanitizationCode`, as
 ///   `invalid_task_candidate_pages` of a recognition that names no candidate page) still stops
 ///   the Runtime through the ledger's refusal, a `?` the table does not list: the same kind of fault
-///   as a breach, left to a later slice with the lease the sweep took before a run's terminal (C1).
+///   as a breach, left to a later slice (the lease the sweep took before a run's terminal, C1, is
+///   LEASE-GONE's, `gate_lease_gone.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kept {
     /// The ledger: a record that cannot be written or read, or what it holds of a run read by a
@@ -1142,9 +1143,19 @@ enum Kept {
     Relayed,
     /// The settlement projection of a terminal (P3: the settlement is not changed).
     Settlement,
-    /// P6 C1: the lease the sweep took before the terminal.
+    /// P6 C1: the lease the sweep took before the terminal. Since LEASE-GONE (the coordinator's
+    /// ruling of 12-10, G1-G3) a running run's lapsed lease is left to it, its end enters its end
+    /// phase whenever the scheduler holds its lease, and a run whose lease is gone when its end
+    /// begins writes no terminal (fix round 1, V8: a shutdown asked or not). What still meets this:
+    /// the terminal of a run whose failure poisons and that did not end at its deadline (such a run
+    /// enters no end phase; one that ended at its deadline does, and, fix round 1, V4, its lease
+    /// gone, ends with its own poison and the lease's refusal joined to it, before any terminal), a
+    /// lease gone after the end phase began while a shutdown is asked, and another refusal of the
+    /// lease's position than its absence.
     LeaseSwept,
-    /// P6 H1: the scheduling context against the request, the instance and the package.
+    /// P6 H1: the policy's own validation of the scheduling context against its dispatch and
+    /// catalog. Since CTX (the coordinator's ruling of 12-10, X1) the checks of the context
+    /// against the run's request, instance and package refuse only their run.
     PolicyContext,
     /// P6 H4: two terminals or two summaries of one run in the ledger.
     TwoTerminals,
@@ -1336,6 +1347,12 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "crate::codes::test_spellings::TestCode::RunBreachWarningInjectedRefusal",
         &[Kept::TestHook],
     ),
+    // CTX (X2): the links of a refused scheduling context's warning (`policy_run_event_links`).
+    // Fix round 1 (V12): they fail for one of two causes, the dispatch's request no longer
+    // validating (the fatal `policy_run_request_invalid`; its admission validated it and the
+    // validation is deterministic, so no path is known to reach it) or no action identifier
+    // issued; the first is the scheduling context's, so the class is the context's.
+    ("refuse_policy_run_context", "error", &[Kept::PolicyContext]),
     ("run_receipt_deadline", "monotonic_ms", &[Kept::Clock]),
     (
         "cancel_contained_task",
@@ -1418,25 +1435,16 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "begin_instance_activity",
         &[Kept::SharedState],
     ),
+    // CTX (the coordinator's ruling of 12-10, X1): the five checks of the scheduling context
+    // against its run (`policy_run_request_invalid`, `policy_run_identity_mismatch`,
+    // `policy_run_lease_instance_mismatch`, `policy_task_request_invalid` twice,
+    // `policy_run_execution_identity_mismatch`) refuse only their run now
+    // (`refuse_policy_run_context`, `told`); what is left here is the policy's own validation of
+    // the context against its dispatch and catalog.
     (
         "run_scheduled_contained_task",
         "error",
         &[Kept::PolicyContext, Kept::PolicyContext],
-    ),
-    (
-        "run_scheduled_contained_task",
-        "HostCode::PolicyRunRequestInvalid",
-        &[Kept::PolicyContext],
-    ),
-    (
-        "run_scheduled_contained_task",
-        "HostCode::PolicyRunIdentityMismatch",
-        &[Kept::PolicyContext],
-    ),
-    (
-        "run_scheduled_contained_task",
-        "HostCode::PolicyRunLeaseInstanceMismatch",
-        &[Kept::PolicyContext],
     ),
     (
         "run_scheduled_contained_task",
@@ -1450,11 +1458,6 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     ),
     (
         "run_scheduled_contained_task",
-        "HostCode::PolicyTaskRequestInvalid",
-        &[Kept::PolicyContext, Kept::PolicyContext],
-    ),
-    (
-        "run_scheduled_contained_task",
         "HostLocation::BuildPolicyConnection",
         &[Kept::Identifier],
     ),
@@ -1462,11 +1465,6 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "run_scheduled_contained_task",
         "consume_contained_task_checkpoint_for_test",
         &[Kept::TestHook],
-    ),
-    (
-        "run_scheduled_contained_task",
-        "HostCode::PolicyRunExecutionIdentityMismatch",
-        &[Kept::PolicyContext],
     ),
     (
         "run_scheduled_contained_task",
@@ -1537,10 +1535,12 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "ios_handset",
         &[Kept::SharedState],
     ),
+    // LEASE-GONE (test 2): the checkpoint between the run's execution and its end phase, beside
+    // `EndWork` and `DiagnosticEnded`.
     (
         "execute_contained_task_with_lease",
         "consume_contained_task_checkpoint_for_test",
-        &[Kept::TestHook, Kept::TestHook],
+        &[Kept::TestHook, Kept::TestHook, Kept::TestHook],
     ),
     (
         "execute_contained_task_with_lease",
