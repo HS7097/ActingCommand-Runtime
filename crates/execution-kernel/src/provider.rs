@@ -920,6 +920,7 @@ impl RecognitionVisionProvider for VisionFfiProvider {
                     lines: Some(OcrNameLines {
                         max: lines.max,
                         line_height: lines.line_height,
+                        band_height: lines.band_height,
                     }),
                 })
             },

@@ -38,11 +38,13 @@ const NAME_BOX: VisionRect = VisionRect {
 const TWO_LINES: OcrNameLines = OcrNameLines {
     max: 2,
     line_height: 21,
+    band_height: None,
 };
 /// Lines of 20 pixels, of which 1.25 lines (25 px) and half a line (10 px) are whole pixels.
 const LINES_OF_TWENTY: OcrNameLines = OcrNameLines {
     max: 2,
     line_height: 20,
+    band_height: None,
 };
 
 fn rect(x: i32, y: i32, width: i32, height: i32) -> VisionRect {
@@ -396,6 +398,7 @@ fn g2_three_lines_are_cut_in_three_with_max_three_and_read_whole_with_max_two() 
         Some(OcrNameLines {
             max: 3,
             line_height: 21,
+            band_height: None,
         }),
         64,
     );
@@ -478,6 +481,7 @@ fn g2_a_cut_that_would_make_a_strip_under_eight_pixels_reads_the_box_whole() {
         Some(OcrNameLines {
             max: 2,
             line_height: 12,
+            band_height: None,
         }),
         64,
     );
@@ -585,6 +589,7 @@ fn g2_lines_need_served_boxes_and_their_bounds() {
             OcrNameLines {
                 max: 0,
                 line_height: 21,
+                band_height: None,
             },
         ),
         (
@@ -592,6 +597,7 @@ fn g2_lines_need_served_boxes_and_their_bounds() {
             OcrNameLines {
                 max: 4,
                 line_height: 21,
+                band_height: None,
             },
         ),
         (
@@ -599,6 +605,7 @@ fn g2_lines_need_served_boxes_and_their_bounds() {
             OcrNameLines {
                 max: 2,
                 line_height: 7,
+                band_height: None,
             },
         ),
     ] {
@@ -610,4 +617,108 @@ fn g2_lines_need_served_boxes_and_their_bounds() {
         );
     }
     request(SERVED, TWO_LINES).expect("lines of a served box within their bounds");
+}
+
+// OCR-BAND (contracts/selection-graph.md, "A band of one line"): a name of two small lines, ALPHA
+// on rows 20..36 and BRAVO on rows 39..55 (16 rows of ink each, 3 apart), each found as its own box
+// of 23 px whose margins take in the other line's nearest rows: (20, 17, 120, 23) holds BRAVO's
+// rows 39..40, (20, 35, 120, 23) ALPHA's rows 35..36. With lines {max 2, line_height 23,
+// band_height 17} each box is one line (23 < 1.25 x 23) taller than the band: the recognizer is
+// given its middle 17 rows alone, (20, 20, 120, 17) and (20, 38, 120, 17), each of which holds its
+// own line whole and none of the other's, and reads ALPHA and BRAVO at 0.95, as the lines read in
+// boxes of their own ink. Each answered block keeps the box's rectangle, its text and confidence
+// those of its one strip, the band; each is one recognition (served 2). Without the member the
+// same boxes are recognized whole and read both lines run together at 0.3, with no strip.
+#[test]
+fn band_a_box_of_one_line_is_read_by_its_middle_band_alone() {
+    let lines = [line("ALPHA", 20, 16), line("BRAVO", 39, 16)];
+    let boxes = [rect(20, 17, 120, 23), rect(20, 35, 120, 23)];
+    let bands = [rect(20, 20, 120, 17), rect(20, 38, 120, 17)];
+    let banded = OcrNameLines {
+        max: 2,
+        line_height: 23,
+        band_height: Some(17),
+    };
+    assert!(
+        rows_overlap(boxes[0], lines[1].rect) && rows_overlap(boxes[1], lines[0].rect),
+        "setup: each box holds rows of the other line"
+    );
+
+    let mut stages = Stages::new(&lines, boxes.to_vec());
+    let narrowed = read(&mut stages, &[NAME_BOX], Some(banded), 64);
+    assert_eq!(stages.recognized, bands);
+    assert_eq!(texts(&narrowed), ["ALPHA", "BRAVO"]);
+    for (index, (text, band)) in [("ALPHA", bands[0]), ("BRAVO", bands[1])]
+        .into_iter()
+        .enumerate()
+    {
+        let block = &narrowed.blocks[index];
+        assert_eq!(block.rect, boxes[index]);
+        assert_eq!(block.confidence, Some(0.95));
+        assert_eq!(
+            block.strips,
+            [OcrTextStrip {
+                text: text.to_owned(),
+                rect: band,
+                confidence: Some(0.95),
+            }]
+        );
+    }
+    assert_eq!(
+        narrowed.detection,
+        Some(OcrDetectionCount {
+            detected: 2,
+            limit: 64,
+            served: Some(2),
+        })
+    );
+
+    let mut stages = Stages::new(&lines, vec![lines[0].rect, lines[1].rect]);
+    let own_ink = read(&mut stages, &[NAME_BOX], None, 64);
+    assert_eq!(texts(&own_ink), texts(&narrowed));
+
+    let mut stages = Stages::new(&lines, boxes.to_vec());
+    let whole = read(
+        &mut stages,
+        &[NAME_BOX],
+        Some(OcrNameLines {
+            band_height: None,
+            ..banded
+        }),
+        64,
+    );
+    assert_eq!(stages.recognized, boxes);
+    assert_eq!(texts(&whole), ["ALPHABRAVO", "ALPHABRAVO"]);
+    assert!(
+        whole
+            .blocks
+            .iter()
+            .all(|block| block.confidence == Some(0.3) && block.strips.is_empty())
+    );
+}
+
+// OCR-BAND: a cut box's strips are not narrowed. Test 1's name found as one box of 43 px, read with
+// the lines of two and a band of 17 px, is cut as with the lines alone, at row 40 into strips of 20
+// and 23 px, both taller than the band and given whole to the recognizer, and the answer is the
+// answer without the band, member for member.
+#[test]
+fn band_a_cut_box_keeps_its_strips_whole() {
+    let (lines, merged) = glued_name();
+
+    let mut stages = Stages::new(&lines, vec![merged]);
+    let with_band = read(
+        &mut stages,
+        &[NAME_BOX],
+        Some(OcrNameLines {
+            band_height: Some(17),
+            ..TWO_LINES
+        }),
+        64,
+    );
+    assert_eq!(stages.recognized, GLUED_STRIPS);
+
+    let mut stages = Stages::new(&lines, vec![merged]);
+    let without = read(&mut stages, &[NAME_BOX], Some(TWO_LINES), 64);
+    assert_eq!(with_band, without);
+    assert_eq!(texts(&with_band), ["ALPHA\nBRAVO"]);
 }

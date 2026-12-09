@@ -170,8 +170,9 @@ fn app_sys_l2_a_table_writing_the_member_needs_package_41_and_one_without_it_not
     );
     assert_eq!(revision_of(&table(None)), 3, "a table without the member");
 
+    // OCR-BAND raised the build's range to [3, 42]; 41 stays within it.
     let own = own_package_range();
-    assert_eq!(own, [3, 41]);
+    assert_eq!(own, [3, 42]);
     let needed = [
         SYSTEM_APPLICATION_IDS_PACKAGE_REVISION,
         SYSTEM_APPLICATION_IDS_PACKAGE_REVISION,

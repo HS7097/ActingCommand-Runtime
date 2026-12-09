@@ -1561,11 +1561,12 @@ fn read_request(
 /// a box below the floor is not read and is answered in `below_floor`; a cut box is recognized
 /// strip by strip, and answered with the strips that read a text, top to bottom, its text theirs
 /// joined by line feeds (the join of the read's own text) and its confidence the lowest of
-/// theirs, a box none of whose strips reads anything being dropped as an empty box is; every other
-/// box is recognized whole, exactly as without lines. The cap counts recognitions: the plans are
-/// kept in the detector's order while their recognitions fit `max_boxes` (a cut box its strips, a
-/// box below the floor none), and the count's `served` is the recognitions of every served box,
-/// which the kernel compares with `limit`.
+/// theirs, a box none of whose strips reads anything being dropped as an empty box is (a box of one
+/// line narrowed to its declared band is such a box of one strip, the band, its rectangle the box's
+/// own); every other box is recognized whole, exactly as without lines. The cap counts
+/// recognitions: the plans are kept in the detector's order while their recognitions fit
+/// `max_boxes` (a cut box its strips, a box below the floor none), and the count's `served` is the
+/// recognitions of every served box, which the kernel compares with `limit`.
 fn read_name_lines(
     stages: &mut impl RequestStages,
     request: OcrInferenceRequestView<'_>,

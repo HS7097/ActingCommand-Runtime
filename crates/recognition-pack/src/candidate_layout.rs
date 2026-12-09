@@ -49,8 +49,9 @@ use actingcommand_contract::candidate_projection::{
     CandidateFeature, CandidateFeatureMap, CandidateFrame, CandidateLayoutKind,
     CandidateProjection, CandidateProjectionError, CandidateRecognitionEvidence,
     CandidateRecognitionInput, CandidateRecognitionSample, CandidateRect, CandidateUnknownReason,
-    INVALID_CANDIDATE_PROJECTION, NAME_BOX_LINE_HEIGHT_MIN, NAME_BOX_LINES_MAX, ProjectedCandidate,
-    candidate_id, validate_candidate_feature_name, validate_candidate_layout_id,
+    INVALID_CANDIDATE_PROJECTION, NAME_BOX_BAND_HEIGHT_MIN, NAME_BOX_LINE_HEIGHT_MIN,
+    NAME_BOX_LINES_MAX, ProjectedCandidate, candidate_id, validate_candidate_feature_name,
+    validate_candidate_layout_id,
 };
 use actingcommand_contract::outcome::{Code, Outcome};
 use serde::{Deserialize, Serialize};
@@ -160,8 +161,11 @@ const SHARED_OCR_FIELDS: &[&str] = &[
     // Workflow #463 SEL-GRID G2.
     "lines",
 ];
-/// Workflow #463 SEL-GRID G2: the members of a shared read's `lines`.
-const SHARED_OCR_LINES_FIELDS: &[&str] = &["max", "line_height"];
+/// Workflow #463 SEL-GRID G2: the members of a shared read's `lines`, and (OCR-BAND, `package`
+/// revision 42) its one optional member `band_height`.
+const SHARED_OCR_LINES_FIELDS: &[&str] = &["max", "line_height", "band_height"];
+/// The members of a shared read's `lines` it may leave out.
+const SHARED_OCR_LINES_OPTIONAL: &[&str] = &["band_height"];
 /// The longest OCR timeout a shared read declares, as for an OCR target.
 const MAX_SHARED_OCR_TIMEOUT_MS: u64 = 60_000;
 /// Workflow #506 S5: why a layout refuses an entry of an integer's `when_seen`
@@ -273,23 +277,29 @@ pub struct CandidateSharedOcr {
 }
 
 /// Workflow #463 SEL-GRID G2: a shared read's `lines`: its name boxes hold at most `max` lines (1 to
-/// 3) of `line_height` pixels of the package's base (at least 8).
+/// 3) of `line_height` pixels of the package's base (at least 8). OCR-BAND (`package` revision 42;
+/// `contracts/selection-graph.md`, "A band of one line"): `band_height`, in the same pixels (8 to
+/// `line_height`), the middle rows of a served block of one line taller than it that the provider
+/// recognizes of it; absent, every block is read as without it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateSharedLines {
     pub max: u8,
     pub line_height: u32,
+    #[serde(default)]
+    pub band_height: Option<u32>,
 }
 
 impl CandidateSharedOcr {
     /// Workflow #463 SEL-GRID G2: the read's lines as the provider is given them: the declared
     /// line height, in the package's base, is in the picture the provider is given, which is the
     /// base (every frame is brought to it before recognition) or a chain's processed region of it
-    /// (moved, never scaled), as the name boxes are.
+    /// (moved, never scaled), as the name boxes are; so is (OCR-BAND) the declared band.
     fn provider_lines(&self) -> Option<crate::OcrProviderLines> {
         self.lines.map(|lines| crate::OcrProviderLines {
             max: lines.max,
             line_height: lines.line_height,
+            band_height: lines.band_height,
         })
     }
 
@@ -4249,6 +4259,16 @@ fn validate_shared_ocr(
                 "{pointer}/lines/line_height must be at least {NAME_BOX_LINE_HEIGHT_MIN}"
             ));
         }
+        // OCR-BAND: the band is a strip of one line, no lower than a strip and no taller than the
+        // line.
+        if let Some(band_height) = lines.band_height
+            && !(NAME_BOX_BAND_HEIGHT_MIN..=lines.line_height).contains(&band_height)
+        {
+            errors.push(format!(
+                "{pointer}/lines/band_height must be in {NAME_BOX_BAND_HEIGHT_MIN}..=line_height ({})",
+                lines.line_height
+            ));
+        }
         let placed_on_frame = sample_calls(layout, pack.defaults.match_metric)
             .into_keys()
             .filter(|key| {
@@ -4825,12 +4845,14 @@ fn validate_shared_ocr_wire(value: &Value, pointer: &str) -> RecognitionPackResu
             true,
         )?;
     }
-    // Workflow #463 SEL-GRID G2: `{"max": m, "line_height": h}`, both unsigned integers.
+    // Workflow #463 SEL-GRID G2: `{"max": m, "line_height": h}`, both unsigned integers; OCR-BAND:
+    // and `band_height`, an unsigned integer when it is written.
     if let Some(lines) = shared.get("lines") {
         let lines_pointer = format!("{pointer}/lines");
         let lines = wire_object(lines, SHARED_OCR_LINES_FIELDS, &lines_pointer)?;
         for field in SHARED_OCR_LINES_FIELDS {
             match lines.get(*field) {
+                None if SHARED_OCR_LINES_OPTIONAL.contains(field) => {}
                 None => {
                     return Err(declaration(
                         format!("{lines_pointer}/{field}"),

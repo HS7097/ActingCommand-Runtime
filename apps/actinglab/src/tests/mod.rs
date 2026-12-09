@@ -435,6 +435,10 @@ mod gate_392_lab_live_rule;
 // runner as a run of such an instance reads, a name the package holds no image under refused.
 #[path = "gate_lab_gaps_b.rs"]
 mod gate_lab_gaps_b;
+// OCR-BAND: the revision table counts a shared read's `lines.band_height` as `package` 42, in a
+// pack of either mode, and lines without it as row 21's.
+#[path = "gate_ocr_band.rs"]
+mod gate_ocr_band;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{
