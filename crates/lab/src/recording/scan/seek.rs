@@ -27,9 +27,9 @@ use super::{
     ANCHOR, Admitted, COVERAGE_INCOMPLETE, DECISION_MISMATCH, MAX_INSTANCES, MAX_VIEWPORTS, NAME,
     Numbers, POSITION_UNREAD, PROBE_INSTANCE, ROWS_NOT_FOUND, Refusals, ScanRecord, ScreenRows,
     across, admitted_probe, after_of, along, asset_of, bare_document, coverage_word,
-    first_decision_failed, frame_of, judge_live_frame, live_checks, loaded_of, mismatch,
-    names_read, offline_of, owned_frame, public_decision, rect_json, region_json, relative,
-    rows_and_scan, screen_missing, target_id, unread_rows, unsigned, with_scan,
+    first_decision_failed, frame_of, judge_live_frame, kernel_failure, live_checks, loaded_of,
+    mismatch, names_read, offline_of, owned_frame, public_decision, rect_json, region_json,
+    relative, rows_and_scan, screen_missing, target_id, unread_rows, unsigned, with_scan,
 };
 use crate::LabOcr;
 use crate::codes::{LabCode, SelectProblem};
@@ -138,15 +138,13 @@ pub(super) fn template_parts(state: &SelectScanState) -> Vec<String> {
 
 /// #500 SEEK-REC: whether the number `name` is one a scan of the kind `seeks` takes: a scrolling
 /// select's advance is a drag (its steps and duration), a paged choice's a tap (its page step and
-/// its two thresholds).
+/// its page marks' threshold). LAB-SCAN-GEOM: the anchor's threshold is either kind's.
 pub(super) fn number_of_kind(name: ScanNumber, seeks: bool) -> bool {
     match name {
         ScanNumber::AdvanceMinContentStepPx
         | ScanNumber::AdvanceMaxContentStepPx
         | ScanNumber::AdvanceDurationMs => !seeks,
-        ScanNumber::PageStepPx
-        | ScanNumber::AnchorThresholdMilli
-        | ScanNumber::PageMarkThresholdMilli => seeks,
+        ScanNumber::PageStepPx | ScanNumber::PageMarkThresholdMilli => seeks,
         _ => true,
     }
 }
@@ -211,7 +209,7 @@ pub(super) fn validate_shape(
 }
 
 /// The recording's own default template threshold, in thousandths.
-fn default_threshold(recording: &LabRecording) -> u64 {
+pub(super) fn default_threshold(recording: &LabRecording) -> u64 {
     let milli = (recording.defaults.template_threshold.clamp(0.0, 1.0) * 1000.0).round();
     milli as u64
 }
@@ -222,7 +220,7 @@ fn milli(score: f32) -> i64 {
 }
 
 /// A threshold in thousandths as a template target writes it.
-fn fraction(milli: u64) -> f64 {
+pub(super) fn fraction(milli: u64) -> f64 {
     u32::try_from(milli).map_or(1.0, |milli| f64::from(milli) / 1000.0)
 }
 
@@ -902,7 +900,7 @@ fn seek_run(
         &parameters,
         None,
     )
-    .map_err(|error| json!({"code": error.code().as_str(), "detail": error.detail()})))
+    .map_err(|error| kernel_failure(&error)))
 }
 
 /// The refusals of the offline entry's run `decided` to the page `page`, given `name`, the page's
@@ -1240,10 +1238,12 @@ pub(super) fn check(
             );
         }
         screen.names = names_read(&decided, fold.axis);
+        // A paged choice measures no spacing on its screens (its spacing is its list's extents).
         read_rows.push(ScreenRows {
             role: screen.role,
             anchors: decided.instances.len(),
             rows: actionable,
+            tracked: Vec::new(),
         });
     }
     let marks = match page_marks(&reading, &screens, count, &cache, ocr)? {

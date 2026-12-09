@@ -1965,7 +1965,9 @@ pub enum SelectConfirmSpec {
 /// #463 S2-9a (`contracts/lab-recording.md`, "A scrolling choice: reading the list to its end"):
 /// the rows of a list a scrolling select reads, each a rectangle of the list's first screen, the
 /// agent's: one row (`row`), the anchor that repeats in every row (`anchor`), the region its name
-/// is read in (`name`) and the box a tap is drawn in (`click`, absent: the row).
+/// is read in (`name`) and the box a tap is drawn in (`click`, absent: the row). LAB-SCAN-GEOM
+/// (request form only): the part of the row its signature is taken from (`signature`, inside the
+/// row; absent: the row), so that a select without it is byte for byte what it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SelectRowsSpec {
@@ -1974,12 +1976,19 @@ pub struct SelectRowsSpec {
     pub name: RecordRect,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub click: Option<RecordRect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<RecordRect>,
 }
 
 impl SelectRowsSpec {
     /// The box a tap on a row is drawn in, on the first screen.
     pub fn click_rect(&self) -> RecordRect {
         self.click.unwrap_or(self.row)
+    }
+
+    /// LAB-SCAN-GEOM: the part of a row its signature is taken from, on the first screen.
+    pub fn signature_rect(&self) -> RecordRect {
+        self.signature.unwrap_or(self.row)
     }
 }
 
@@ -1989,7 +1998,9 @@ impl SelectRowsSpec {
 /// end, which `record ready` lists as `scan_end_not_recorded` for the kind `end`; #463 S2-9b: the
 /// kind `wanted` may leave it out); the kind of the choice (`stop`, required: `end`, the list read
 /// to its end, or `wanted`, straight to the wanted item); and the numbers given in place of the
-/// ones the Lab measures (`numbers`, by name; absent: every one measured).
+/// ones the Lab measures (`numbers`, by name; absent: every one measured). LAB-SCAN-GEOM (request
+/// form only): the area the scan tracks its rows in (`track`, around the list and inside the
+/// frame; absent: the list), so that a select without it is byte for byte what it was.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SelectScanSpec {
@@ -2001,6 +2012,15 @@ pub struct SelectScanSpec {
     pub stop: Option<ScanStop>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub numbers: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<RecordRect>,
+}
+
+impl SelectScanSpec {
+    /// LAB-SCAN-GEOM: the area the scan tracks its rows in, on every screen.
+    pub fn track_area(&self) -> RecordRect {
+        self.track.unwrap_or(self.list)
+    }
 }
 
 /// #463 S2-9a: the kind of a scrolling choice the agent states. `end`: what the list holds is not
