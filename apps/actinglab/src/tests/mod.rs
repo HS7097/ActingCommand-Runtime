@@ -388,6 +388,10 @@ mod gate_506_s5;
 // pack of either mode, and nothing else so.
 #[path = "gate_500_seek.rs"]
 mod gate_500_seek;
+// The drag within a sought page: the revision table counts a seek's `within_page` as `package` 42,
+// in a pack of either mode, and nothing else so.
+#[path = "gate_seek_within.rs"]
+mod gate_seek_within;
 // Workflow #482 K1-S1: the revision table counts a select step's `others` as `package` 38, in a
 // pack of either mode, and nothing else so.
 #[path = "gate_482_k1s.rs"]

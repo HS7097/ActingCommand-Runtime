@@ -55,6 +55,18 @@
 //! checks alone, and reads that page as its one coverage viewport (`ScanSession::run_seek`). A scan
 //! without `seek` runs exactly as before.
 //!
+//! The drag within the sought page (`package` revision 42): a `seek` may also declare `within_page`,
+//! a drag of the shape of a drag advance that moves the list inside the sought page. When the first
+//! frame of that page decides by the rules above (its early stop holds and its own coverage checks
+//! pass there), nothing changes. Otherwise that frame leaves the coverage, the drag reversed brings
+//! the page to its top (two frames in a row that do not move), and the page is read again from
+//! there as any scan reads its list, aligned by overlap within the drag's steps, until its early
+//! stop holds or two forward frames in a row do not move (its foot: the coverage is complete once
+//! every key of the page's group of `members` was read). Every frame of it is judged by its guard
+//! and by its page checks (exactly one passes, the sought page's); its return moves by that drag
+//! alone, never by a flip (`ScanSession::run_within`). A seek without `within_page` runs exactly as
+//! before.
+//!
 //! Workflow #392 DA-2b-S (`contracts/display-adapter.md` sections 4 and 8): on a translated frame a
 //! session reads the frame's scale frame, where recognition finds the anchors, and its geometry is
 //! placed there once, by the step's dispatched frame's map (`ScanSession::place_on`). Fix round 1
@@ -208,11 +220,15 @@ struct DeclaredPageOrder {
 /// variable `variable` ranks first: `members[k]` are the option values page k shows, one group per
 /// page check. The scan does not rewind to page 0: it places its first frame on any one page, flips
 /// toward the sought page by the advance's `rect` or `back_rect`, and reads that page alone.
+/// `package` revision 42: `within_page`, when present, is the drag that moves the list inside the
+/// sought page, read as an advance is read; admission takes only a drag (`kind: drag`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeclaredSeek {
     variable: String,
     members: Vec<Vec<String>>,
+    #[serde(default)]
+    within_page: Option<Box<DeclaredAdvance>>,
 }
 
 /// How a scan moves the list forward. `drag` (S0 §2.1): a drag between random points of two
@@ -438,6 +454,12 @@ pub(super) enum ScanDragMotion {
     Seek {
         toward_start: bool,
     },
+    /// `package` revision 42: the drag within the sought page of a seek, toward the end of the
+    /// page or (`toward_start`) reversed, whatever it is made for (to the top, forward, a
+    /// corrective, a return).
+    WithinPage {
+        toward_start: bool,
+    },
 }
 
 /// A brake across the scan's axis (Workflow #308 SEL-L3b): the displacement (x, y) in frame
@@ -564,6 +586,17 @@ struct Moves<'a> {
     page_order: Option<(&'a [String], i64)>,
     /// Workflow #500 SEEK: the page a select step seeks by a variable, beside `page_order`.
     seek: Option<&'a DeclaredSeek>,
+    /// `package` revision 42: the seek's drag within its sought page, when it declares one.
+    within: Option<WithinMoves>,
+}
+
+/// `package` revision 42: the drag within a sought page as inputs, both ways, and its smallest and
+/// largest content step.
+#[derive(Debug, Clone, Copy)]
+struct WithinMoves {
+    forward: ScanInput,
+    reverse: ScanInput,
+    steps: (i64, i64),
 }
 
 /// A drag of the declaration as an input: a swipe, or, with a pause or a brake, the held drag
@@ -609,6 +642,8 @@ enum MovesInvalid {
     AdvanceRectSteps,
     RepositionHold,
     SeekMembers,
+    WithinPageNotDrag,
+    WithinPageHold,
 }
 
 impl MovesInvalid {
@@ -618,6 +653,8 @@ impl MovesInvalid {
             Self::AdvanceRectSteps => "scan advance=rect steps_or_page_order=invalid",
             Self::RepositionHold => "scan reposition=drag hold=invalid",
             Self::SeekMembers => "scan seek members=not_one_group_per_page_check",
+            Self::WithinPageNotDrag => "scan seek within_page=not_drag",
+            Self::WithinPageHold => "scan seek within_page=hold_invalid",
         }
     }
 }
@@ -627,6 +664,7 @@ impl<'a> Moves<'a> {
     /// both steps or `page_order` (with at least one check and a page step of at least 1 px),
     /// never both; a declared pause is not 0 and a declared brake moves and takes time. Workflow
     /// #500 SEEK: a `page_order` that seeks its page holds one group of members per page check.
+    /// `package` revision 42: a seek's `within_page` is a drag, its pause and brake as an advance's.
     fn of(scan: &'a ScanDeclaration) -> Result<Self, MovesInvalid> {
         let axis = scan.axis;
         let seek = match &scan.advance {
@@ -719,6 +757,31 @@ impl<'a> Moves<'a> {
                 max_content_step_px,
             ),
         };
+        let within = match seek.and_then(|seek| seek.within_page.as_deref()) {
+            None => None,
+            Some(DeclaredAdvance::Drag {
+                from,
+                to,
+                duration_ms,
+                pause_ms,
+                brake,
+                min_content_step_px,
+                max_content_step_px,
+            }) => {
+                if !held_drag_valid(*pause_ms, *brake) {
+                    return Err(MovesInvalid::WithinPageHold);
+                }
+                Some(WithinMoves {
+                    forward: drag_input(axis, (*from, *to, *duration_ms), *pause_ms, *brake),
+                    reverse: drag_input(axis, (*to, *from, *duration_ms), *pause_ms, *brake),
+                    steps: (
+                        i64::from(*min_content_step_px),
+                        i64::from(*max_content_step_px),
+                    ),
+                })
+            }
+            Some(DeclaredAdvance::Rect { .. }) => return Err(MovesInvalid::WithinPageNotDrag),
+        };
         Ok(Self {
             advance,
             corrective,
@@ -728,6 +791,7 @@ impl<'a> Moves<'a> {
             reposition_max: i64::from(reposition_max),
             page_order,
             seek,
+            within,
         })
     }
 }
@@ -1291,6 +1355,12 @@ pub(super) struct ScanSession<'a> {
     /// Workflow #500 SEEK: the page a scan that seeks its page seeks, pinned from the facts
     /// ([`Self::pin_seek`]); `None` until then, and for every other scan.
     sought: Option<i64>,
+    /// `package` revision 42: the scan reads its sought page by the drag within it
+    /// ([`Self::run_within`]), so every frame of it, F2 included, is judged by its page checks;
+    /// `false` for every other scan, and for a seek decided on its first frame of the sought page,
+    /// whose F2 is judged as before. Its return moves by that drag alone either way, the scan
+    /// declaring it (`Self::return_to`).
+    within: bool,
 }
 
 /// The early-stop test's inputs (S0 §3.3): every policy field's domain from the layout
@@ -1445,7 +1515,9 @@ impl<'a> ScanSession<'a> {
     /// tracking area (`display_gate::scan_draw_part`, not cut to the tracking area): each of its
     /// boxes is cut to that part along both axes, a box inside it kept as it is and nothing cut for
     /// a brake, so both ends move alike within the tolerance. The drags it can make: a select
-    /// step's every one (its return takes the reposition either way); a list reading's advance and
+    /// step's every one (its return takes the reposition either way; `package` revision 42: and the
+    /// drag within the page its scan seeks, both ways, named `advance.page_order.seek.within_page`
+    /// with its box); a list reading's advance and
     /// its reverse, and its rewind only when its start declares `rewind`, never the reposition
     /// forward. A drag it can make with a box that keeps nothing there is `display_map_unresolved`
     /// (`translation_unsupported`) at stage `display_input_map`, its detail naming the declared
@@ -1508,6 +1580,29 @@ impl<'a> ScanSession<'a> {
                     format!("layout={layout_id} scan {declared}=moved_unlike_track_area"),
                 )
             })?;
+        }
+        // `package` revision 42: and a select step's drag within the page its scan seeks, both
+        // ways, by the same rule.
+        if select && let Some(within) = &mut moves.within {
+            let (from, to) = (
+                "advance.page_order.seek.within_page.from",
+                "advance.page_order.seek.within_page.to",
+            );
+            for (input, (pressed, released)) in [
+                (&mut within.forward, (from, to)),
+                (&mut within.reverse, (to, from)),
+            ] {
+                *input = input.drawn_in(part).map_err(|which| {
+                    let declared = match which {
+                        DragBox::From => pressed,
+                        DragBox::To => released,
+                    };
+                    super::display_gate::scan_draw_refused(
+                        map,
+                        format!("layout={layout_id} scan {declared}=moved_unlike_track_area"),
+                    )
+                })?;
+            }
         }
         Ok(())
     }
@@ -1766,6 +1861,7 @@ impl<'a> ScanSession<'a> {
             early_stop,
             stopped_at: None,
             sought: None,
+            within: false,
         })
     }
 
@@ -1931,7 +2027,10 @@ impl<'a> ScanSession<'a> {
     /// package's declaration takes can be, admission having placed every option on one page) is
     /// refused: `contained_task_variable_value_missing` with `package_id` and the variable. A scan
     /// that does not seek pins nothing. Every session of a select step calls it, a run's and the
-    /// offline entries'.
+    /// offline entries'. `package` revision 42: a seek that declares `within_page` and `early_stop`
+    /// bounds the positions it has not seen by the sought page's group of `members` alone, never by
+    /// the whole dictionary (its unseen positions are that page's); an error of that bound is
+    /// `selection_evaluation_failed`, before any capture. Every other scan bounds as before.
     pub(super) fn pin_seek(&mut self, package_id: &str) -> Result<(), ContainedTaskError> {
         let Some(seek) = self.moves.seek else {
             return Ok(());
@@ -1951,6 +2050,36 @@ impl<'a> ScanSession<'a> {
             ));
         };
         self.sought = Some(i64::try_from(page).unwrap_or(i64::MAX));
+        if self.moves.within.is_some()
+            && let Some(stop) = &self.early_stop
+        {
+            let members = seek
+                .members
+                .get(page)
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let unseen = upper_bound_with_tables(
+                self.policy()?,
+                self.tables,
+                self.facts,
+                self.now_unix_ms,
+                &members,
+                &stop.field_domains,
+            )
+            .map_err(|error| {
+                ContainedTaskError::with_detail(
+                    ExecutionKernelCode::SelectionEvaluationFailed.code(),
+                    error.to_string(),
+                )
+            })?;
+            if let Some(stop) = &mut self.early_stop {
+                stop.unseen = unseen.into();
+            }
+        }
         Ok(())
     }
 
@@ -1986,7 +2115,10 @@ impl<'a> ScanSession<'a> {
     /// content offset 0 (start evidence `start_check` without a flip, `rewind_check` after one),
     /// and the coverage checks of a scan stopped early at that viewport end the scan
     /// ([`ScanEnd::EarlyStopped`]); `Decide`, `Return`, `Confirm` and the tap follow as for any
-    /// scan.
+    /// scan. `package` revision 42: a seek that declares `within_page` ends there only when that
+    /// viewport decides it ([`Self::first_decides`]: the early stop holds and the viewport's own
+    /// coverage checks pass; an evaluator abort ends it there too, as before); else it reads the
+    /// sought page by its drag within it ([`Self::run_within`]).
     fn run_seek<S: ScanSource>(
         &mut self,
         source: &mut S,
@@ -2041,8 +2173,299 @@ impl<'a> ScanSession<'a> {
         if let Some(end) = self.observe(tracked, &reading, ScanViewportMotion::Start, 0)? {
             return Ok(end);
         }
+        // `package` revision 42: the first frame of the sought page decides only where the early
+        // stop holds on it and its own coverage checks pass there; a scan without `early_stop`
+        // reads the whole page first.
+        if self.moves.within.is_some() {
+            return match self.first_decides()? {
+                Some(end) => Ok(end),
+                None => self.run_within(source, &reading),
+            };
+        }
         self.stopped_at = Some(0);
         self.decide_coverage().map_err(ContainedTaskRunError::Task)
+    }
+
+    /// `package` revision 42 (`contracts/selection-graph.md`, "The drag within the sought page"):
+    /// whether the first frame of the sought page, just observed as the start viewport of a seek
+    /// that declares the drag within that page, decides the step there, and the end it decides
+    /// with. It decides only where the early stop holds on it, its leading spacing passes (spacing
+    /// check (iii), which its observation left to this test, [`Self::check_rows`]) and `Decide`'s
+    /// coverage checks pass with the scan stopped there (no position before its band left unread,
+    /// its rows full and close; [`Self::decide_coverage`]). Otherwise it does not decide (`None`,
+    /// the stop not kept) and the page is read by the drag ([`Self::run_within`]), whose own
+    /// viewports are held to every check again; nothing is relaxed. A failure of the early-stop
+    /// test itself fails the step, as before.
+    fn first_decides(&mut self) -> Result<Option<ScanEnd>, ContainedTaskError> {
+        if !self.early_stop_holds()? || self.check_leading(0).is_err() {
+            return Ok(None);
+        }
+        self.stopped_at = Some(0);
+        let decided = self.decide_coverage().ok();
+        if decided.is_none() {
+            self.stopped_at = None;
+        }
+        Ok(decided)
+    }
+
+    /// `package` revision 42: the viewport being observed is the first frame of the sought page of
+    /// a seek that declares the drag within that page: the scan declares the drag and has not read
+    /// the page by it yet ([`Self::run_seek`] observes that one frame before [`Self::run_within`]
+    /// sets `within`, and observes nothing else).
+    fn first_of_within(&self) -> bool {
+        self.moves.within.is_some() && !self.within
+    }
+
+    /// `package` revision 42 (`contracts/selection-graph.md`, "A scan that seeks its page", "The
+    /// drag within the sought page"): the sought page read by the drag within it, after its first
+    /// frame `first` did not decide. That frame leaves the coverage (the session forgets what it
+    /// read there; its captures stay recorded). Up: the drag reversed, each a reposition viewport
+    /// counted with the flips against `max_reposition_viewports` and the time at the stage
+    /// `select_scan_start`, until two frames in a row repeat the one before them (the page's top;
+    /// the start evidence `rewind_check`). From there the page is read as a scan reads its list: the
+    /// top is the start viewport at offset 0, and each forward drag's frame is aligned against the
+    /// one before it in the window of no move or one full step of the drag (never wider), read,
+    /// checked for spacing, and a gap between the bands is closed by one reversed drag; the scan
+    /// stops early where its early stop holds. Where two forward frames in a row repeated the one
+    /// before them (the page's foot) its trailing spacing is checked as an end's, `Decide`'s
+    /// coverage checks follow, and the coverage is complete only once every key of the sought
+    /// page's group of `members` was read ([`Self::check_page_read`]). `start` and `end` checks are
+    /// read with each viewport as always but judge nothing: they judge the list, not the page.
+    /// Every frame after a drag within the page is judged by its guard and by its page checks:
+    /// exactly one passes and it is the sought page's, else `selection_scan_alignment_rejected`
+    /// ([`Self::within_screen`]).
+    fn run_within<S: ScanSource>(
+        &mut self,
+        source: &mut S,
+        first: &ScanReading,
+    ) -> Result<ScanEnd, ContainedTaskRunError<S::Error>> {
+        self.positions.clear();
+        self.viewports.clear();
+        self.bands.clear();
+        self.previous.clear();
+        self.previous_offset = 0;
+        self.forward_repeats = 0;
+        self.stopped_at = None;
+        self.within = true;
+        self.start = Some(ScanStartEvidence::RewindCheck);
+        let mut reading = first.clone();
+        let mut repeats = 0_u32;
+        while repeats < 2 {
+            self.check_budget(source, ExecutionKernelLocation::SelectScanStart)?;
+            let limit = self.scan.bounds.max_reposition_viewports;
+            if self.rewind_viewports >= limit {
+                return Err(bounds_exceeded(
+                    ExecutionKernelLocation::SelectScanStart,
+                    ScanBound::RepositionViewports,
+                    limit,
+                )
+                .into());
+            }
+            let before = self.tracked(&reading)?;
+            self.drag(source, ScanDragMotion::WithinPage { toward_start: true })?;
+            reading = self.within_screen(source, (ExecutionKernelLocation::SelectScanStart, 0))?;
+            self.rewind_viewports += 1;
+            let after = self.tracked(&reading)?;
+            if self.repeats(&before, &after) {
+                repeats += 1;
+            } else {
+                repeats = 0;
+            }
+        }
+        let tracked = self.tracked(&reading)?;
+        if let Some(end) = self.observe(tracked, &reading, ScanViewportMotion::Start, 0)? {
+            return Ok(end);
+        }
+        // The forward viewport on which the page stopped moving, and its offset; a corrective
+        // that follows it does not move the foot.
+        let mut foot: Option<(u32, i64)> = None;
+        loop {
+            let latest = u32_of(self.viewports.len().saturating_sub(1));
+            if let Some((index, offset)) = foot {
+                self.check_trailing(index, offset)?;
+                let end = self.decide_coverage()?;
+                self.check_page_read(index)?;
+                return Ok(end);
+            }
+            if self.early_stop_holds()? {
+                self.stopped_at = Some(latest);
+                return self.decide_coverage().map_err(ContainedTaskRunError::Task);
+            }
+            let index = u32_of(self.viewports.len());
+            let reading = self.within_coverage(source, false)?;
+            let current = self.tracked(&reading)?;
+            let previous_offset = self.previous_offset;
+            let window = self.within_window(previous_offset, false);
+            let offset = self.align_previous(&current, &window, index)?;
+            if (offset - previous_offset).abs() <= self.geometry.tolerance {
+                self.forward_repeats += 1;
+            } else {
+                self.forward_repeats = 0;
+            }
+            if let Some(end) =
+                self.observe(current, &reading, ScanViewportMotion::Forward, offset)?
+            {
+                return Ok(end);
+            }
+            if self.forward_repeats >= 2 {
+                foot = Some((index, offset));
+            }
+            if coverage_gap(&self.bands, self.geometry.extent).is_some() {
+                let index = u32_of(self.viewports.len());
+                let reading = self.within_coverage(source, true)?;
+                let current = self.tracked(&reading)?;
+                let window = self.within_window(self.previous_offset, true);
+                let offset = self.align_previous(&current, &window, index)?;
+                if let Some(end) =
+                    self.observe(current, &reading, ScanViewportMotion::Corrective, offset)?
+                {
+                    return Ok(end);
+                }
+                if let Some(gap_px) = coverage_gap(&self.bands, self.geometry.extent) {
+                    return Err(ContainedTaskError::valued(
+                        ExecutionKernelCode::SelectionScanGapDetected.code(),
+                        |outcome| {
+                            outcome
+                                .stage(ExecutionKernelLocation::SelectScanAlign)
+                                .viewport_index(index)
+                                .gap_px(gap_px)
+                        },
+                    )
+                    .into());
+                }
+            }
+        }
+    }
+
+    /// `package` revision 42: a forward or (`toward_start`) corrective drag within the sought page,
+    /// as `Advance` makes one: the coverage bound and the time (at `select_scan_end`), the drag,
+    /// and its frame ([`Self::within_screen`], at `select_scan_align` and the new viewport's
+    /// index).
+    fn within_coverage<S: ScanSource>(
+        &mut self,
+        source: &mut S,
+        toward_start: bool,
+    ) -> Result<ScanReading, ContainedTaskRunError<S::Error>> {
+        let index = u32_of(self.viewports.len());
+        if index >= self.scan.bounds.max_viewports {
+            return Err(bounds_exceeded(
+                ExecutionKernelLocation::SelectScanEnd,
+                ScanBound::CoverageViewports,
+                self.scan.bounds.max_viewports,
+            )
+            .into());
+        }
+        self.check_budget(source, ExecutionKernelLocation::SelectScanEnd)?;
+        self.drag(source, ScanDragMotion::WithinPage { toward_start })?;
+        self.within_screen(source, (ExecutionKernelLocation::SelectScanAlign, index))
+    }
+
+    /// `package` revision 42: the frame after a drag within the sought page: settled (a capture
+    /// that left the step's page or geometry fails as every capture does), its guard judged, its
+    /// page checks judged ([`Self::recheck_page`], at `stage` and `viewport_index`), then read.
+    fn within_screen<S: ScanSource>(
+        &self,
+        source: &mut S,
+        (stage, viewport_index): (ExecutionKernelLocation, u32),
+    ) -> Result<ScanReading, ContainedTaskRunError<S::Error>> {
+        self.settle_capture(source, None, viewport_index)?;
+        source.guard()?;
+        self.recheck_page(source, (stage, viewport_index))?;
+        source.viewport()
+    }
+
+    /// `package` revision 42: the latest frame shows the sought page by its page checks: exactly
+    /// one passes, and it is the sought page's; otherwise `selection_scan_alignment_rejected` at
+    /// `stage` and `viewport_index` (`no_consistent_shift` without one, `ambiguous_shift` with
+    /// several, `unexpected_displacement` for another page), as [`Self::page_shown`] judges.
+    fn recheck_page<S: ScanSource>(
+        &self,
+        source: &mut S,
+        at: (ExecutionKernelLocation, u32),
+    ) -> Result<(), ContainedTaskRunError<S::Error>> {
+        let checks = self
+            .moves
+            .page_order
+            .map(|(checks, _)| checks)
+            .unwrap_or_default();
+        let sought = self.page;
+        self.page_shown(source, checks, |page| page == sought, at)
+            .map(|_| ())
+    }
+
+    /// `package` revision 42: the offsets a frame after a drag within the sought page may lie at:
+    /// no move, or one full step of the drag, forward or (`reverse`) back; never wider. Admission
+    /// holds the drag's smallest step to at most twice the tolerance and one
+    /// (`ScanDeclaration::admission_refusal`), so the two intervals join and a last move onto the
+    /// page's foot shorter than a full step still aligns.
+    fn within_window(&self, previous: i64, reverse: bool) -> Vec<(i64, i64)> {
+        let tolerance = self.geometry.tolerance;
+        let (minimum, maximum) = self.within_steps();
+        let step = if reverse {
+            (
+                previous - maximum - tolerance,
+                previous - minimum + tolerance,
+            )
+        } else {
+            (
+                previous + minimum - tolerance,
+                previous + maximum + tolerance,
+            )
+        };
+        vec![(previous - tolerance, previous + tolerance), step]
+    }
+
+    /// `package` revision 42: the window of a return by the drag within the sought page: toward
+    /// the start or the end by at most its largest step, with no minimum, as a return's.
+    fn within_return_window(&self, last: i64, toward_start: bool) -> Vec<(i64, i64)> {
+        let tolerance = self.geometry.tolerance;
+        let (_, step) = self.within_steps();
+        if toward_start {
+            vec![(last - step - tolerance, last + tolerance)]
+        } else {
+            vec![(last - tolerance, last + step + tolerance)]
+        }
+    }
+
+    /// `package` revision 42: the smallest and largest content step of the drag within the sought
+    /// page; a scan that declares none never asks.
+    fn within_steps(&self) -> (i64, i64) {
+        self.moves.within.map_or((0, 0), |within| within.steps)
+    }
+
+    /// `package` revision 42 (`contracts/selection-graph.md`, "The drag within the sought page"):
+    /// at the sought page's foot, the forward viewport `viewport_index` on which it stopped moving,
+    /// every key of that page's group of `members` was read at some position. Frames that do not
+    /// move are weak evidence of the page's top and foot (a drag the list did not take looks the
+    /// same); the page's declared keys all read are the positive evidence that it was read from
+    /// its top to its foot. Otherwise `selection_scan_end_unconfirmed` at the stage
+    /// `select_scan_end` with that viewport, as a list that stopped short of its end check: the
+    /// step fails before any tap and nothing else is pressed. A seek decided by its early stop
+    /// before the foot is not held to it.
+    fn check_page_read(&self, viewport_index: u32) -> Result<(), ContainedTaskError> {
+        let group = self
+            .moves
+            .seek
+            .zip(self.sought)
+            .and_then(|(seek, page)| seek.members.get(usize::try_from(page).ok()?));
+        let read = group.is_some_and(|group| {
+            group.iter().all(|member| {
+                self.positions
+                    .iter()
+                    .any(|position| position.identity.as_deref() == Some(member.as_str()))
+            })
+        });
+        if read {
+            return Ok(());
+        }
+        Err(ContainedTaskError::valued(
+            ExecutionKernelCode::SelectionScanEndUnconfirmed.code(),
+            |outcome| {
+                outcome
+                    .stage(ExecutionKernelLocation::SelectScanEnd)
+                    .viewport_index(viewport_index)
+            },
+        ))
     }
 
     /// Whether the coverage viewport just observed, whose end check passed when `end_check`, ends
@@ -2415,6 +2838,19 @@ impl<'a> ScanSession<'a> {
                 reposition: true,
                 toward_start: false,
             } => self.moves.reposition_forward,
+            // `package` revision 42: the drag within the sought page, either way.
+            ScanDragMotion::WithinPage { toward_start } => match self.moves.within {
+                Some(within) if toward_start => within.reverse,
+                Some(within) => within.forward,
+                // Not reached: a scan drags within its sought page only when it declares the drag.
+                None => {
+                    return Err(ContainedTaskError::with_detail(
+                        ExecutionKernelCode::SelectionEvaluationFailed.code(),
+                        format!("layout={} scan seek within_page=undeclared", self.layout_id),
+                    )
+                    .into());
+                }
+            },
         };
         let index = self.drags;
         self.drags = self.drags.saturating_add(1);
@@ -2887,24 +3323,17 @@ impl<'a> ScanSession<'a> {
             .map_or(0, |&index| self.positions[index].rect.axis)
     }
 
-    /// Spacing checks (i) at every viewport and (iii) at viewport 0 (S0 §2.5).
+    /// Spacing checks (i) at every viewport and (iii) at viewport 0 (S0 §2.5). `package` revision
+    /// 42: (iii) is not judged here on the first frame of a sought page whose seek declares the
+    /// drag within it ([`Self::first_of_within`]): there it decides only whether that frame
+    /// decides ([`Self::first_decides`]); the page's top that the drag reaches is judged here as
+    /// every viewport 0 is.
     fn check_rows(&self, viewport_index: u32) -> Result<(), ContainedTaskError> {
+        if viewport_index == 0 && !self.first_of_within() {
+            self.check_leading(viewport_index)?;
+        }
         let rows = self.rows();
         let spacing = self.scan.track.spacing;
-        if viewport_index == 0
-            && let Some(first) = rows.first()
-        {
-            let lead = self.row_axis(first) - self.geometry.band.axis;
-            if lead > i64::from(spacing.max_axis_gap_px) {
-                return Err(instance_missing(
-                    ExecutionKernelLocation::SelectScanObserve,
-                    viewport_index,
-                    ScanSpacingFailure::LeadingGap,
-                    Some(lead),
-                    None,
-                ));
-            }
-        }
         for pair in rows.windows(2) {
             let gap = self.row_axis(&pair[1]) - self.row_axis(&pair[0]);
             if gap > i64::from(spacing.max_axis_gap_px) {
@@ -2916,6 +3345,26 @@ impl<'a> ScanSession<'a> {
                     None,
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// Spacing check (iii) at viewport 0, `viewport_index` (S0 §2.5): the first row starts close
+    /// enough to the band's leading edge, so a missed first row fails.
+    fn check_leading(&self, viewport_index: u32) -> Result<(), ContainedTaskError> {
+        let rows = self.rows();
+        let Some(first) = rows.first() else {
+            return Ok(());
+        };
+        let lead = self.row_axis(first) - self.geometry.band.axis;
+        if lead > i64::from(self.scan.track.spacing.max_axis_gap_px) {
+            return Err(instance_missing(
+                ExecutionKernelLocation::SelectScanObserve,
+                viewport_index,
+                ScanSpacingFailure::LeadingGap,
+                Some(lead),
+                None,
+            ));
         }
         Ok(())
     }

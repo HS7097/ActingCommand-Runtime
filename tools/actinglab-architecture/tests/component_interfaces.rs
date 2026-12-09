@@ -283,7 +283,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   instance's application with the server's `application_id` alone); a table without it keeps
 ///   its revision, so [3, 41]. #479 PERSON (the same release) shares revision 41: the word
 ///   `person_required` of an `interrupts.json` entry's `result`, which every Runtime before it
-///   refuses as `malformed`; a root without it keeps its revision.
+///   refuses as `malformed`; a root without it keeps its revision. The drag within a sought page
+///   raises it to 42: a seek's `within_page`, which every Runtime before it refuses at its
+///   kernel's reader of `seek`; a pack without it keeps its revision, so [3, 42].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -362,7 +364,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 13]),
-    ("package", [3, 41]),
+    ("package", [3, 42]),
     ("runtime-client", [12, 22]),
     ("runtime-outcomes", [1, 1]),
 ];

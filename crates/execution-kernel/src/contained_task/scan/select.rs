@@ -884,12 +884,18 @@ impl ScanSession<'_> {
     /// shorter one one `advance` (reversed toward the start), so no move passes beyond the
     /// interval.
     /// Every settled frame passes the page and the guard, is aligned against the content map
-    /// within its move's window and counts toward `max_reposition_viewports`.
+    /// within its move's window and counts toward `max_reposition_viewports`. `package` revision
+    /// 42: a scan that declares the drag within its sought page moves by that drag alone on every
+    /// path, never by a flip or the reposition (whether it read the page by the drag or decided on
+    /// its first frame, where no move is needed and none is made), each move within its window of
+    /// a return of at most the drag's largest step, and each frame passes its page checks too (the
+    /// sought page alone, at the stage `select_return`).
     fn return_to<S: ScanSource>(
         &mut self,
         source: &mut S,
         member: usize,
     ) -> Result<(), ContainedTaskRunError<S::Error>> {
+        let within = self.moves.within.is_some();
         let target = self.positions[member].rect;
         let band = self.geometry.band;
         let (low, high) = (target.axis_end() - band.axis_end(), target.axis - band.axis);
@@ -918,17 +924,27 @@ impl ScanSession<'_> {
                 )
                 .into());
             }
-            self.drag(
-                source,
+            let motion = if within {
+                ScanDragMotion::WithinPage { toward_start }
+            } else {
                 ScanDragMotion::Return {
                     reposition,
                     toward_start,
-                },
-            )?;
+                }
+            };
+            self.drag(source, motion)?;
             let index = self.return_viewports;
-            let reading = self.settle(source, None, index)?;
+            let reading = if within {
+                self.within_screen(source, (ExecutionKernelLocation::SelectReturn, index))?
+            } else {
+                self.settle(source, None, index)?
+            };
             self.return_viewports += 1;
-            let window = self.return_window(last, toward_start, reposition);
+            let window = if within {
+                self.within_return_window(last, toward_start)
+            } else {
+                self.return_window(last, toward_start, reposition)
+            };
             last = self.align_to_content_map(
                 &reading,
                 &window,
@@ -946,7 +962,9 @@ impl ScanSession<'_> {
     /// reads Unknown, F2 is captured again at `settle.interval_ms` until `settle.timeout_ms`; no
     /// input occurs in between. The first failure decides the variant: capture or settle
     /// `capture_failed`, page `page_changed`, guard `guard_failed`, alignment
-    /// `reposition_failed` at `confirm`, identity `identity_unconfirmed` (§3.4).
+    /// `reposition_failed` at `confirm`, identity `identity_unconfirmed` (§3.4). `package` revision
+    /// 42: a scan that read its sought page by the drag within it judges F2's page checks after its
+    /// guard, a refusal being `reposition_failed` at `confirm` as an alignment's.
     fn confirm<S: ScanSource>(
         &mut self,
         source: &mut S,
@@ -992,6 +1010,28 @@ impl ScanSession<'_> {
                     },
                     ScanSelectEnd::Failed(error),
                 );
+            }
+            // `package` revision 42: within the sought page F2 shows that page by its page checks,
+            // as every frame of it does; another page, none or several is F2 not aligned.
+            if self.within
+                && let Err(error) =
+                    self.recheck_page(source, (ExecutionKernelLocation::SelectConfirm, index))
+            {
+                let confirmation = match &error {
+                    ContainedTaskRunError::Task(task)
+                        if task.code().as_str()
+                            == ExecutionKernelCode::SelectionScanAlignmentRejected.as_str() =>
+                    {
+                        TaskSelectionConfirmation::RepositionFailed {
+                            outcome: failure_outcome(&error),
+                            stage: TaskSelectionRepositionStage::Confirm,
+                        }
+                    }
+                    _ => TaskSelectionConfirmation::CaptureFailed {
+                        outcome: failure_outcome(&error),
+                    },
+                };
+                return (confirmation, ScanSelectEnd::Failed(error));
             }
             let reading = match source.viewport() {
                 Ok(reading) => reading,
