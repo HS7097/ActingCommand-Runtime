@@ -697,8 +697,9 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // a list reading that writes how many it passed over or must be read whole and a second key
     // for a passed-over end, Workflow #482 LOOP-EMPTY 40, a loop's select first that declares
     // `on_empty`, Workflow #479 APP-SYS and PERSON 41, a server's application per device system
-    // in a root's `applications.json` and a shared interrupt's result `person_required`, and
-    // OCR-BAND 42, a band of one line of a shared read's lines.
+    // in a root's `applications.json` and a shared interrupt's result `person_required`, and the
+    // drag within a sought page and OCR-BAND 42, a seek's `within_page` and a band of one line of a
+    // shared read's lines.
     assert_eq!(own, [3, KEY_REVISION + 25]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));

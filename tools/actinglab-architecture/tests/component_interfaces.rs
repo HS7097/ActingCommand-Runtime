@@ -283,8 +283,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   instance's application with the server's `application_id` alone); a table without it keeps
 ///   its revision, so [3, 41]. #479 PERSON (the same release) shares revision 41: the word
 ///   `person_required` of an `interrupts.json` entry's `result`, which every Runtime before it
-///   refuses as `malformed`; a root without it keeps its revision. OCR-BAND raises it to 42: a
-///   shared read's `lines.band_height`, which every Runtime before it refuses at its declaration
+///   refuses as `malformed`; a root without it keeps its revision. The drag within a sought page
+///   raises it to 42: a seek's `within_page`, which every Runtime before it refuses at its
+///   kernel's reader of `seek`; a pack without it keeps its revision. OCR-BAND is of the same 42:
+///   a shared read's `lines.band_height`, which every Runtime before it refuses at its declaration
 ///   gate (`UnknownField` at `…/shared_ocr/lines/band_height`); lines without it keep their
 ///   revision, so [3, 42].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow

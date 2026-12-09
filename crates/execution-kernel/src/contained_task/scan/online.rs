@@ -15,7 +15,8 @@
 //! rectangle; and the page checks of page-order evidence, judged on the latest frame. Workflow #500
 //! SEEK: a select step's session pins the page its scan seeks from the same facts it evaluates
 //! with, which then hold the variable's rows too; a replayed seek takes its flips, either way, from
-//! the sequence's next frames, as an advance does.
+//! the sequence's next frames, as an advance does, and (`package` revision 42) its drags within the
+//! sought page, either way, too.
 
 use super::select::not_a_member;
 use super::{
@@ -446,11 +447,14 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
 
     fn drag(&mut self, drag: ScanDrag) -> Result<(), ContainedTaskRunError<R::Error>> {
         // Workflow #500 SEEK: a seek's flips, either way, take the sequence's next frames, as an
-        // advance does: the sequence is the captures of the run it replays, in order.
+        // advance does: the sequence is the captures of the run it replays, in order. `package`
+        // revision 42: so do its drags within the sought page, either way.
         if self.replay
             && !matches!(
                 drag.motion,
-                ScanDragMotion::Advance | ScanDragMotion::Seek { .. }
+                ScanDragMotion::Advance
+                    | ScanDragMotion::Seek { .. }
+                    | ScanDragMotion::WithinPage { .. }
             )
         {
             let stage = match drag.motion {
@@ -458,7 +462,8 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
                 ScanDragMotion::Return { .. } => ExecutionKernelLocation::SelectReturn,
                 ScanDragMotion::Advance
                 | ScanDragMotion::Corrective
-                | ScanDragMotion::Seek { .. } => ExecutionKernelLocation::SelectScanAlign,
+                | ScanDragMotion::Seek { .. }
+                | ScanDragMotion::WithinPage { .. } => ExecutionKernelLocation::SelectScanAlign,
             };
             return Err(ContainedTaskError::valued(
                 ExecutionKernelCode::SelectionScanReplayFrameMissing.code(),
