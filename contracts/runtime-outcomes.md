@@ -314,7 +314,9 @@ mechanism, and the later ISO slices move their paths onto it.
 - A failure tagged as one instance's stays `Global` when its code is on the Global list below,
   or when neither it nor its boundary names an instance.
 - An **untagged** failure is `Global` when it is fatal and `Operation` otherwise. This is the
-  fail-safe default: a path no slice has classified keeps halting as before.
+  fail-safe default: a path no slice has classified keeps halting as before. A contained run's
+  checks of its own account are classified (Runtime 0.12.149, "A breach of one run's own account"
+  below): they fail only their run.
 - A failure joined with a `Global` failure (B7, `with_complete_failure`) is `Global`.
 - `halts_runtime()` is `scope() == Global`. `is_fatal()` and the projection's `fatal` say only
   how severe the failure is for the work that met it (`failure_severe`, the ladder).
@@ -437,6 +439,48 @@ session still fences its instance (#411 A46 widened, ISO-M row C01).
   the run ends as on its own deadline or cancel), or the lease's refusal (`lease_expired`,
   `lease_missing`, ...). The input's own command timeout, the clock, the scheduler's own failures
   and a close's check stay the device's failure, as before.
+
+### A breach of one run's own account
+
+RUN-SCOPE (Runtime 0.12.149; the owner's rule that an error of one instance or one run fails only
+that run or holds only that instance). The Lab operation's invariants above fail only the operation;
+a contained run's do now too, on the run's path (`host/contained_task.rs`):
+
+- **Which checks.** The host's checks of what one run's kernel sent it (the order, pairing,
+  identity, count and size of the run's records: a step's start and end, a seed or a record of a
+  step that is not open, a recognition's start and end, a frame's completion with no frame, an
+  effect on another frame, the hand-over of readings, adjustments and lists, the post-admission
+  OCR and stability records, the capture summary's counts, frames, pins and phase, the step index,
+  an input no input could be, `Finalizing` while a step is open) and of the host's own state of
+  that run (its control's deadline, ladder source and package, a cancellation its control does
+  not hold, its seeds, its identifiers' text, a host package run's request and key, a deadline out
+  of reach) are an operation's: a failed one is a **breach of that run's own account**, with its
+  own code (its catalog entry says which). They were untagged fatal failures until 0.12.149 and
+  stopped the whole Runtime.
+- **How the run ends.** Only that run ends, with that code, not severe (`failure_severe` false, no
+  instance fenced, no ladder of its own): its failure terminal is written and its lease ended as
+  for any failure of a run in its course; a policy run settles as an ordinary failure. A breach met
+  before the run executes refuses the run with no terminal, as its other refusals before it do. A
+  breach met in the run's end work (its capture summary, its readings' publication) writes the
+  failed terminal it can; one in a failure diagnostic of a run that already fails is dropped with
+  that diagnostic, and the run keeps its own failure. A run-ending select record that its own
+  check refuses is not written, and the run keeps its own failure.
+- **Nothing more of the run.** The run keeps its first breach. Every later request of its kernel
+  (a capture, an input, a seed, a record, a check, its layers' requests) and every record its
+  layers write is answered with that failure before anything reaches the device or the ledger; a
+  kernel that took the failure and went on (a linear step's closing decision passes such a failure
+  on now) meets it again. Whatever the kernel returns then, a success included, the run ends failed
+  with its first breach; a success whose `Finalizing` did not announce it is a breach too.
+- **Told once.** One warning `contained_task_breach_contained` per run, a `runtime.failed` record
+  under the run's links, handed to the daemon's log too: the breach's code (`failure_code`), its
+  `operation`, the instance's `alias` and the run's `request_id`. The run's terminal keeps the
+  breach's own code.
+- **What stays the Runtime's.** The ledger (a record that cannot be written or read), identifier
+  issuance, the clocks, a lock every instance shares, the configuration, frames and diagnostics
+  written to disk, the fact store, the kernel's session table, and a device child not confirmed
+  closed with no instance to fence, on the same path as anywhere. A lease the sweep took before
+  the run's terminal, a scheduling context that does not match its run, and two terminals or two
+  summaries of one run in the ledger keep halting until their own slices.
 
 **A lock of one instance alone** that guards no data (its device's admission guard, its
 queue-order lock; R8; each a `Mutex<()>`): when a panic of a payload on the instance's worker left

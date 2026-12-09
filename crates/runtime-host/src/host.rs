@@ -366,16 +366,16 @@ pub(crate) mod ui_gate;
 use crate::recovery_timing::{
     StartStage, StartStages, StartupRecoveryTiming, duration_ms, elapsed_ms, timed,
 };
+#[cfg(test)]
+pub(crate) use contained_task::{
+    AnsweredForTest, ContainedTaskCheckpointIdentity, ContainedTaskCheckpointPoint,
+    ContainedTaskCheckpointTestControl, RunObjectForTest, list_record_over_observation_bytes,
+    require_contained_task_sampling_run_seed, resource_reading_bundle_hash,
+    set_list_observation_bytes_for_test,
+};
 use contained_task::{
     ContainedRunControl, RuntimeArtifactEventSink, RuntimeContainedTask, task_outcome_event_type,
     task_outcome_severity,
-};
-#[cfg(test)]
-pub(crate) use contained_task::{
-    ContainedTaskCheckpointIdentity, ContainedTaskCheckpointPoint,
-    ContainedTaskCheckpointTestControl, list_record_over_observation_bytes,
-    require_contained_task_sampling_run_seed, resource_reading_bundle_hash,
-    set_list_observation_bytes_for_test,
 };
 #[cfg(test)]
 use contained_task::{ContainedTaskCheckpointTestHook, ContainedTaskTerminalDraft};
@@ -2511,6 +2511,12 @@ impl RuntimeHost {
             frame_extent_fault_for_test: AtomicBool::new(false),
             #[cfg(test)]
             action_seed_reuse_for_test: AtomicU64::new(0),
+            #[cfg(test)]
+            run_object_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            step_reopen_for_test: AtomicU64::new(0),
+            #[cfg(test)]
+            finalizing_open_step_for_test: AtomicBool::new(false),
             #[cfg(test)]
             ppocr_seal_hook_for_test: Mutex::new(None),
             #[cfg(test)]
@@ -6155,6 +6161,49 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// RUN-SCOPE (0.12.149), tests: runs `hook` once on the run object of the next contained run of
+    /// the instance `instance_alias`, after its diagnostic began and its first configuration record
+    /// was written, before its kernel's first request; the hook sends that run's requests as a
+    /// kernel would ([`RunObjectForTest`]).
+    #[cfg(test)]
+    pub(crate) fn before_run_kernel_for_test<F>(
+        &self,
+        instance_alias: &str,
+        hook: F,
+    ) -> RuntimeHostResult<()>
+    where
+        F: FnOnce(&mut RunObjectForTest<'_, '_>) + Send + 'static,
+    {
+        *lock(
+            &self
+                .shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+                .run_object_hook_for_test,
+            crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+        )? = Some((instance_alias.to_owned(), Box::new(hook)));
+        Ok(())
+    }
+
+    /// RUN-SCOPE (0.12.149), tests: the `start`-th step any run starts from now on (from 1) finds
+    /// its step open already, as a kernel that started that step a second time would leave it.
+    /// No kernel path does, so only this hook reaches the check that refuses it.
+    #[cfg(test)]
+    pub(crate) fn reopen_step_for_test(&self, start: u64) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .step_reopen_for_test
+            .store(start, Ordering::Release);
+        Ok(())
+    }
+
+    /// RUN-SCOPE (0.12.149), tests: the next `Finalizing` a run sends finds one step of the run
+    /// still open, as a kernel that finalized before it finished that step would leave it.
+    #[cfg(test)]
+    pub(crate) fn open_step_at_finalizing_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .finalizing_open_step_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
     /// #411 A36c: runs `action` once, after the next PP-OCR diagnostic stream has written its
     /// report and before its seal reads the staged bytes back. Nothing else runs between the two,
     /// so only this hook reaches that point.
@@ -7957,6 +8006,17 @@ struct HostShared {
     // handed out already in its run (that one included); 0, none.
     #[cfg(test)]
     action_seed_reuse_for_test: AtomicU64,
+    // RUN-SCOPE (0.12.149), test only: the hook the next contained run of the instance named runs
+    // on its run object before its kernel's first request.
+    #[cfg(test)]
+    run_object_hook_for_test: Mutex<Option<(String, contained_task::RunObjectHookForTest)>>,
+    // RUN-SCOPE, test only: how many steps runs start from now on before the one that finds its
+    // step open already (that one included); 0, none.
+    #[cfg(test)]
+    step_reopen_for_test: AtomicU64,
+    // RUN-SCOPE, test only: the next `Finalizing` finds one step of its run still open.
+    #[cfg(test)]
+    finalizing_open_step_for_test: AtomicBool,
     // #411 A36c, test only: runs once between the writes of the next PP-OCR diagnostic stream
     // and its seal.
     #[cfg(test)]
