@@ -339,6 +339,8 @@ fn number_word(name: ScanNumber) -> String {
 /// `numbers` the Lab does not know or of 0) is `validation_failed`; another word of `stop` does not
 /// decode (`validation_failed`). #463 S2-9b: a select straight to the wanted item without an end
 /// mark gives no `on_empty_key` (`on_empty_without_end`): it can end no run normally.
+/// LAB-SCAN-GEOM: `rows.signature` and `scan.track` are a scrolling choice's; beside a paged
+/// choice they are `validation_failed`.
 pub(crate) fn validate_scan_shape(step: Option<u32>, select: &SelectSpec) -> LabResult<()> {
     let refuse = |problem: SelectProblem, message: &str| {
         select_invalid(step, problem, format!("{message}; nothing was written"))
@@ -380,6 +382,14 @@ pub(crate) fn validate_scan_shape(step: Option<u32>, select: &SelectSpec) -> Lab
     }
     if seeks(scan) {
         seek::validate_shape(step, select, scan)?;
+        // LAB-SCAN-GEOM: a paged choice reads one page, its rows tracked in its list whole.
+        if rows.signature.is_some() || scan.track.is_some() {
+            return Err(shape(
+                "rows.signature and scan.track: a paged choice (scan.stop seek) takes neither; \
+                 they are a scrolling choice's (stop end or wanted)"
+                    .to_owned(),
+            ));
+        }
     }
     let rects = [
         rows.row,
@@ -392,6 +402,8 @@ pub(crate) fn validate_scan_shape(step: Option<u32>, select: &SelectSpec) -> Lab
     if rects
         .into_iter()
         .chain(scan.end)
+        .chain(rows.signature)
+        .chain(scan.track)
         .any(|rect| rect.width < 1 || rect.height < 1)
     {
         return Err(shape(
@@ -653,8 +665,9 @@ fn relative(rows: SelectRowsSpec, rect: RecordRect) -> Value {
 /// #463 S2-9a: the `scan` member of a scrolling select's operation, every member the declaration
 /// requires (`contracts/selection-graph.md`, "Declaration"), each number the select's own: the
 /// advance a drag between one-pixel boxes at the first forward swipe's two points over its
-/// duration, the reposition the same drag, the tracked area the list, the signature the row, the
-/// start mark with `rewind: true` and the end mark. A scan that does not stop early declares no
+/// duration, the reposition the same drag, the tracked area the list (LAB-SCAN-GEOM: `scan.track`
+/// where given), the signature the row (`rows.signature` where given), the start mark with
+/// `rewind: true` and the end mark. A scan that does not stop early declares no
 /// `early_stop`. Without an end mark (only the mark-time probe meets one: `record stop` refuses it
 /// first, `end_not_recorded`) the start mark stands in its place. #463 S2-9b: a select straight to
 /// the wanted item adds `early_stop: "upper_bound"` after `bounds` and, without an end mark,
@@ -700,10 +713,10 @@ pub(crate) fn add_scan_member(
             "timeout_ms": number(ScanNumber::SettleTimeoutMs)
         },
         "track": {
-            "area": rect_json(scan.list),
+            "area": rect_json(scan.track_area()),
             "edge_margin_px": number(ScanNumber::EdgeMarginPx),
             "signature": {
-                "rect": relative(rows, rows.row),
+                "rect": relative(rows, rows.signature_rect()),
                 "columns": number(ScanNumber::SignatureColumns),
                 "rows": number(ScanNumber::SignatureRows)
             },
@@ -771,10 +784,13 @@ pub(crate) fn name_target(plan: &Plan, step: &PlanStep, spec: &SelectSpec) -> La
     }))
 }
 
-/// #463 S2-9a: the template targets of a scrolling select: the row's anchor, searched in the list;
-/// the start mark and the end mark, each searched at its own region, unmoved, so that it passes
-/// only where the list stands at that end. #500 SEEK-REC: a paged choice's, the row's anchor and
-/// every page's mark, each with its threshold (`state`'s numbers).
+/// #463 S2-9a: the template targets of a scrolling select: the row's anchor, searched in the list
+/// (LAB-SCAN-GEOM: in `scan.track` where given, so that the rows the scan tracks around the list
+/// are found); the start mark and the end mark, each searched at its own region, unmoved, so that
+/// it passes only where the list stands at that end. LAB-SCAN-GEOM: the anchor's `threshold` only
+/// where the request gives `anchor_threshold_milli` (`state`'s numbers hold it then). #500
+/// SEEK-REC: a paged choice's, the row's anchor and every page's mark, each with its threshold
+/// (`state`'s numbers).
 pub(crate) fn template_targets(
     plan: &Plan,
     step: &PlanStep,
@@ -785,25 +801,37 @@ pub(crate) fn template_targets(
         return seek::template_targets(plan, step, spec, state);
     }
     let (_, scan) = rows_and_scan(spec)?;
-    let mut parts = vec![(ANCHOR, scan.list), (START, scan.start)];
+    let anchor_threshold = state
+        .numbers
+        .iter()
+        .find(|number| number.name == ScanNumber::AnchorThresholdMilli)
+        .map(|number| number.value);
+    let mut parts = vec![
+        (ANCHOR, scan.track_area(), anchor_threshold),
+        (START, scan.start, None),
+    ];
     if let Some(end) = scan.end {
-        parts.push((END, end));
+        parts.push((END, end, None));
     }
     Ok(parts
         .into_iter()
-        .map(|(part, region)| {
-            json!({
+        .map(|(part, region, threshold)| {
+            let mut target = json!({
                 "id": target_id(plan, step, part),
                 "template": asset_of(plan, step, part),
-                "region": region_json(region),
-                "provenance": {
-                    "source": "lab_record",
-                    "record_id": plan.record_id,
-                    "step": step.number,
-                    "record_index": step.step.index,
-                    "select": part
-                }
-            })
+                "region": region_json(region)
+            });
+            if let Some(threshold) = threshold {
+                target["threshold"] = json!(seek::fraction(threshold));
+            }
+            target["provenance"] = json!({
+                "source": "lab_record",
+                "record_id": plan.record_id,
+                "step": step.number,
+                "record_index": step.step.index,
+                "select": part
+            });
+            target
         })
         .collect())
 }
@@ -909,19 +937,23 @@ pub(crate) fn scan_crops(
 
 // ---- The numbers ----------------------------------------------------------------------------
 
-/// The rows one screen showed, as the dry run read them: how many anchors matched there, and the
-/// rectangle of each actionable row.
+/// The rows one screen showed, as the dry run read them: how many anchors matched there, the
+/// rectangle of each actionable row, and (LAB-SCAN-GEOM A5) the rectangle of each row the kernel
+/// tracks there, whole in the tracking area (`scan.track`, else the list, where they are the
+/// actionable rows).
 struct ScreenRows {
     role: ScanScreenRole,
     anchors: usize,
     rows: Vec<RecordRect>,
+    tracked: Vec<RecordRect>,
 }
 
 /// The spacing of the rows the screens showed, before the tolerance is added: the most anchors on
 /// one screen, the most rows across the axis at one place, the largest gap along the axis between
-/// two rows of a screen (and the first screen's first row from the list's leading edge), the last
-/// screen after a forward swipe's last row from the list's trailing edge, and the largest lead and
-/// gap across the axis.
+/// two rows of a screen (and the first screen's first row from the list's leading edge;
+/// LAB-SCAN-GEOM A5: both over the rows the kernel tracks, as its spacing check reads them), the
+/// last screen after a forward swipe's last row from the list's trailing edge, and the largest lead
+/// and gap across the axis.
 #[derive(Default)]
 struct RowMeasure {
     anchors: u64,
@@ -993,11 +1025,17 @@ fn measure_rows(
             .iter()
             .filter_map(|row| row.first().map(|first| along(axis, *first).0))
             .collect::<Vec<_>>();
-        for pair in starts.windows(2) {
+        // LAB-SCAN-GEOM A5: the gaps along the axis over every row the kernel tracks, which its
+        // spacing check reads, not over the actionable rows alone.
+        let tracked = grouped(axis, &screen.tracked, tolerance)
+            .iter()
+            .filter_map(|row| row.first().map(|first| along(axis, *first).0))
+            .collect::<Vec<_>>();
+        for pair in tracked.windows(2) {
             measure.axis_gap = measure.axis_gap.max(unsigned(pair[1] - pair[0]));
         }
         if screen.role == ScanScreenRole::First
-            && let Some(first) = starts.first()
+            && let Some(first) = tracked.first()
         {
             measure.axis_gap = measure.axis_gap.max(unsigned(first - list_start));
         }
@@ -1111,10 +1149,11 @@ impl WindowNumbers {
 }
 
 /// #482 SC (`contracts/lab-recording.md`, "A scrolling choice: reading the list to its end"): the
-/// kernel's window of the step of a scrolling select over `scan.list` whose row is `rows.row`
-/// along `axis`, with `numbers` (the execution kernel's [`overlap_window`], called, never copied):
-/// its `max_step_px`, the largest content step the select's advance writes and the longest finger
-/// move plus one and content step its demonstration may show.
+/// kernel's window of the step of a scrolling select over `scan.list` (LAB-SCAN-GEOM: over its
+/// tracking area, `scan.track` where given) whose row is `rows.row` along `axis`, with `numbers`
+/// (the execution kernel's [`overlap_window`], called, never copied): its `max_step_px`, the
+/// largest content step the select's advance writes and the longest finger move plus one and
+/// content step its demonstration may show.
 fn overlap_step(
     axis: FoldAxis,
     (rows, scan): (SelectRowsSpec, &SelectScanSpec),
@@ -1132,7 +1171,7 @@ fn overlap_step(
             FoldAxis::Vertical => ScanAxis::Vertical,
             FoldAxis::Horizontal => ScanAxis::Horizontal,
         },
-        area: rect(scan.list),
+        area: rect(scan.track_area()),
         instance: rect(rows.row),
         max_axis_gap_px: narrow(numbers.axis_gap),
         columns: narrow(numbers.columns),
@@ -1193,10 +1232,15 @@ fn swipe_duration(swipe: &RecordingStep) -> Option<u64> {
 /// only where an end check passes), the most anchors `(b / e + 2)` per column and no fewer than a
 /// screen showed plus 2 (at most 64), the viewports `2V + 2` (two more screens tell that the list
 /// stopped), the return viewports `2V` and the scan's time from those.
+/// LAB-SCAN-GEOM: the window of the step is taken over the tracking area (`scan.track` where
+/// given), at most `b − e`, which the kernel's admission holds the largest step to; the signature's
+/// grid is the signature region's (`rows.signature` where given); and the anchor's threshold, last,
+/// only where the request gives it (beside the recording's default template threshold,
+/// `default_threshold`, which the anchor otherwise takes).
 fn scan_numbers(
     index: u32,
     spec: &SelectSpec,
-    axis: FoldAxis,
+    (axis, default_threshold): (FoldAxis, u64),
     swipes: &[(&RecordingStep, FoldDirection)],
     screens: Option<&[ScreenRows]>,
 ) -> LabResult<Vec<ScanNumberValue>> {
@@ -1209,7 +1253,9 @@ fn scan_numbers(
     let (_, list_length) = along(axis, scan.list);
     let (_, list_cross) = across(axis, scan.list);
     let (_, row_length) = along(axis, rows.row);
-    let (_, row_cross) = across(axis, rows.row);
+    let signature = rows.signature_rect();
+    let (_, signature_length) = along(axis, signature);
+    let (_, signature_cross) = across(axis, signature);
     let room = unsigned(list_length - row_length).max(1);
     let forward = swipes
         .iter()
@@ -1245,6 +1291,8 @@ fn scan_numbers(
     let axis_gap = spaced(|measure| measure.axis_gap, unsigned(list_length));
     // #482 SC: the advance's largest step is the kernel's window of the step over the numbers the
     // select takes; before the screens are read, the widest the list allows, `b − e`.
+    // LAB-SCAN-GEOM: a window over a tracking area longer than the list may pass `b − e`, which
+    // the kernel's admission holds the largest step to; over the list itself it never does.
     let most = if measure.is_some() {
         let window = overlap_step(
             axis,
@@ -1256,7 +1304,7 @@ fn scan_numbers(
                 tolerance,
             },
         );
-        unsigned(window).max(1)
+        unsigned(window).max(1).min(room)
     } else {
         room
     };
@@ -1309,7 +1357,7 @@ fn scan_numbers(
         Some(tolerance),
         ScanNumberOrigin::Derived,
     )?;
-    let cells = (unsigned(row_cross) / unsigned(row_length).max(1)).clamp(1, 8);
+    let cells = (unsigned(signature_cross) / unsigned(signature_length).max(1)).clamp(1, 8);
     let (columns, signature_rows) = match axis {
         FoldAxis::Vertical => (cells, 1),
         FoldAxis::Horizontal => (1, cells),
@@ -1439,6 +1487,19 @@ fn scan_numbers(
         ),
         ScanNumberOrigin::Derived,
     )?;
+    // LAB-SCAN-GEOM A3: the anchor's threshold, only where the request gives it; otherwise the
+    // anchor takes the recording's default template threshold and the table holds no row of it.
+    if scan
+        .numbers
+        .contains_key(number_word(ScanNumber::AnchorThresholdMilli).as_str())
+    {
+        numbers.take_labelled(
+            ScanNumber::AnchorThresholdMilli,
+            ScanNumberSource::RecordingDefaults,
+            Some(default_threshold),
+            ScanNumberOrigin::Default,
+        )?;
+    }
     Ok(numbers.taken)
 }
 
@@ -1636,12 +1697,59 @@ fn owned_frame(loaded: &LoadedFrame) -> LabResult<Frame> {
     })
 }
 
+/// LAB-SCAN-GEOM A4: a failure of the kernel's offline entry as an answer gives it: its code, its
+/// detail and, where the kernel attached them, the values its outcome carries (an alignment's
+/// `stage`, `viewport_index`, `scan_alignment_failure`, `count` and `limit_count`; a spacing
+/// check's `scan_spacing_failure` and `gap_px`; …), taken from the outcome, not from the text.
+fn kernel_failure(error: &ContainedTaskError) -> Value {
+    let mut failure = json!({"code": error.code().as_str(), "detail": error.detail()});
+    if error.has_values() {
+        failure["values"] = Value::Object(error.outcome().values().clone());
+    }
+    failure
+}
+
+/// LAB-SCAN-GEOM A4: what an alignment that paired too few rows tells the agent to do.
+const ALIGNMENT_HINT: &str = "neighbouring screens share no whole row the scan tracks: record the \
+    scroll again with shorter swipes, or give a larger scan.track (the area around the list the \
+    rows are tracked in) and a smaller rows.signature (the part of a row that looks the same on \
+    every screen)";
+
+/// LAB-SCAN-GEOM A4: the detail of a refusal of the kernel's offline entry over the forward
+/// screens `forward` that failed with `failure` ([`kernel_failure`]): the screen its
+/// `viewport_index` names (the first screen when it names none), the swipe that screen is after
+/// (none for the first screen), the failure, and where too few rows paired, the hint.
+fn offline_refusal(forward: &[&ScanScreen], failure: Value) -> Value {
+    let at = failure["values"]["viewport_index"]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+        .filter(|index| *index < forward.len());
+    let screen = match at {
+        Some(index) => forward.get(index),
+        None => forward.first(),
+    };
+    let few = failure["values"]["scan_alignment_failure"] == "too_few_matches";
+    let mut detail = json!({
+        "frame_id": screen.map(|screen| screen.frame.frame_id.clone()),
+        "failure": failure
+    });
+    if let Some(screen) = screen
+        && at.is_some_and(|index| index > 0)
+    {
+        detail["swipe"] = json!(screen.step);
+    }
+    if few {
+        detail["hint"] = json!(ALIGNMENT_HINT);
+    }
+    detail
+}
+
 /// The kernel's offline entry (`dry_run_scan_decide`, called, never copied) of the select
 /// `operation` of `prepared` over the forward screens `forward`, each fed twice as a forward run
 /// captures it (the frame dispatched and its settle, then each viewport and its settle), with the
 /// package's variables at their defaults, an empty fact snapshot at `now_unix_ms`, and the step's
 /// sealed policy or `document`. A failure of the run is its outcome, with the kernel's code and
-/// detail.
+/// detail (LAB-SCAN-GEOM A4: and its values, [`kernel_failure`]).
 fn offline_entry(
     prepared: &PreparedContainedTask,
     operation: &str,
@@ -1691,7 +1799,7 @@ fn offline_entry(
             )
         }
     };
-    Ok(run.map_err(|error| json!({"code": error.code().as_str(), "detail": error.detail()})))
+    Ok(run.map_err(|error| kernel_failure(&error)))
 }
 
 /// The decision of an offline run by its kind: `selected` with the chosen member's name and
@@ -1979,6 +2087,20 @@ pub(crate) fn check_scan_select(
             ),
         ));
     }
+    // LAB-SCAN-GEOM: the tracking area lies inside the frame; that it holds the list is the
+    // kernel's admission of the probe (`kernel_refused`, `track_area=outside`).
+    if let Some(track) = scan.track
+        && !rect_inside(track, size)
+    {
+        return Err(refuse(
+            SelectProblem::ScanRegionOutsideFrame,
+            format!(
+                "the track region of the scrolling select of step {index} does not lie inside the \
+                 {}x{} frame",
+                size.width, size.height
+            ),
+        ));
+    }
     if !rect_contains(scan.list, rows.row) {
         return Err(refuse(
             SelectProblem::ScanRegionOutsideList,
@@ -2003,6 +2125,16 @@ pub(crate) fn check_scan_select(
                 ),
             ));
         }
+    }
+    // LAB-SCAN-GEOM: the signature region is a part of the row.
+    if !rect_contains(rows.row, rows.signature_rect()) {
+        return Err(refuse(
+            SelectProblem::ScanRegionOutsideRow,
+            format!(
+                "the signature region of the scrolling select of step {index} does not lie inside \
+                 its row"
+            ),
+        ));
     }
     // #500 SEEK-REC: a paged choice reads its pages over the taps of its fold.
     if let Some(pages) = fold.pages {
@@ -2053,12 +2185,13 @@ pub(crate) fn check_scan_select(
     if let Some(refused) = swipe_too_long(index, &fold, room, (advance_from, advance_to)) {
         return Err(refused);
     }
+    let axis_and_default = (fold.axis, seek::default_threshold(recording));
     let mut state = SelectScanState {
         axis: fold.axis,
         advance_from,
         advance_to,
         screens: screens.clone(),
-        numbers: scan_numbers(index, &spec, fold.axis, &swipes, None)?,
+        numbers: scan_numbers(index, &spec, axis_and_default, &swipes, None)?,
         outcome: None,
         pages: None,
     };
@@ -2123,11 +2256,22 @@ pub(crate) fn check_scan_select(
                 json!({"frame_id": frame_id}),
             );
         }
+        // LAB-SCAN-GEOM A5: the rows the kernel tracks, whole in the tracking area (an actionable
+        // row lies in the list, which the kernel's admission holds inside that area).
+        let tracked = decided
+            .instances
+            .iter()
+            .filter(|instance| {
+                instance.actionable || rect_contains(scan.track_area(), instance.rect)
+            })
+            .map(|instance| instance.rect)
+            .collect::<Vec<_>>();
         screen.names = names_read(&decided, fold.axis);
         read_rows.push(ScreenRows {
             role: screen.role,
             anchors: decided.instances.len(),
             rows: actionable,
+            tracked,
         });
     }
     if !rejections.is_empty() {
@@ -2138,7 +2282,13 @@ pub(crate) fn check_scan_select(
         });
     }
     state.screens.clone_from(&screens);
-    state.numbers = scan_numbers(index, &spec, fold.axis, &swipes, Some(read_rows.as_slice()))?;
+    state.numbers = scan_numbers(
+        index,
+        &spec,
+        axis_and_default,
+        &swipes,
+        Some(read_rows.as_slice()),
+    )?;
     // #482 SC: the window of the step over the numbers the select takes; its first swipe's finger
     // moves at most one less than it, whatever the advance's largest step is given as.
     let overlap = overlap_step(fold.axis, (rows, scan), WindowNumbers::of(&state));
@@ -2328,11 +2478,11 @@ pub(crate) fn check_scan_select(
         let steps = match &measured {
             Ok(decided) => content_steps(&screens, &offline_of(decided)?.offsets),
             Err(failure) => {
+                // LAB-SCAN-GEOM A4: the screen the kernel failed on, with its values.
                 reject(
                     &mut rejections,
                     SELF_TEST_ERROR,
-                    json!({"frame_id": forward.first().map(|screen| screen.frame.frame_id.clone()),
-                           "failure": failure}),
+                    offline_refusal(&forward, failure.clone()),
                 );
                 Vec::new()
             }
@@ -2373,8 +2523,7 @@ pub(crate) fn check_scan_select(
                 Err(failure) => reject(
                     &mut rejections,
                     SELF_TEST_ERROR,
-                    json!({"frame_id": forward.first().map(|screen| screen.frame.frame_id.clone()),
-                           "failure": failure}),
+                    offline_refusal(&forward, failure),
                 ),
                 Ok(decided) => {
                     let run = offline_of(&decided)?;
@@ -2880,10 +3029,15 @@ pub(crate) fn scan_select_checks(
         pressed_document.as_ref(),
         instant,
     )? {
-        Err(failure) => failures.fail(
-            on(ids.as_slice()),
-            mismatch(step, first_id, SELF_TEST_ERROR, json!({"failure": failure})),
-        )?,
+        // LAB-SCAN-GEOM A4: the screen the kernel failed on, with its values, as at mark time.
+        Err(failure) => {
+            let detail = offline_refusal(&forward, failure);
+            let frame_id = detail["frame_id"].as_str().map(str::to_owned);
+            failures.fail(
+                on(ids.as_slice()),
+                mismatch(step, frame_id.as_deref(), SELF_TEST_ERROR, detail),
+            )?;
+        }
         Ok(decided) => {
             let run = offline_of(&decided)?;
             let mut refusals = Vec::new();

@@ -36,6 +36,15 @@
 // - `sc_a_content_step_on_the_window_stands_and_one_pixel_more_is_refused`
 // - `sc_a_first_swipe_on_the_window_stands_and_one_pixel_more_is_refused`
 // - `sc_a_recording_marked_before_is_generated_again_as_it_was`
+// LAB-SCAN-GEOM (contracts/lab-recording.md, "Tall rows: a tracking area and a signature region";
+// the fixture of tall rows below, `tall_at`):
+// - `geom_tall_rows_refuse_with_the_kernels_values_until_a_track_and_a_signature_are_given` (1)
+// - `geom_each_refusal_of_a_track_or_a_signature_region_writes_nothing` (3)
+// - `geom_a_scrolling_select_takes_the_anchors_threshold_only_where_given` (4)
+// - `geom_the_gap_between_rows_is_measured_over_the_rows_the_scan_tracks` (5)
+// - `geom_a_kernel_refusal_for_another_reason_carries_its_values` (6)
+// (2: the byte-for-byte and table tests above and in gate_463_s29b and gate_500_seek_rec, as they
+// were.)
 
 use crate::recording::generate::{
     DEFAULT_APPLICATION_ARRIVAL_TIMEOUT_MS, DEFAULT_ARRIVAL_TIMEOUT_MS, StopSettings,
@@ -1576,5 +1585,402 @@ fn sc_a_recording_marked_before_is_generated_again_as_it_was() {
         if *name != task_file {
             assert!(entries_now.get(name) == Some(bytes), "{name} differs");
         }
+    }
+}
+
+// ---- LAB-SCAN-GEOM: a tracking area and a signature region ------------------------------------
+//
+// A list of tall rows, in the proportions that brought the slice (a row nearly half the list
+// long, one whole row of the list on a screen): the list's content drawn in the frame's rows 20 to
+// 119, the list the agent declares its rows 46 to 93 (48 px), so that the rows above and below it
+// show on the screen too. Five rows 23 px tall and 25 apart, row k at content row 27 + 25k (frame
+// row 47 at offset 0), each an anchor of noise (8x6 at x 4, one row below its top), a name marker
+// pixel at (20, top + 3) and a block of its own colour at x 36 to 55, rows top + 4 to top + 19; a
+// start mark of noise at content rows 0 to 3 and an end mark of other noise at content rows 152 to
+// 157, both at x 100 to 115. The list's end is at offset 90, where row 4 (`echo`) stands at frame
+// rows 57 to 79. The track the passing select gives is the frame's rows 36 to 103 (68 px), its
+// signature region the block's part of a row (24 x 20 at x 34, one row below the row's top).
+
+const TALL_TOP: u32 = 20;
+const TALL_BOTTOM: u32 = 120;
+const TALL_LIST: RecordRect = rect(0, 46, 128, 48);
+const TALL_ROWS: u32 = 5;
+const TALL_PITCH: u32 = 25;
+const TALL_HEIGHT: u32 = 23;
+const TALL_FIRST: u32 = 27;
+const TALL_MARK_X: u32 = 100;
+const TALL_END_TOP: u32 = 152;
+const TALL_BLOCKS: [[u8; 3]; 5] = [
+    [40, 160, 40],
+    [40, 40, 160],
+    [160, 160, 40],
+    [160, 40, 160],
+    [40, 160, 160],
+];
+/// The agent's regions on the first screen (offset 0): row 0 at frame row 47.
+const TALL_ROW: RecordRect = rect(2, 47, 60, 23);
+const TALL_ANCHOR: RecordRect = rect(4, 48, 8, 6);
+const TALL_NAME: RecordRect = rect(16, 48, 16, 6);
+const TALL_START: RecordRect = rect(100, 20, 16, 4);
+/// The end mark on the last screen (offset 90): content row 152 at frame row 82.
+const TALL_END_MARK: RecordRect = rect(100, 82, 16, 6);
+const TALL_TRACK: RecordRect = rect(0, 36, 128, 68);
+const TALL_SIGNATURE: RecordRect = rect(34, 49, 24, 20);
+/// The press on `echo` at the list's end.
+const TALL_PRESS: (i32, i32) = (30, 68);
+
+// The tall list scrolled by `offset` px.
+fn tall_at(offset: u32) -> Vec<u8> {
+    image(|x, y| {
+        if covers(SQUARE, x, y) {
+            return GREEN;
+        }
+        if !(TALL_TOP..TALL_BOTTOM).contains(&y) {
+            return GRAY;
+        }
+        let row = y - TALL_TOP + offset;
+        if (TALL_MARK_X..TALL_MARK_X + MARK_WIDTH).contains(&x) {
+            if row < START_ROWS {
+                return noise(x - TALL_MARK_X + 100, row + 100);
+            }
+            if (TALL_END_TOP..TALL_END_TOP + END_ROWS).contains(&row) {
+                return noise(x - TALL_MARK_X + 150, row - TALL_END_TOP + 150);
+            }
+        }
+        for (k, block) in (0..TALL_ROWS).zip(TALL_BLOCKS) {
+            let top = TALL_FIRST + TALL_PITCH * k;
+            if !(top..top + TALL_HEIGHT).contains(&row) {
+                continue;
+            }
+            let inner = row - top;
+            if (1..7).contains(&inner) && (4..12).contains(&x) {
+                return noise(x - 4, inner - 1);
+            }
+            if inner == 3 && x == 20 {
+                return [200 + u8::try_from(k).expect("a row"); 3];
+            }
+            if (4..20).contains(&inner) && (36..56).contains(&x) {
+                return block;
+            }
+        }
+        GRAY
+    })
+}
+
+// The demonstration on the tall list: the tap on the start screen (step 1), `swipes` swipes
+// forward whose finger moves `finger` px up the list while the list moves `step` px, to the list's
+// end at offset 90 (steps 2 to `swipes + 1`), the press on `echo` there (step `swipes + 2`) and
+// the detail screen; each page marked, the swipes folded into the press step.
+fn tall_folded(finger: i32, step: u32, swipes: u32) -> Bench {
+    let bench = Bench::new();
+    bench.press_at(START_POINT, [start(), tall_at(0)]);
+    for swipe in 0..swipes {
+        bench.drag_list(
+            ((64, 90), (64, 90 - finger)),
+            [tall_at(step * swipe), tall_at(step * (swipe + 1))],
+        );
+    }
+    bench.press_at(TALL_PRESS, [tall_at(step * swipes), detail()]);
+    let press = swipes + 2;
+    bench.marked(json!({"step": 1, "add": [color("ui/start", SQUARE)]}));
+    bench.marked(json!({"step": press, "add": [color("ui/list", SQUARE)]}));
+    bench.marked(json!({"step": press + 1, "add": [color("ui/detail", SQUARE)]}));
+    bench.marked(json!({"step_action": {"kind": "fold_scan", "step": press, "first": 2}}));
+    bench
+}
+
+// The demonstration the list cannot be scanned over without a track: five swipes of 18 px (each
+// screen shows one whole row of the list, and the next screen another); the press is step 7.
+fn tall_long_swipes() -> Bench {
+    tall_folded(18, 18, 5)
+}
+
+// The demonstration with the first swipe (and every one) shorter: six swipes of 15 px; the press
+// is step 8.
+fn tall_short_swipes() -> Bench {
+    tall_folded(15, 15, 6)
+}
+
+// The scrolling select of the first kind over the tall list, without a track or a signature region,
+// the wanted value's default `echo`, the row the demonstration pressed.
+fn tall() -> Value {
+    let mut select = scrolling();
+    select["rows"] = json!({"row": TALL_ROW, "anchor": TALL_ANCHOR, "name": TALL_NAME});
+    select["scan"] = json!({"list": TALL_LIST, "start": TALL_START, "end": TALL_END_MARK,
+                            "stop": "end"});
+    select["wanted"]["default"] = json!("echo");
+    select
+}
+
+// The same select with a tracking area `track` and a signature region `signature`.
+fn tall_with(track: RecordRect, signature: RecordRect) -> Value {
+    let mut select = tall();
+    select["scan"]["track"] = json!(track);
+    select["rows"]["signature"] = json!(signature);
+    select
+}
+
+// The select with the track and the signature region the slice's test 1 gives.
+fn tall_tracked() -> Value {
+    tall_with(TALL_TRACK, TALL_SIGNATURE)
+}
+
+// The anchor's template target of the select on step 2 of the package's task.
+fn anchor_template(task: &Value) -> Value {
+    task["verify_templates"]
+        .as_array()
+        .and_then(|targets| {
+            targets
+                .iter()
+                .find(|target| target["id"] == "select/step_02/anchor")
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("no anchor template in {task}"))
+}
+
+// The slice's test 1. Without a track or a signature region, swipes of 18 px (inside the window of
+// the step over the list, 48 - 23 - (1 + 2) - 2 = 20, the one row of the first screen 1 px below
+// the list's top) leave neighbouring screens no whole row in common: `record mark` is refused
+// `self_test_error` on the screen after swipe 2, the kernel's `selection_scan_alignment_rejected`
+// with its values (stage `select_scan_align`, viewport 1, `too_few_matches`, 0 pairs of 1) and the
+// hint. Given the track and the signature region, and swipes of 15 px (the window of the step over
+// the track 68 - 23 - (25 + 2) - 2 = 16, less than the 18 of the swipes before), the mark stands:
+// its largest step 16, its signature one cell (24 / 20), the offline entry deciding `echo` (the
+// fifth row the scan tracks) over complete coverage, every content step 15; `record stop`
+// generates the scan with the track as `track.area`, the signature region relative to the anchor
+// as `track.signature.rect`, the anchor searched in the track and the list as the readable band;
+// the kernel admits it and its self-check decides `echo`.
+#[test]
+fn geom_tall_rows_refuse_with_the_kernels_values_until_a_track_and_a_signature_are_given() {
+    let long = tall_long_swipes();
+    let detail = rejection(
+        long.refused(json!({"step": 7, "select": tall()})),
+        "self_test_error",
+    );
+    assert_eq!(detail["frame_id"], screen_after(&long, 2), "{detail}");
+    assert_eq!(detail["swipe"], 2, "{detail}");
+    let failure = &detail["failure"];
+    assert_eq!(
+        failure["code"], "selection_scan_alignment_rejected",
+        "{detail}"
+    );
+    for (key, value) in [
+        ("stage", json!("select_scan_align")),
+        ("viewport_index", json!(1)),
+        ("scan_alignment_failure", json!("too_few_matches")),
+        ("count", json!(0)),
+        ("limit_count", json!(1)),
+    ] {
+        assert_eq!(failure["values"][key], value, "{key}: {detail}");
+    }
+    assert!(
+        detail["hint"]
+            .as_str()
+            .is_some_and(|hint| hint.contains("scan.track") && hint.contains("rows.signature")),
+        "{detail}"
+    );
+
+    let bench = tall_short_swipes();
+    let marked = bench.marked(json!({"step": 8, "select": tall_tracked()}));
+    let select = serde_json::to_value(&marked.select).expect("select JSON");
+    assert_eq!(select["self_test"]["status"], "passed", "{select}");
+    let numbers = &select["scan"]["numbers"];
+    assert_eq!(
+        number_of(numbers, "advance_max_content_step_px"),
+        derived("advance_max_content_step_px", 16, "overlap_window"),
+        "{select}"
+    );
+    assert_eq!(
+        number_of(numbers, "signature_columns"),
+        derived("signature_columns", 1, "row"),
+        "{select}"
+    );
+    assert_eq!(
+        number_of(numbers, "signature_rows"),
+        derived("signature_rows", 1, "row"),
+        "{select}"
+    );
+    let outcome = &select["scan"]["outcome"];
+    assert_eq!(outcome["coverage"], "complete", "{select}");
+    assert_eq!(
+        outcome["pressed"],
+        json!({"result": "selected", "name": "echo", "position": 4}),
+        "{select}"
+    );
+    assert_eq!(
+        outcome["steps"],
+        json!(
+            (2..8)
+                .map(|step| json!({"step": step, "content_step_px": 15}))
+                .collect::<Vec<_>>()
+        ),
+        "{select}"
+    );
+
+    let lab = bench.stopped();
+    assert_eq!(lab["lab_status"], "generated", "{lab}");
+    assert_eq!(
+        lab["selects"][0]["scan"]["pressed"],
+        json!({"result": "selected", "name": "echo", "position": 4}),
+        "{lab}"
+    );
+    let mut task = task_of(&package(&lab));
+    let scan = select_operation(&mut task)["select"]["scan"].clone();
+    assert_eq!(scan["track"]["area"], json!(TALL_TRACK), "{scan}");
+    assert_eq!(
+        scan["track"]["signature"],
+        json!({"rect": {"x": 30, "y": 1, "width": 24, "height": 20}, "columns": 1, "rows": 1}),
+        "{scan}"
+    );
+    assert_eq!(scan["advance"]["max_content_step_px"], 16, "{scan}");
+    let anchor = anchor_template(&task);
+    assert_eq!(anchor["region"]["rect"], json!(TALL_TRACK), "{anchor}");
+    assert_eq!(anchor.get("threshold"), None, "{anchor}");
+    assert_eq!(
+        task["candidate_layouts"][0]["readable_band"],
+        json!(TALL_LIST),
+        "{task}"
+    );
+}
+
+// The slice's test 3, on the demonstration with short swipes, nothing written each time: a
+// signature region past the row's right edge (`scan_region_outside_row`); a track past the
+// frame's bottom (`scan_region_outside_frame`); a track inside the frame whose top lies below the
+// list's, so that it does not hold the list, refused by the kernel's admission of the probe
+// (`kernel_refused`, `track_area=outside` in its detail); a signature region without width and a
+// track without height (`validation_failed`).
+#[test]
+fn geom_each_refusal_of_a_track_or_a_signature_region_writes_nothing() {
+    let bench = tall_short_swipes();
+    let at_press = |select: Value| json!({"step": 8, "select": select});
+    refusal(
+        bench.refused(at_press(tall_with(TALL_TRACK, rect(34, 49, 30, 20)))),
+        LabCode::RecordSelectInvalid.as_str(),
+        "select_problem",
+        "scan_region_outside_row",
+    );
+    refusal(
+        bench.refused(at_press(tall_with(rect(0, 36, 128, 100), TALL_SIGNATURE))),
+        LabCode::RecordSelectInvalid.as_str(),
+        "select_problem",
+        "scan_region_outside_frame",
+    );
+    let details = refusal(
+        bench.refused(at_press(tall_with(rect(0, 50, 128, 54), TALL_SIGNATURE))),
+        LabCode::RecordSelectInvalid.as_str(),
+        "select_problem",
+        "kernel_refused",
+    );
+    assert!(
+        details["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("track_area=outside")),
+        "{details}"
+    );
+    for select in [
+        tall_with(TALL_TRACK, rect(34, 49, 0, 20)),
+        tall_with(rect(0, 36, 128, 0), TALL_SIGNATURE),
+    ] {
+        let error = bench.refused(at_press(select));
+        assert_eq!(error.code, "validation_failed", "{}", error.message);
+    }
+}
+
+// The slice's test 4, on S2-9a's list: `anchor_threshold_milli` given 900 to a scrolling select is
+// listed last, given, beside the recording's default template threshold 950, every other number as
+// before, and the anchor's template declares the threshold 0.9; without it the table lists no such
+// number (S2-9a's test 1) and the anchor's template declares none.
+#[test]
+fn geom_a_scrolling_select_takes_the_anchors_threshold_only_where_given() {
+    let bench = folded(None);
+    let mut select = scrolling();
+    select["scan"]["numbers"] = json!({"anchor_threshold_milli": 900});
+    let marked = bench.marked(on_press(select));
+    let numbers =
+        serde_json::to_value(&marked.select).expect("select JSON")["scan"]["numbers"].clone();
+    let listed = numbers.as_array().expect("the numbers");
+    assert_eq!(
+        listed.last(),
+        Some(
+            &json!({"name": "anchor_threshold_milli", "value": 900, "origin": "given",
+                     "from": "recording_defaults", "measured": 950})
+        ),
+        "{numbers}"
+    );
+    assert_eq!(
+        Value::Array(listed[..listed.len() - 1].to_vec()),
+        every_number(),
+        "{numbers}"
+    );
+    let task = task_of(&package(&bench.stopped()));
+    assert_eq!(anchor_template(&task)["threshold"], 0.9, "{task}");
+
+    let plain = folded(None);
+    plain.marked(on_press(scrolling()));
+    let task = task_of(&package(&plain.stopped()));
+    let anchor = anchor_template(&task);
+    assert_eq!(anchor.get("threshold"), None, "{anchor}");
+}
+
+// The slice's test 5: the gap along the list between two rows is measured over the rows the scan
+// tracks. On the tall list with the track, two rows 25 apart are tracked on most screens though
+// one at most lies in the list: 25 + 2, and the offline entry covers the list completely over its
+// five positions, without the kernel's `instance_missing` of the gap. On S2-9a's list, whose rows
+// the list itself tracks, it is 12 + 2 as before.
+#[test]
+fn geom_the_gap_between_rows_is_measured_over_the_rows_the_scan_tracks() {
+    let bench = tall_short_swipes();
+    let marked = bench.marked(json!({"step": 8, "select": tall_tracked()}));
+    let scan = serde_json::to_value(&marked.select).expect("select JSON")["scan"].clone();
+    assert_eq!(
+        number_of(&scan["numbers"], "spacing_max_axis_gap_px"),
+        derived("spacing_max_axis_gap_px", 27, "screens"),
+        "{scan}"
+    );
+    assert_eq!(scan["outcome"]["coverage"], "complete", "{scan}");
+    assert_eq!(scan["outcome"]["positions"], 5, "{scan}");
+
+    let normal = folded(None);
+    let marked = normal.marked(on_press(scrolling()));
+    let scan = serde_json::to_value(&marked.select).expect("select JSON")["scan"].clone();
+    assert_eq!(
+        number_of(&scan["numbers"], "spacing_max_axis_gap_px"),
+        derived("spacing_max_axis_gap_px", 14, "screens"),
+        "{scan}"
+    );
+}
+
+// The slice's test 6: a recording the kernel's offline entry refuses for another reason. The
+// tall list with the track and the gap along the list given as 3 (the window of the step over the
+// track then 40, held to the list's 48 - 23 = 25): on the first screen the scan tracks rows 0 and
+// 1, 25 apart, and the kernel fails `selection_scan_instance_missing` there; the refusal names the
+// first screen, no swipe and no hint, and carries the kernel's values (stage
+// `select_scan_observe`, viewport 0, `axis_gap`, 25 px).
+#[test]
+fn geom_a_kernel_refusal_for_another_reason_carries_its_values() {
+    let bench = tall_short_swipes();
+    let mut select = tall_tracked();
+    select["scan"]["numbers"] = json!({"spacing_max_axis_gap_px": 3});
+    let detail = rejection(
+        bench.refused(json!({"step": 8, "select": select})),
+        "self_test_error",
+    );
+    let first_screen =
+        row(&bench.recording()["steps"], "index", 2)["click"]["execution"]["before_frame"].clone();
+    assert_eq!(detail["frame_id"], first_screen, "{detail}");
+    assert_eq!(detail.get("swipe"), None, "{detail}");
+    assert_eq!(detail.get("hint"), None, "{detail}");
+    let failure = &detail["failure"];
+    assert_eq!(
+        failure["code"], "selection_scan_instance_missing",
+        "{detail}"
+    );
+    for (key, value) in [
+        ("stage", json!("select_scan_observe")),
+        ("viewport_index", json!(0)),
+        ("scan_spacing_failure", json!("axis_gap")),
+        ("gap_px", json!(25)),
+    ] {
+        assert_eq!(failure["values"][key], value, "{key}: {detail}");
     }
 }
