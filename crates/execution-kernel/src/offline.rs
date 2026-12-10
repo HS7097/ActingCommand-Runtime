@@ -1823,7 +1823,8 @@ mod tests {
         };
         assert_eq!(step.operation_label, "open_middle");
         assert_eq!(step.effects.len(), 1);
-        assert_eq!(step.reached_page, None);
+        // The step finishes on the page it tapped: its closing decision saw that page again.
+        assert_eq!(step.reached_page.as_deref(), Some("neutral/home"));
         assert!(
             (50..100).contains(&replayed.frames_read),
             "{} frames read",
