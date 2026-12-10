@@ -417,7 +417,7 @@ const fn when(
 /// cite, and the B train's sections, put into a revision: each with its file, its place, what it
 /// holds, its condition and its revision (`contracts/resource-verify.md`, "The `package` revision",
 /// lists them with their sources).
-const ROWS: [Row; 73] = [
+const ROWS: [Row; 74] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
