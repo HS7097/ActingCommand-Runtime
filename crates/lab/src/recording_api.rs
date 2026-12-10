@@ -26,6 +26,7 @@ use crate::recording::generate::{
     application_steps_summary, key_steps_summary, optional_steps_summary, plan as generate_plan,
     render, survey, transitions_summary, validate_timeout_option,
 };
+use crate::recording::identity::identity_read_of;
 use crate::recording::inserted::{validate_insert_before_request, validate_optional_after_request};
 use crate::recording::key::validate_key_request;
 use crate::recording::looped::{loop_page_taken, take_loop, validate_loop_request};
@@ -34,10 +35,10 @@ use crate::recording::model::{
     AfterCapture, AfterCaptureRecord, AfterFrame, ApplicationPlan, AttachFrameOutcome,
     AttachFrameRequest, BeforeCapture, BeforeFrame, CapturedFrame, ClickEffect, ClickGesture,
     ClickPlan, ClickView, CommitApplicationOutcome, CommitApplicationRequest, CommitClickOutcome,
-    CommitClickRequest, FrameView, LAB_RECORD_MARK_SCHEMA, LAB_RECORDING_MAX_NEXT_FRAME_MS,
-    LAB_RECORDING_MAX_SETTLE_MS, LabRecording, LabRecordingStart, LabStatus, LabStatusView,
-    MarkOutcome, MarkRequest, MarkStatusView, MarkView, NextFrameOutcome, OpaqueJson,
-    PlanApplicationRequest, PlanClickRequest, RecordDestination, RecordPressOutcome,
+    CommitClickRequest, FrameView, IdentityReadView, LAB_RECORD_MARK_SCHEMA,
+    LAB_RECORDING_MAX_NEXT_FRAME_MS, LAB_RECORDING_MAX_SETTLE_MS, LabRecording, LabRecordingStart,
+    LabStatus, LabStatusView, MarkOutcome, MarkRequest, MarkStatusView, MarkView, NextFrameOutcome,
+    OpaqueJson, PlanApplicationRequest, PlanClickRequest, RecordDestination, RecordPressOutcome,
     RecordPressRequest, RecordSize, RecordStartOptions, RecordStepOutcome, RecordStepRequest,
     RecordStopOptions, RecordStopOutcome, RecordWithheld, RecordedFrame, RecordedMark,
     RecordingArtifact, RecordingDefaults, RecordingStep, SelfTestStatus, StepClick,
@@ -183,7 +184,9 @@ pub fn record_status(state_dir: &Path, instance: &str) -> LabResult<Option<LabSt
                     let loop_page_of = loop_page
                         .filter(|(returning, _)| *returning == step.index)
                         .map(|(_, first)| first);
-                    step_view(step, &numbers, loop_page_of)
+                    // LINEAR-IDENTITY: on a select step, the mark that reads its choice back.
+                    let identity_read = identity_read_of(&recording, step);
+                    step_view(step, &numbers, loop_page_of, identity_read)
                 })
                 .collect();
             // Workflow #449 REC-ARCH: an archived recording's session is ended; its step table,
@@ -4109,7 +4112,13 @@ fn optional_view(step: &RecordingStep) -> Option<StepOptionalView> {
 }
 
 /// #506 T3: `loop_page_of`, on the step that takes the loop page, the loop's first step.
-fn step_view(step: &RecordingStep, effective: &[u32], loop_page_of: Option<u32>) -> StepView {
+/// LINEAR-IDENTITY: `identity_read`, on a select step, the mark that reads its choice back.
+fn step_view(
+    step: &RecordingStep,
+    effective: &[u32],
+    loop_page_of: Option<u32>,
+    identity_read: Option<IdentityReadView>,
+) -> StepView {
     let artifact_step = effective
         .iter()
         .position(|index| *index == step.index)
@@ -4140,6 +4149,8 @@ fn step_view(step: &RecordingStep, effective: &[u32], loop_page_of: Option<u32>)
                 value_test: mark.value_test.clone(),
                 // #463 L2 fix 2: where an agent reads the members a change of names repeats.
                 located_text: mark.locates_text().then(|| mark.clone()),
+                // LINEAR-IDENTITY: the select step whose choice the mark reads back.
+                identity_of: mark.identity_of,
             })
             .collect(),
         reused: step.reused.clone(),
@@ -4165,6 +4176,7 @@ fn step_view(step: &RecordingStep, effective: &[u32], loop_page_of: Option<u32>)
         anchor: step.anchor.clone(),
         // #463 R1: where an agent reads the select it declares again to change its default.
         select: step.select.clone(),
+        identity_read,
         // #463 S2-6: the choice mark, refined when the step has a select too.
         choice: step.choice.clone(),
         inserted_after: step.inserted_after,

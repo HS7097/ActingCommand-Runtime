@@ -355,6 +355,19 @@ impl Plan {
         format!("policies/{}.json", self.operation_id(step))
     }
 
+    /// LINEAR-IDENTITY: the mark that reads the choice of the select step `step` back, on the step
+    /// after it (`identity_of`, its serial number); `None` for a step without a select or one whose
+    /// choice no mark reads back. The pre-checks keep at most one, on the next step. Only the
+    /// steps' own marks are looked at, as `record status` and the pre-checks look at them: a mark of
+    /// a page transition or of an ending never reads a choice back.
+    pub(crate) fn identity_mark_of(&self, step: &PlanStep) -> Option<&RecordedMark> {
+        step.step.select.as_ref()?;
+        self.steps
+            .iter()
+            .flat_map(|other| other.step.marks.iter())
+            .find(|mark| mark.identity_of == Some(step.step.index))
+    }
+
     /// #463 R1: the select steps of the package, in path order, with their selects.
     pub(crate) fn select_steps(&self) -> Vec<(&PlanStep, &StepSelect)> {
         self.steps
@@ -935,6 +948,8 @@ pub(crate) fn required_ids(
 /// without (#463 L2 fix 1) the located-text mark its click follows, which is the click's guard
 /// and target and no mark of the page. `marks` holds every mark the page names. #463 R1 fix 1:
 /// the mark-time check that no other step's page passes on a select's frames reads it too.
+/// LINEAR-IDENTITY: nor a mark of the step that reads a select's choice back, which the select's
+/// operation reads after its arrival (`expect_identity`).
 pub(crate) fn page_required(
     step: &RecordingStep,
     marks: &BTreeMap<String, RecordedMark>,
@@ -945,9 +960,14 @@ pub(crate) fn page_required(
         .and_then(|click| click.follow.as_ref())
         .map(|follow| follow.mark_id.as_str())
         .filter(|id| marks.get(*id).is_some_and(RecordedMark::locates_text));
+    let reads_back = |id: &str| {
+        step.marks
+            .iter()
+            .any(|mark| mark.id == id && mark.reads_choice_back())
+    };
     required_ids(&step.marks, &step.reused, marks)
         .into_iter()
-        .filter(|id| Some(id.as_str()) != followed_text)
+        .filter(|id| Some(id.as_str()) != followed_text && !reads_back(id.as_str()))
         .collect()
 }
 
@@ -1063,7 +1083,11 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
         }
     }
     for (position, step) in effective.iter().enumerate() {
-        if !step.is_application_entry() && step.marks.is_empty() && step.reused.is_empty() {
+        // LINEAR-IDENTITY: a mark that reads a select's choice back recognizes no page.
+        if !step.is_application_entry()
+            && step.marks.iter().all(RecordedMark::reads_choice_back)
+            && step.reused.is_empty()
+        {
             lacks.push(
                 ReadyMissing::PageRecognition,
                 numbered_step(position, step),
@@ -1516,6 +1540,15 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
             .map(|places| places.first),
         &mut lacks,
     );
+    // LINEAR-IDENTITY: a mark that reads a select's choice back still stands where the kernel
+    // admits the reading; a later change that moved it out of place generates no package.
+    for (holder, refusal) in super::identity::stop_refusals(recording) {
+        let at = effective
+            .iter()
+            .position(|step| step.index == holder)
+            .and_then(|position| numbered_step(position, effective[position]));
+        lacks.push(ReadyMissing::IdentityOfInvalid, at, refusal);
+    }
     // #463 S2-8': a press step whose swipes are folded into it and which declares no scrolling
     // select generates no package.
     unselected_scans(&steps, &mut lacks);
@@ -1698,7 +1731,8 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
 /// Σ (a − 1)·(r + S) + Σ_runs max(settle) + 10000`, where `g` is the duration of a drag or a
 /// long press (Workflow #390 LAB-2) and 0 for a tap; #463 R1: plus `S` for each select step, its
 /// confirmation on a fresh frame; #506 T2: a press step's attempt once per press (once for the
-/// maximum).
+/// maximum); LINEAR-IDENTITY: plus `T` for each select step whose choice a mark of the next step
+/// reads back, which it reads for up to its arrival's bound after the arrival.
 ///
 /// The sums before the settles take every optional step as shown, the longest path; a run
 /// settles only when it is skipped, at most once, so it adds its largest settle.
@@ -1714,6 +1748,12 @@ fn default_timeout(
     } else {
         step_timeout
     };
+    // LINEAR-IDENTITY: the select steps whose choice a mark reads back, by their serial numbers.
+    let read_back = steps
+        .iter()
+        .flat_map(|step| step.step.marks.iter())
+        .filter_map(|mark| mark.identity_of)
+        .collect::<BTreeSet<_>>();
     for step in steps.iter().filter(|step| step.has_effect()) {
         let application = step.step.application.is_some();
         let (attempts, retry_interval) = match step
@@ -1760,6 +1800,10 @@ fn default_timeout(
         // #463 R1: a single-frame select confirms its choice on one fresh frame of its page.
         if step.step.select.is_some() {
             total = total.saturating_add(step_timeout);
+            // LINEAR-IDENTITY: and reads its choice back after the arrival, up to its bound.
+            if read_back.contains(&step.step.index) {
+                total = total.saturating_add(arrival_k);
+            }
         }
         // #463 S2-9a: a scrolling select observes within its scan's time.
         if let Some(scan) = step
@@ -3213,6 +3257,7 @@ pub(crate) fn select_probe_plan(
         unique: None,
         value_test: None,
         reading: None,
+        identity_of: None,
         self_test: SelfTest {
             status: SelfTestStatus::NotEvaluated,
             reason: None,
@@ -3231,6 +3276,24 @@ pub(crate) fn select_probe_plan(
         created_at_unix_ms: 0,
         initiator: String::new(),
     });
+    // LINEAR-IDENTITY: the mark of the next step that reads the select's choice back, whose target
+    // the select's operation names (`expect_identity`) as `record stop` generates it; it is no mark
+    // of the step's page. It stands on the probe's destination step, as on the package's next
+    // step, where `Plan::identity_mark_of` finds it.
+    let reader = if probe.select.is_some() {
+        effective_steps(recording)
+            .into_iter()
+            .flat_map(|other| other.marks.iter())
+            .find(|mark| mark.identity_of == Some(probe.index))
+            .cloned()
+    } else {
+        None
+    };
+    if let Some(reader) = &reader {
+        by_id
+            .entry(reader.id.clone())
+            .or_insert_with(|| reader.clone());
+    }
     let mut emitted = probe
         .marks
         .iter()
@@ -3272,7 +3335,7 @@ pub(crate) fn select_probe_plan(
         dropped: false,
         converted_to_transition: false,
         frames: Vec::new(),
-        marks: Vec::new(),
+        marks: reader.into_iter().collect(),
         reused: Vec::new(),
         click: None,
         click_guard: None,
@@ -3419,14 +3482,21 @@ fn operation_json(plan: &Plan, index: usize) -> LabResult<Value> {
             )
         })?;
         operation.insert("guard".into(), guard);
-        operation.insert(
-            "expect_after".into(),
-            json!({
-                "page_id": next_page,
-                "timeout_ms": plan.arrival_timeout_ms,
-                "interval_ms": ARRIVAL_INTERVAL_MS
-            }),
-        );
+        let mut expect_after = json!({
+            "page_id": next_page,
+            "timeout_ms": plan.arrival_timeout_ms,
+            "interval_ms": ARRIVAL_INTERVAL_MS
+        });
+        // LINEAR-IDENTITY (`contracts/linear-steps.md`, "Reading the choice back"): the mark of
+        // the next step that reads this select's choice back is read after the arrival, on the
+        // destination page, and compared with what this step's own tap chose.
+        if let Some(reader) = plan.identity_mark_of(step) {
+            expect_after["expect_identity"] = json!({
+                "choice_of": id,
+                "target_id": plan.target_id(&reader.id)
+            });
+        }
+        operation.insert("expect_after".into(), expect_after);
         operation.insert("post_delay_ms".into(), json!(CLICK_POST_DELAY_MS));
         provenance.insert(
             "select".into(),

@@ -150,6 +150,10 @@ mod gate_463_s29a;
 // #463 S2-9b: a scrolling choice straight to the wanted item, its end mark optional.
 #[cfg(test)]
 mod gate_463_s29b;
+// LINEAR-IDENTITY: a mark of the step after a select step reads the select's choice back, and the
+// package confirms the dialog only on the chosen name.
+#[cfg(test)]
+mod gate_linear_identity_lab;
 // #500 SEEK-REC: a paged choice straight to the wanted page, over the taps on its two page
 // controls folded into it.
 #[cfg(test)]
