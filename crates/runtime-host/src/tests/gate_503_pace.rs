@@ -30,9 +30,13 @@
 //! its evidence kept*): a catalogue's activation and a changed package release the pairs they may
 //! have changed, their evidence kept, where they cleared every pair. P8 (a) (renamed) and P8 (b)
 //! assert that. New: on the production shape, two instances that run two games, another game's
-//! placement leaves a set-aside pair and its own game's releases it (SK1); released, the same
-//! packages failing again set the pair aside again at once and tell a person again (SK2), other
-//! packages count from one (SK3).
+//! placement leaves a set-aside pair and its own game's releases it (SK1); released, other
+//! packages count from one (SK3). Fix round 1 (the coordinator's correction of K3): released, the
+//! pair keeps its wait for the ladder, and the same packages failing again with no scheduled run
+//! succeeding since the release only wait, the failure after such a success setting the pair
+//! aside and telling a person again (SK2, which asserted a set-aside at once and the wait for the
+//! ladder gone before); a success before the first failure after the release opens the way at
+//! once (SK4).
 
 use super::gate_372k2::{SlotTask, Slots, at, slot_sources};
 use super::gate_386_sr2b1::failure_of;
@@ -1840,15 +1844,19 @@ fn pace_sk1_another_games_placement_leaves_a_set_aside_pair_and_its_own_games_re
     games.close();
 }
 
-/// SK2 (the ruling's assertion 6 for its 2; K3, K4; the memory alone, `escalation_threshold` 2):
-/// `TASK` fails eight times in a row, each after a success of `OTHER`
-/// ([`fail_with_evidence`]): set aside at the eighth. Released, as a catalogue that binds its task
-/// anew or a placement of its game releases it: it waits for nothing and is set aside no more, so
-/// its gate holds it no more; its eight in a row and the two against it stay. Its next failure,
-/// the same packages and nothing succeeding since: set aside again at once and said again, in
-/// place of a wait, the count against it going on.
+/// SK2 (SETASIDE-KEEP fix round 1, the coordinator's correction of K3, its test 4 for its test 1
+/// and the wait for the ladder; the memory and the gate alone, `escalation_threshold` 2): `TASK`
+/// fails eight times in a row, each after a success of `OTHER` ([`fail_with_evidence`]): set aside
+/// at the eighth (14:00), whose lease end met the ladder (a cool-down window ending at 14:10).
+/// Released, as a catalogue that binds its task anew or a placement of its game releases it: its
+/// own wait ends and it is set aside no more, its eight in a row and the two against it stay, and
+/// so does its wait for the ladder, the instance's: the gate holds it
+/// (`instance_task_failure_waiting`) until 14:10 and not at 14:10. Its ninth failure, the same
+/// packages and nothing succeeding since the release: not set aside, said as a wait of the
+/// longest interval, nothing more against it. After a success of `OTHER` its tenth sets it aside
+/// at once and says so, in place of a wait, the count against it going on.
 #[test]
-fn pace_sk2_released_the_same_packages_failing_again_set_the_pair_aside_again_at_once() {
+fn pace_sk2_released_a_failure_with_no_success_since_waits_and_one_after_a_success_sets_it_aside() {
     let instance = instance_id();
     let under = rule(at(1, 23, 30), false);
     let mut pairs = FailurePairs::default();
@@ -1857,6 +1865,8 @@ fn pace_sk2_released_the_same_packages_failing_again_set_the_pair_aside_again_at
         matches!(told.last(), Some(Some(PacedRecord::SetAside(_)))),
         "set aside at the eighth: {told:#?}"
     );
+    let held_until = at(1, 14, 10);
+    pairs.hold_for_ladder(instance, TASK, held_until, None);
     pairs.change(&|_: InstanceId, _: &str| PairChange::Released);
     let released = pairs.pair(instance, TASK).expect("the pair stays").clone();
     assert_eq!(
@@ -1867,17 +1877,113 @@ fn pace_sk2_released_the_same_packages_failing_again_set_the_pair_aside_again_at
             released.ladder_until_unix_ms,
             released.set_aside
         ),
-        (8, 2, 0, 0, false),
-        "released: no wait, not set aside, its evidence kept"
+        (8, 2, 0, held_until, false),
+        "released: no wait of its own, not set aside, its evidence and its wait for the ladder kept"
     );
     let gates = FailurePacingGates::new(BTreeMap::from([(
         (ALIAS.to_owned(), TASK.to_owned()),
         FailurePacingGate::of(&released),
     )]));
+    match gates.deferral(ALIAS, TASK, at(1, 14, 1), false) {
+        Some(CandidateEligibility::Deferred {
+            reason,
+            next_wake_unix_ms,
+        }) => {
+            assert!(reason.outcome.is(WAITING), "{reason:?}");
+            assert_eq!(
+                reason.outcome.value("next_eligible_unix_ms"),
+                Some(&json!(held_until))
+            );
+            assert_eq!(next_wake_unix_ms, Some(held_until));
+        }
+        other => panic!("held for the ladder after the release: {other:?}"),
+    }
     assert_eq!(
-        gates.deferral(ALIAS, TASK, at(1, 14, 1), false),
+        gates.deferral(ALIAS, TASK, held_until, false),
         None,
-        "it may be dispatched at once"
+        "free at the cool-down window's end"
+    );
+
+    let ninth_at = at(1, 14, 11);
+    let told = pairs.settle(
+        instance,
+        TASK,
+        failed("decision-ninth", ninth_at, false),
+        under,
+        shipped(),
+    );
+    let Some(PacedRecord::Waits(pair)) = &told else {
+        panic!("no success since the release: it only waits, said as a wait: {told:?}");
+    };
+    assert_eq!(
+        (
+            pair.in_a_row,
+            pair.against,
+            pair.set_aside,
+            pair.until_unix_ms - pair.observed_at_unix_ms
+        ),
+        (9, 2, false, LONGEST_MS),
+        "not set aside, nothing more against it"
+    );
+    assert_eq!(
+        pairs.settle(
+            instance,
+            OTHER,
+            PacedSettlement::Succeeded,
+            under,
+            shipped()
+        ),
+        None,
+        "a success writes nothing"
+    );
+    let told = pairs.settle(
+        instance,
+        TASK,
+        failed("decision-tenth", ninth_at + LONGEST_MS, false),
+        under,
+        shipped(),
+    );
+    let Some(PacedRecord::SetAside(pair)) = &told else {
+        panic!("a success since the release: set aside, said again: {told:?}");
+    };
+    assert_eq!(
+        (
+            pair.in_a_row,
+            pair.against,
+            pair.set_aside,
+            pair.decision_id.as_str()
+        ),
+        (10, 3, true, "decision-tenth"),
+        "the count against it going on"
+    );
+}
+
+/// SK4 (SETASIDE-KEEP fix round 1, its test 4 for its test 2; the memory alone,
+/// `escalation_threshold` 2): `TASK` set aside at its eighth failure as SK2's, then released;
+/// `OTHER` succeeds after the release, and `TASK`'s ninth failure, the same packages, sets it aside
+/// at once and says so, the count against it going on: the way was open at its first failure after
+/// the release.
+#[test]
+fn pace_sk4_released_a_success_before_its_next_failure_sets_it_aside_at_that_failure() {
+    let instance = instance_id();
+    let under = rule(at(1, 23, 30), false);
+    let mut pairs = FailurePairs::default();
+    let told = fail_with_evidence(&mut pairs, instance, 8, under, shipped());
+    assert!(
+        matches!(told.last(), Some(Some(PacedRecord::SetAside(_)))),
+        "set aside at the eighth: {told:#?}"
+    );
+    pairs.change(&|_: InstanceId, _: &str| PairChange::Released);
+    assert_eq!(
+        pairs.settle(
+            instance,
+            OTHER,
+            PacedSettlement::Succeeded,
+            under,
+            shipped()
+        ),
+        None,
+        "a success writes nothing"
     );
     let told = pairs.settle(
         instance,
@@ -1887,7 +1993,7 @@ fn pace_sk2_released_the_same_packages_failing_again_set_the_pair_aside_again_at
         shipped(),
     );
     let Some(PacedRecord::SetAside(pair)) = &told else {
-        panic!("set aside again at once, said again: {told:?}");
+        panic!("a success since the release: set aside at once, said again: {told:?}");
     };
     assert_eq!(
         (
@@ -1896,7 +2002,7 @@ fn pace_sk2_released_the_same_packages_failing_again_set_the_pair_aside_again_at
             pair.set_aside,
             pair.decision_id.as_str()
         ),
-        (9, 2, true, "decision-again"),
+        (9, 3, true, "decision-again"),
         "the count against it going on"
     );
 }

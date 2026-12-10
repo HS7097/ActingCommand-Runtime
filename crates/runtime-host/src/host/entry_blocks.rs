@@ -66,8 +66,12 @@
 //!   ([`EntryBlocks::change_pairs`], `EntryPair::release`): its wait, its being set aside, its
 //!   count in a row, its own recovery and its series end, and its evidence stays (its packages,
 //!   its window, the runs let in it saw and the failures against it), so its next failure with the
-//!   same packages in the same window counts on and, the count against it at the threshold
-//!   already, sets it aside again at once and tells a person again. Fix round 7 (ruling 1, which
+//!   same packages in the same window counts on. SETASIDE-KEEP fix round 1 (the coordinator's
+//!   correction of K3): the release leaves the pair's wait for the cool-down window its latest
+//!   failure met the ladder in (E3, the instance's state), and a released pair is set aside again
+//!   (the count against it at the threshold, a person told again) only by a failure after the
+//!   instance let another scheduled run in since the release; before that its failures wait as
+//!   any other in a row. Fix round 7 (ruling 1, which
 //!   replaces fix round 6's rule): at a block's end the pairs take turns in the order of their
 //!   latest failure at the entry, the one that failed longest ago first: the first waits one
 //!   first interval, the second two, and so on, a wait still running never shortened, a pair set
@@ -227,24 +231,35 @@ struct EntryPair {
     ladder_until_unix_ms: u64,
     /// E5: its failures at the entry in a row with no run let in on the instance since the first.
     series: EntrySeries,
+    /// SETASIDE-KEEP fix round 1 (the coordinator's correction of K3 (b)): the scheduled runs the
+    /// instance had let in (`entered`) when the pair was last released, kept until one of its
+    /// failures comes after the instance let another in since; `None` for a pair never released
+    /// and once such a failure came. While it is kept no failure sets the pair aside
+    /// ([`EntryBlocks::pair_failed`]).
+    entered_at_release: Option<u64>,
 }
 
 impl EntryPair {
     /// SETASIDE-KEEP: what may have changed under the pair (its task's binding, its game's
-    /// packages) releases it: its count in a row and its wait end, its wait for the ladder and its
-    /// being set aside too, so it may be dispatched at once; its own recovery is no longer kept for
-    /// a block (E2 (b)) and its series ends (E5; nor does it say anything of the instance for E2
-    /// (a) until it fails again), as when the pair was cleared. Its evidence stays: its packages,
-    /// its window, the scheduled runs let in it saw and the failures against it, so its next
-    /// failure with the same packages in the same window counts on ([`EntryBlocks::pair_failed`]).
-    fn release(&mut self) {
+    /// packages) releases it: its count in a row and its wait end and it is set aside no more, so
+    /// it may be dispatched again; its own recovery is no longer kept for a block (E2 (b)) and its
+    /// series ends (E5; nor does it say anything of the instance for E2 (a) until it fails again),
+    /// as when the pair was cleared. Its evidence stays: its packages, its window, the scheduled
+    /// runs let in it saw and the failures against it, so its next failure with the same packages
+    /// in the same window counts on ([`EntryBlocks::pair_failed`]). Fix round 1 (the coordinator's
+    /// correction of K3): its wait for the cool-down window its latest failure met the ladder in
+    /// stays (E3: that window is the instance's state, not the binding's evidence), so the run
+    /// after the release comes once the instance can take it; and `entered`, the scheduled runs
+    /// the instance has let in now, is kept as `entered_at_release`: the pair is set aside again
+    /// only by a failure after the instance let another one in since.
+    fn release(&mut self, entered: u64) {
         self.in_a_row = 0;
         self.interval_ms = 0;
         self.until_unix_ms = 0;
         self.set_aside = false;
         self.own = None;
-        self.ladder_until_unix_ms = 0;
         self.series = EntrySeries::NONE;
+        self.entered_at_release = Some(entered);
     }
 }
 
@@ -647,14 +662,15 @@ impl EntryBlocks {
 
     /// SETASIDE-KEEP: a catalogue became active, or the scheduler workbench's check found a
     /// game's packages changed: each pair as `change` says of it (its instance and task), kept as
-    /// it is, released with its evidence ([`EntryPair::release`]) or gone. Blocks and stretches
-    /// stay.
+    /// it is, released with its evidence ([`EntryPair::release`], with the scheduled runs its
+    /// instance has let in now) or gone. Blocks and stretches stay.
     fn change_pairs(&mut self, change: &dyn Fn(InstanceId, &str) -> PairChange) {
+        let entered = &self.entered;
         self.pairs.retain(|(instance_id, task_id), pair| {
             match change(*instance_id, task_id.as_str()) {
                 PairChange::Kept => true,
                 PairChange::Released => {
-                    pair.release();
+                    pair.release(count(entered, *instance_id));
                     true
                 }
                 PairChange::Gone => false,
@@ -670,7 +686,12 @@ impl EntryBlocks {
     /// `config`'s interval for its count in a row from the end of the block this failure sets and
     /// of any later block of the instance ([`EntryBlocks::end`]; from this settlement until a
     /// block ends), and is set aside until the window's end once the count against it reaches
-    /// `threshold` (never without a known window).
+    /// `threshold` (never without a known window). SETASIDE-KEEP fix round 1 (the coordinator's
+    /// correction of K3 (b)): a pair released since ([`EntryPair::release`]) is set aside again
+    /// only by a failure after the instance let another scheduled run in since its release
+    /// (`entered` above `entered_at_release`); until then its failures wait as any other in a row,
+    /// the release's count carried on, and the first that comes after such a run drops it (the
+    /// pair is then as one never released). A failure that starts the counts afresh carries none.
     /// Returns the pair when this failure set it aside, which a person is told of.
     fn pair_failed(
         &mut self,
@@ -688,19 +709,24 @@ impl EntryBlocks {
             .map(|identity| identity.packages())
             .unwrap_or_default();
         let entered = count(&self.entered, key.0);
-        let (in_a_row, against, was_set_aside) = self
+        let (in_a_row, against, was_set_aside, entered_at_release) = self
             .pairs
             .get(&key)
             .filter(|pair| pair.packages == packages && pair.window_end == window_end)
-            .map_or((1, 0, false), |pair| {
+            .map_or((1, 0, false, None), |pair| {
                 (
                     pair.in_a_row.saturating_add(1),
                     pair.against
                         .saturating_add(u32::from(entered > pair.entered)),
                     pair.set_aside,
+                    pair.entered_at_release,
                 )
             });
-        let set_aside = window_end > 0 && against >= u32::from(threshold);
+        // SETASIDE-KEEP fix round 1 (the coordinator's correction of K3 (b)): a released pair's
+        // evidence only brings it one failure short of being set aside; that failure has to come
+        // after the instance let another scheduled run in since the release.
+        let let_in_since_release = entered_at_release.is_none_or(|at| entered > at);
+        let set_aside = window_end > 0 && against >= u32::from(threshold) && let_in_since_release;
         let interval_ms = pair_interval_ms(config, in_a_row);
         // The owner's ruling of 12-08 (E5): the series goes on while no run was let in on the
         // instance since its first failure, whatever its packages and window; else (or after a
@@ -738,6 +764,7 @@ impl EntryBlocks {
             own: None,
             ladder_until_unix_ms: 0,
             series,
+            entered_at_release: entered_at_release.filter(|_| !let_in_since_release),
         };
         self.pairs.insert(key, pair.clone());
         (set_aside && !was_set_aside).then_some(pair)
@@ -2539,6 +2566,7 @@ impl HostShared {
                     failures: in_a_row,
                     told: false,
                 },
+                entered_at_release: None,
             },
         );
         Ok(())

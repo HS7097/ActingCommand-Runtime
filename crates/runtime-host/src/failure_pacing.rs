@@ -44,11 +44,15 @@
 //! - **Released, not forgotten** (SETASIDE-KEEP). A catalogue's activation releases a pair whose
 //!   task it binds otherwise than the catalogue before it did, and the scheduler workbench's check
 //!   releases each pair of an instance whose game's packages it found changed; a pair either cannot
-//!   tell apart is released too ([`PairChange`]). Released, the pair waits for nothing and is set
+//!   tell apart is released too ([`PairChange`]). Released, the pair's wait ends and it is set
 //!   aside no more, but what it saw stays: its window, its packages, its failures in a row and those
-//!   against it. Its next failure with the same packages in the same window goes on from there (set
-//!   aside again at once, and said again, when the count against it is at its threshold already);
-//!   with other packages it is a first.
+//!   against it. Its next failure with the same packages in the same window goes on from there;
+//!   with other packages it is a first. Fix round 1 (the coordinator's correction of K3): the
+//!   release leaves its wait for the ladder (below), the instance's state; and a released pair is
+//!   set aside again (and said again), the count against it at its threshold, only by a failure
+//!   after another scheduled run succeeded on its instance since the release
+//!   (`FailurePair::succeeded_at_release`); before that its failures wait as its count in a row
+//!   says.
 //! - **A failure that met the recovery ladder** (#503 LADDER-HOLD). A counted failure whose lease
 //!   end started a ladder, or had it suppressed by the instance's cool-down window, keeps the pair
 //!   off its instance until that window ends (`FailurePair::ladder_until_unix_ms`), the first
@@ -182,6 +186,12 @@ pub(crate) struct FailurePair {
     /// or was suppressed by, before which it is not dispatched on its instance (`0`: none, or its
     /// wait for the ladder has ended, fix round 2).
     pub(crate) ladder_until_unix_ms: u64,
+    /// SETASIDE-KEEP fix round 1 (the coordinator's correction of K3 (b)): the scheduled runs that
+    /// had succeeded on its instance when the pair was last released, kept until one of its
+    /// failures comes after another succeeded there since; `None` for a pair never released and
+    /// once such a failure came. While it is kept no failure sets the pair aside
+    /// ([`FailurePairs::settle`]).
+    pub(crate) succeeded_at_release: Option<u64>,
 }
 
 impl FailurePair {
@@ -192,13 +202,17 @@ impl FailurePair {
     }
 
     /// SETASIDE-KEEP: what may have changed under the pair (its task's binding, its game's
-    /// packages) releases it: its wait, its wait for the ladder and its being set aside end, so it
-    /// may be dispatched at once; its evidence stays (its window, its packages, its failures in a
-    /// row, the successes it saw and the failures against it).
-    fn release(&mut self) {
+    /// packages) releases it: its wait ends and it is set aside no more; its evidence stays (its
+    /// window, its packages, its failures in a row, the successes it saw and the failures against
+    /// it). Fix round 1 (the coordinator's correction of K3): its wait for the ladder stays (the
+    /// cool-down window is the instance's state, not the binding's evidence), so the run after
+    /// the release comes once the instance can take it; and `succeeded`, the scheduled runs that
+    /// have succeeded on its instance now, is kept as `succeeded_at_release`: the pair is set aside
+    /// again only by a failure after another run succeeded there since.
+    fn release(&mut self, succeeded: u64) {
         self.until_unix_ms = 0;
-        self.ladder_until_unix_ms = 0;
         self.set_aside = false;
+        self.succeeded_at_release = Some(succeeded);
     }
 }
 
@@ -329,10 +343,17 @@ impl FailurePairs {
                         pair.set_aside,
                     )
                 });
+                // SETASIDE-KEEP fix round 1 (the coordinator's correction of K3 (b)): a released
+                // pair is set aside again only by a failure after another scheduled run succeeded
+                // on its instance since the release; until then it waits as its count in a row
+                // says, the release's count carried on.
+                let succeeded_at_release = previous.and_then(|pair| pair.succeeded_at_release);
+                let succeeded_since_release = succeeded_at_release.is_none_or(|at| succeeded > at);
                 let set_aside = !after_end
                     && rule.window_end > 0
                     && against > 0
-                    && against >= u32::from(rule.threshold);
+                    && against >= u32::from(rule.threshold)
+                    && succeeded_since_release;
                 let until_unix_ms = if in_a_row > 1 {
                     observed_at_unix_ms
                         .saturating_add(config.interval_ms(in_a_row.saturating_sub(1)))
@@ -355,6 +376,7 @@ impl FailurePairs {
                     // alone, none unless its lease end met the ladder ([`Self::hold_for_ladder`]);
                     // an earlier failure's is not carried on.
                     ladder_until_unix_ms: 0,
+                    succeeded_at_release: succeeded_at_release.filter(|_| !succeeded_since_release),
                 };
                 let record = if after_end {
                     None
@@ -423,13 +445,15 @@ impl FailurePairs {
 
     /// SETASIDE-KEEP: a catalogue became active, or the scheduler workbench's check found a
     /// game's packages changed: each pair as `change` says of it (its instance and task), kept,
-    /// released with its evidence ([`FailurePair::release`]) or gone.
+    /// released with its evidence ([`FailurePair::release`], with the scheduled runs that have
+    /// succeeded on its instance now) or gone.
     pub(crate) fn change(&mut self, change: &dyn Fn(InstanceId, &str) -> PairChange) {
+        let succeeded = &self.succeeded;
         self.pairs.retain(|(instance_id, task_id), pair| {
             match change(*instance_id, task_id.as_str()) {
                 PairChange::Kept => true,
                 PairChange::Released => {
-                    pair.release();
+                    pair.release(succeeded.get(instance_id).copied().unwrap_or(0));
                     true
                 }
                 PairChange::Gone => false,

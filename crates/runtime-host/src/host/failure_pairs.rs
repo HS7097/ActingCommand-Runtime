@@ -276,6 +276,7 @@ impl HostShared {
                 threshold: if set_aside { 1 } else { u16::MAX },
                 set_aside,
                 ladder_until_unix_ms: 0,
+                succeeded_at_release: None,
             },
         );
         Ok(())

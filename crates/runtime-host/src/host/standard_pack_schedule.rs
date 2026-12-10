@@ -516,8 +516,8 @@ struct WorkbenchState {
     marks: BTreeMap<String, GameMarks>,
     /// Workflow #490 ENTRY-A fix round 6 (ruling 4): the marks of each game's packages as the
     /// check that last compared them for the entry pairs saw them ([`PairMarks`]), kept apart
-    /// from the composition's own, so a change frees the pairs at one check only, whether or
-    /// not a composition follows.
+    /// from the composition's own, so a change releases its game's pairs at one check only
+    /// (SETASIDE-KEEP), whether or not a composition follows.
     pair_marks: BTreeMap<String, PairMarks>,
     /// G-R2s: the packages each game root registered when the workbench last read it, each with
     /// its directory: whose declaration files the next check marks.
@@ -2085,10 +2085,11 @@ impl HostShared {
 
     /// #503 PLACE-R (register §1.569, rulings 1 and 2): after a check that found the files of a
     /// game in use's packages changed ([`PairMarks::changed_since`], the one comparison; the check
-    /// that frees the entry pairs), whether or not it activates a catalogue, what the Runtime keeps
-    /// in memory of those files beside this workbench's own reads is what the files say: the remedy
-    /// table (each remedy, each provider's capabilities and parameters with their options and
-    /// default, the store update tasks, each task's package) is built again by the next evaluation,
+    /// that releases that game's pairs, SETASIDE-KEEP), whether or not it activates a catalogue,
+    /// what the Runtime keeps in memory of those files beside this workbench's own reads is what
+    /// the files say: the remedy table (each remedy, each provider's capabilities and parameters
+    /// with their options and default, the store update tasks, each task's package) is built
+    /// again by the next evaluation,
     /// and no reader takes the old one for the table in force meanwhile; the recognition
     /// maintenance packages' marks are read again now ([`Self::reread_fact_refresh_bindings`]).
     /// The runs in flight keep what they were admitted with.

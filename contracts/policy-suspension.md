@@ -515,13 +515,24 @@ status member holds them.
   the scheduler workbench's check that finds a game in use's packages changed releases the pairs
   of the instances bound to that game (a composition gives a game's rules to its own instances
   alone) and keeps those of the other games. A pair whose binding before, or whose instance's
-  game, cannot be told is released. A released pair waits for nothing and is set aside no more:
-  its count in a row is none, its series ends (*A pair failing alone*; nor does it count for
-  another task's failure in (a) of *One failure holds its pair* until it fails again), and it may
-  be dispatched at once. What it saw stays: its packages, its window, the scheduled runs let in it
-  saw and the failures against it. So its next failure at the entry with the same packages in the
-  same window counts on, and one whose count against it is at the threshold already sets it aside
-  again at once and tells a person again; with other packages it counts from one, as above. A
+  game, cannot be told is released. A released pair's wait ends and it is set aside no more: its
+  count in a row is none, its series ends (*A pair failing alone*; nor does it count for another
+  task's failure in (a) of *One failure holds its pair* until it fails again), and it may be
+  dispatched again, but not before the cool-down window its latest failure met the ladder in has
+  ended (SETASIDE-KEEP fix round 1, the coordinator's correction: that wait, E3 above, is the
+  instance's state, not the pair's evidence, so a release leaves it; a package placed while the
+  instance is still in that window, its suppressed recovery not run yet, is tried once the
+  instance can take it). What it saw stays: its packages, its window, the scheduled runs let in
+  it saw and the failures against it. So its next failure at the entry with the same packages in
+  the same window counts on; with other packages it counts from one, as above. Fix round 1: a
+  released pair is set aside again (and a person told again), the count against it at the
+  threshold, only by a failure that comes after the instance let another scheduled run in since
+  the release; its failures before that wait as any other in a row (the first from the first
+  interval), what counts against it going on as above. The identity a pair compares names its
+  main package and its declared prerequisite and return-home layers, not a navigation layer nor
+  the game root's recognition files, so a mend there leaves its packages the same: what it kept
+  brings it one failure short of being set aside, never to a set-aside while nothing else could
+  get in on the instance. A pair that is truly broken fails once more after each release. A
   restart still starts every pair from nothing. Fix round 6 (ruling 4): the check compares, per
   game in use, the length
   and modification time of `bundle.json` (the root's index of its packs: it holds each pack's file
@@ -539,7 +550,10 @@ status member holds them.
   hand to a package's other files (a task file, a
   template) that leaves those two files as they were, a change of `tables/`, `loading/`,
   `notices/` or the root's other files, and in configured mode (no workbench) anything but a
-  catalogue's activation. #503 PLACE-R (since 0.12.107, register §1.569): the same check, at the
+  catalogue's activation. So in configured mode a package mended in place and a catalogue then
+  activated that binds the task as before release nothing (the bindings are compared, not the
+  packages): bind the task anew, or restart the Runtime. #503 PLACE-R (since 0.12.107, register
+  §1.569): the same check, at the
   same change of any game in use, has the rest of what the Runtime keeps in memory of the
   packages' files read again, whether or not it activates a catalogue: the remedy table at the
   next evaluation
@@ -1023,12 +1037,16 @@ immediate as before (R22): only a pair that has just failed again waits.
   pairs as they release of ENTRY-A ("A pair that keeps failing at its entry", *Released, its
   evidence kept*): those whose task the catalogue binds otherwise than the one before it, those of
   the instances of the changed game, and those either cannot tell apart; every other pair stays as
-  it is, set aside if it was. A released pair waits for nothing (its wait for the ladder included)
-  and is set aside no more; its window, its packages, its failures in a row, the successes it saw
-  and the failures against it stay, so its next failure with the same packages in the same window
-  goes on from there: one whose count against it is at the threshold already is set aside again
-  at once and a person is told again. Nothing else releases it: a file the check does not compare,
-  mended in place, releases nothing until one of these or one of its ends.
+  it is, set aside if it was. A released pair's wait ends and it is set aside no more, but its
+  wait for the ladder (*A failure that met the recovery ladder* above) stays (SETASIDE-KEEP fix
+  round 1, the coordinator's correction: the cool-down window is the instance's state, not the
+  pair's evidence). Its window, its packages, its failures in a row, the successes it saw and the
+  failures against it stay, so its next failure with the same packages in the same window goes on
+  from there. Fix round 1: it is set aside again (and a person told again), the count against it
+  at the threshold, only by a failure after another scheduled run succeeded on the instance since
+  the release; its failures before that wait as its count in a row says, what counts against it
+  going on as above. Nothing else releases it: a file the check does not compare, mended in place,
+  releases nothing until one of these or one of its ends.
 - *Where in the order.* Position 4b of the order of the deferrals
   ([scheduling-blackout.md](scheduling-blackout.md)), right after ENTRY-A's pair waits: on an
   instance that is not blocked, a candidate ENTRY-A's pair gate does not hold is asked this one.

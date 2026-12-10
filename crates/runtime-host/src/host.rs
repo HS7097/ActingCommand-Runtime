@@ -5740,7 +5740,9 @@ impl RuntimeHost {
 
     /// SETASIDE-KEEP: every pair of `instance_alias` whose latest scheduled run failed at its entry
     /// is released, as a catalogue that binds its task anew or a changed package of its game
-    /// releases it: its wait and its being set aside end, its evidence stays.
+    /// releases it: its wait (fix round 1: but for the cool-down window its latest failure met the
+    /// ladder in) and its being set aside end, its evidence stays, and it is set aside again only
+    /// by a failure after the instance let another scheduled run in since.
     #[cfg(test)]
     pub(crate) fn release_entry_pairs_for_test(
         &self,

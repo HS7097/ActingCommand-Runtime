@@ -1249,8 +1249,9 @@ What G-R2s wrote of the rule, its readers and the workbench's re-read, as it sta
   read while a marked file is known to have changed. Since G-R2x the re-read serves the warning and
   the variables' judgement; the composition it gives is the one of before, so it activates nothing
   new. **What the Runtime keeps beside the workbench** (#503 PLACE-R, since 0.12.107, register
-  §1.569). The check that finds a package of a game in use changed, by the comparison that frees
-  the entry pairs ([policy-suspension.md](policy-suspension.md), "A failure at the entry": the
+  §1.569). The check that finds a package of a game in use changed, by the comparison that
+  releases that game's entry pairs ([policy-suspension.md](policy-suspension.md), "A failure at
+  the entry": the
   marks of `bundle.json`, of the three recognition files and of each registered package's two
   declaration files, against those it kept at the check before), also has read again what the
   Runtime keeps in memory of those files outside the workbench's own reads, whether or not it
