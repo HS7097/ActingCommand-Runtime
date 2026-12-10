@@ -1667,6 +1667,21 @@ replay given the reported seed draws every point again. A decision or effect wit
 point serializes as before. A scan replay (`--select`, `--scan`) does not read `--seed`, and
 refuses it (`validation_failed`, `argument_problem` `conflicting`).
 
+REPLAY-BIND: `package dry-run` and a whole `replay` bind every frame they capture, as a Runtime
+binds the frame it committed, so a select over a scan writes its decision record (each coverage
+viewport and the confirmation frame name their frame) and goes on to its tap. A run's `n`-th
+capture, a repeated confirmation frame included, is the frame `frame_` followed by sixteen zeros
+and `n` in sixteen hexadecimal digits: `n` is the dry run's `capture_count` and the replay's
+`frames_read` once that capture is counted, the `frame` of the replay's `readings` for it. No
+Runtime issues such an identity, the same input always answers the same ones, and they appear
+only in the command's own answer, neither command writing a ledger. As on a Runtime, a frame of
+another size than the first among one observation's samples is a changed geometry
+(`recognition_sample_geometry_changed`, `candidate_sample_page_or_geometry_changed`); the
+unbound frames of before were never compared so. The scan replay (`--select`, `--scan`) binds
+nothing and answers each viewport's `frame_id` null as before. A whole replay's refused end carries,
+beside its outcome, the kernel's detail text of the failure (`end.detail`), as the dry run's refused
+decision carries `detail`; it is absent when the failure gave none.
+
 `actinglab replay --package <path> --frames <directory> --select <operation> --scan <file>
 [--facts <file>]` (Workflow #308 SEL-L6b) replays the scan of the select step `<operation>`
 through the kernel's own scan path (`dry_run_scan`) instead of the whole package. The frames are

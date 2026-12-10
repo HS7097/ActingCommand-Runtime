@@ -42,6 +42,8 @@ use zip::{ZipWriter, write::FileOptions};
 
 // LINEAR-IDENTITY: a select step's own `expect_identity` in a step plan, on this gate's fixtures.
 mod linear_identity;
+// REPLAY-BIND: the dry run and the whole replay of this gate's card list package bind their frames.
+mod replay_bind;
 
 const LINEAR_INVALID: &str = ExecutionKernelCode::ContainedTaskLinearInvalid.as_str();
 const OPERATION_INVALID: &str = ExecutionKernelCode::ContainedTaskOperationInvalid.as_str();
