@@ -350,8 +350,13 @@ fn again_8_runs_whose_rounds_never_take_start_no_ladder_never_pause_and_are_pace
         "{row}"
     );
 
-    // Once its backoff has passed, the pair is dispatched by its own trigger, not by R22.
-    let second_at = b43_rerun_time(&first, &first_context).max(clock_now(&clock));
+    // Once its backoff has passed, the pair is dispatched by its own trigger, not by R22. The
+    // fixture's run is short on the manual clock, and an evaluation inside the policy cadence's
+    // cool-down (a second) after the first one is deferred and decides nothing: the second comes a
+    // cool-down and a half after the first.
+    let second_at = b43_rerun_time(&first, &first_context)
+        .max(clock_now(&clock))
+        .max(POLICY_NOW_UNIX_MS + 1_500);
     let (second_context, second_error, second_chain) =
         failed_run(&host, &clock, &request, (second_at, 8));
     assert!(!rerun_at_once(&second_chain), "{second_chain:#?}");
