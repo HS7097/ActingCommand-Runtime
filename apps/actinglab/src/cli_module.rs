@@ -464,6 +464,11 @@ pub(crate) fn answered(
         );
         return (refused, None);
     };
+    // #517 LOOK: `frame` with `look` is served by actinglab's own code, which makes the image
+    // (`crate::look::frame`); the core rows' code takes `frame` without it.
+    if crate::look::frame_asked(&operation.name, &call.params) {
+        return (crate::look::frame(&call.params), None);
+    }
     if core_ops::serves(operation) {
         return (core_ops::answer(operation, &call.params), None);
     }

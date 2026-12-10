@@ -218,12 +218,17 @@ mod gate_479_f3b;
 // device, each point inside the device box of its box.
 #[cfg(test)]
 mod gate_392_nearest;
+// #517 LOOK: a plain press's screen after it, or one frame, taken until still by the recording's
+// own loop, with no recording.
+#[cfg(test)]
+mod gate_517_look;
 mod lab_run;
 mod lab_run_api;
 // Workflow #392 DA-L0: the layout probe, where each template mark of a page went on a saved frame
 // of the base's ratio or wider.
 mod layout_probe;
 mod ledger_port;
+mod look;
 mod maa_task_graph;
 mod ocr;
 mod package_api;
@@ -273,6 +278,8 @@ pub use layout_probe::{
     PageProbe, PageShare, ProbeBase, ProbeFactor, ProbePlaces, ProbeRect, ProbeSize, ProbeSummary,
 };
 pub use ledger_port::*;
+// #517 LOOK: the look's loop and what it took.
+pub use look::{LookTaken, look_after, look_warnings};
 pub use maa_task_graph::{
     MaaFact, MaaFactOrigin, MaaFactSource, MaaFactValue, MaaTaskFacts, MaaTaskGraph,
     MaaTaskGraphStats, compile_maa_task_graph,

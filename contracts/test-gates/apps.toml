@@ -3729,3 +3729,22 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_place_unpause::pu_m1_only_a_placement_owing_its_release_lets_the_runtime_start",
 ]
 incident = ["LAB-GAPS C3"]
+
+# #517 LOOK (contracts/lab-two-entries.md §9.3, "A look"; apps/actinglab-mcp/MANUAL.md §6.1): tap, swipe and long-tap with look (never with record or a dry run: conflicting) take after_ms, interval_ms, still_ms, still_max_ms and look_edge, each checked before anything is sent (range, wrong_type, look_edge without look look_only); a press that was not sent takes no look; the image is a JPEG of long edge look_edge, encoded once more at half its edge over its bound (halved), and the look folder keeps the newest 200 files the look wrote, no other file touched; every capture of a look releases its frame's Lab pin through the Runtime (a sealed Runtime host: three captures, three pins recorded, three released). The MCP server attaches the image beside the line as one image block (image/jpeg, base64), never in the text, the structuredContent or an exported answer; an image over --look-image-max-bytes (default 204800, 16384 to 16777216) or unreadable is not attached, mcp_look_image_not_attached with the path kept.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_look::look_517_look_and_record_together_are_refused",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_look::look_517_the_four_flags_are_the_looks_with_look",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_look::look_517_the_looks_values_are_checked_before_anything",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_look::look_517_a_press_that_was_not_sent_takes_no_look",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_look::look_517_an_image_over_its_bound_is_encoded_once_more_at_half_its_edge",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_look::look_517_the_look_folder_keeps_the_newest_200",
+    "actingcommand-actinglab::bin:actinglab::runtime_capture_backend::tests::look_517_every_capture_of_a_look_releases_its_lab_pin",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_517_look::look_517_base64_is_rfc_4648",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_517_look::look_517_one_image_block_beside_the_line_and_never_in_it",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_517_look::look_517_an_exported_answer_holds_no_image_bytes",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_517_look::look_517_an_image_over_its_bound_is_not_attached_and_warned",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_517_look::look_517_the_image_bound_is_a_start_option",
+]
+incident = ["517-LOOK"]

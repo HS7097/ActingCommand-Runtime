@@ -341,6 +341,8 @@ fn lw1_a_finished_runs_answer_fits_with_its_state_outcome_and_the_rest() {
         let ended = Finished {
             line: run_start_line(400, ocr_bytes),
             is_error: false,
+            // #517 LOOK (adapted: a run's line carries no look's image).
+            image: None,
         };
         assert!(
             calls::sent(&ended, ERA).is_err(),

@@ -45,6 +45,24 @@
       "description": "actinglab-mcp serves the call as a job (Workflow #434 LAB-5G3), and the job goes on: the line's handle names it and job_phase says where it is (running, or submitting for a run). It answers a call not done within the server's call budget, ac_run_start at once (its handle is the run's Runtime request id) and ac_run_show of a job that still runs.",
       "common_causes": "The operation takes longer than the call budget (the start option --call-budget, 25 seconds by default): a drain, an emulator control, a stop and reset, a wait, a large read; or the call was ac_run_start, which answers before the run's receipt.",
       "handling": "Follow the handle with ac_run_show (id the handle, wait_s up to the call budget) until it answers the job's line; do not send the call again. A handle other than a run's lives only as long as this server process (then handle_unknown); a run's is read from the Runtime by any process."
+    },
+    "mcp_look_image_not_attached": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actinglab-mcp",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "path": "required",
+        "limit_bytes": "required",
+        "actual_bytes": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.151",
+      "description": "A call of ac_tap, ac_swipe, ac_long_tap or ac_frame with look answered its look, but actinglab-mcp did not attach its image to the answer: the JPEG at path takes more than limit_bytes (actual_bytes), the bound of the start option --look-image-max-bytes, even after it was encoded once more at half its long edge, or it could not be read (the read's failure is the cause). The press, the capture and the rest of the answer stand; look.path still names the file.",
+      "common_causes": "A busy screen whose JPEG is large even at half its long edge, under a small --look-image-max-bytes; or the file was removed or locked between the child's answer and the read.",
+      "handling": "Read the image from look.path, or call again with a smaller look_edge; a person may raise --look-image-max-bytes in the MCP client's registration of actinglab-mcp."
     }
   }
 }

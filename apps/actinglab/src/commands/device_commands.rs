@@ -550,18 +550,23 @@ pub(crate) enum DirectTouchCommand {
 /// arguments: #463 S1-1, `--record` (the press is a step of the instance's recording) and its wait
 /// before the screen after the press, `--after-ms <ms>`; #463 S1-2, how the screen after it is
 /// captured until it is still, `--interval-ms <ms>`, `--still-ms <ms>` and `--still-max-ms <ms>`
-/// (the four with `--record` only, `record_flag_gate`).
-pub(crate) const DIRECT_TOUCH_FLAGS: [&str; 5] = [
+/// (the four with `--record` only, `record_flag_gate`). #517 LOOK: `--look` (the screen after the
+/// plain press, taken until still and answered with a small JPEG, `crate::look`) and its image's
+/// long edge `--look-edge`; with `--look` the four take the screen after it too, never with
+/// `--record`.
+pub(crate) const DIRECT_TOUCH_FLAGS: [&str; 7] = [
     "--record",
     "--after-ms",
     "--interval-ms",
     "--still-ms",
     "--still-max-ms",
+    "--look",
+    "--look-edge",
 ];
 
 /// #463 S1-1: of [`DIRECT_TOUCH_FLAGS`], those that take no value, as the command line of `tap`,
-/// `swipe` and `long-tap` is parsed (`FlagArgs::parse_switches`).
-pub(crate) const DIRECT_TOUCH_SWITCHES: [&str; 1] = ["--record"];
+/// `swipe` and `long-tap` is parsed (`FlagArgs::parse_switches`). #517 LOOK: and `--look`.
+pub(crate) const DIRECT_TOUCH_SWITCHES: [&str; 2] = ["--record", "--look"];
 
 impl DirectTouchCommand {
     pub(crate) fn parse(command: &str, flags: &FlagArgs) -> CliOutcome<Self> {
@@ -736,7 +741,19 @@ pub(crate) fn run_direct_touch(
         ))
     })()
     .map_err(input_not_submitted)?;
+    // #517 LOOK: the look's flags, checked before anything is pressed (`--look` with `--record`
+    // is `record_flag_gate`'s refusal, before this).
+    let look = crate::look::LookRequest::of_press(&flags).map_err(input_not_submitted)?;
     if global.dry_run {
+        // #517 LOOK: a dry run sends no press, so there is no screen after it to take.
+        if look.is_some() {
+            return Err(input_not_submitted(
+                CliError::usage(
+                    "--look takes the screen after a press that was sent; a dry run sends none",
+                )
+                .with_details(json!({"argument": "look", "reason": "conflicting"})),
+            ));
+        }
         let instance = resolve_instance_id(global, &config).map_err(input_not_submitted)?;
         return Ok(crate::dry_run_gate::input_preview(
             &instance,
@@ -747,13 +764,21 @@ pub(crate) fn run_direct_touch(
     if flags.bool("--record") {
         return run_recorded_touch(global, &config, &flags, &command);
     }
-    send_direct_touch_command(
+    let pressed = send_direct_touch_command(
         global,
         &config,
         PlainPress::Touch(&command),
         "direct_trusted_manual",
         "not_required_for_manual_control",
-    )
+    );
+    // #517 LOOK: the screen after a press that was sent; a press that was not is answered as it
+    // is, nothing captured.
+    match look {
+        None => pressed,
+        Some(look) => crate::look::after_press(pressed, || {
+            crate::look::look_after_press(global, &config, &look)
+        }),
+    }
 }
 
 /// Workflow #463 KB-1 (register §1.447; the coordinator's ruling 2 of 11-16): what

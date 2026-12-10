@@ -5483,3 +5483,16 @@ tests = [
     "actingcommand-lab::lib::gate_463_s29a::b2_a_scrolling_select_whose_variable_a_rule_gives_is_tried_at_the_pressed_name",
 ]
 incident = ["LAB-SELECT-B"]
+
+# #517 LOOK (contracts/lab-two-entries.md §9.3, "A look"; the Lab and the MCP server alone, every request, record and interface revision of the Runtime unchanged): the screen after a plain press, or one frame, taken until still by the recording's own after loop with no recording lock and no session (look_after, on a fake Runtime and clock): from its second frame unchanged it is still at the fourth capture, waited 700 ms (after 100, interval 200, still 300); never still, exactly 1 + 3000 / 200 captures and after_not_still; without still_ms one capture untested; a capture failing midway keeps the last taken, unfinished; a bound out of range refused before anything. The recording and the look take the same loop: on the same captures the recorded press and the look take the same waits and captures and answer the same record, last screen and warnings (s12 equivalence), every S1-2 gate of the recording passing unchanged.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_517_look::look_517_a_screen_still_from_its_second_frame_is_still",
+    "actingcommand-lab::lib::gate_517_look::look_517_a_screen_that_never_settles_is_taken_to_the_bound_and_warned",
+    "actingcommand-lab::lib::gate_517_look::look_517_without_still_ms_one_capture_is_taken_untested",
+    "actingcommand-lab::lib::gate_517_look::look_517_a_capture_that_fails_midway_keeps_the_last_taken",
+    "actingcommand-lab::lib::gate_517_look::look_517_a_bound_out_of_range_is_refused_before_anything",
+    "actingcommand-lab::lib::gate_463_s12::s12_look_takes_the_recordings_after_loop",
+]
+incident = ["517-LOOK"]

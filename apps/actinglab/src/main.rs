@@ -200,6 +200,8 @@ mod layout_cli;
 // Workflow #503 LIST-A3: `package list-check`, the offline check of a list reading over saved
 // frames.
 mod list_check_cli;
+// #517 LOOK: a press and the screen after it, or one frame, with a small JPEG of the screen.
+mod look;
 mod maa_task_graph;
 mod monitor_stream;
 mod offline_ocr;
@@ -726,6 +728,24 @@ const PRESS_COMMANDS: [&str; 3] = ["tap", "swipe", "long-tap"];
 /// them. FlagArgs accepts unknown flags, so without this gate they would be silently ignored.
 fn record_flag_gate(invocation: &Invocation) -> CliOutcome<()> {
     let args = &invocation.args;
+    // #517 LOOK: `tap`, `swipe` and `long-tap` take the four with `--look` too, for the screen
+    // after a plain press; `--look` and `--record` together are refused, before anything else.
+    let press = matches!(
+        invocation.command.as_slice(),
+        [cmd] if PRESS_COMMANDS.contains(&cmd.as_str())
+    );
+    let look = press && args.iter().any(|arg| arg == look::LOOK);
+    if look && args.iter().any(|arg| arg == "--record") {
+        return Err(CliError::usage(format!(
+            "{} and --record are not given together: a recorded press keeps its screens in the \
+             recording, a look answers its screen after the press",
+            look::LOOK
+        ))
+        .with_details(serde_json::json!({
+            "argument": "look",
+            "reason": "conflicting"
+        })));
+    }
     if !args.iter().any(|arg| arg == "--record") {
         // #412 Lab B-3 S2 (design §1.2): with `--operation`, `do` refuses `--tap-rect` itself,
         // naming it as `conflicting`, so this gate leaves that line to it. #463 L1: so are the
@@ -739,10 +759,10 @@ fn record_flag_gate(invocation: &Invocation) -> CliOutcome<()> {
                 "{flag} is accepted only with do --capture --record"
             )));
         }
-        let press = matches!(
-            invocation.command.as_slice(),
-            [cmd] if PRESS_COMMANDS.contains(&cmd.as_str())
-        );
+        // #517 LOOK: with `--look` the four are the look's (`look::LookRequest::of_press`).
+        if look {
+            return Ok(());
+        }
         // The train of stage one: `session app` (and `session instance app`) take the four with
         // `--record` too (#463 S1-3), and the refusal names that command.
         let application = match invocation.command.as_slice() {
@@ -758,17 +778,19 @@ fn record_flag_gate(invocation: &Invocation) -> CliOutcome<()> {
             .find(|flag| args.iter().any(|arg| arg == **flag))
         {
             let commands = if application {
-                "session app <launch|restart|stop|force-stop>"
+                "session app <launch|restart|stop|force-stop> --record"
             } else {
-                "tap, swipe or long-tap"
+                // #517 LOOK: or with `--look`, which takes the screen after a plain press.
+                "tap, swipe or long-tap --record or --look"
             };
-            return Err(CliError::usage(format!(
-                "{flag} is accepted only with {commands} --record"
-            ))
-            .with_details(serde_json::json!({
-                "argument": flag.trim_start_matches("--").replace('-', "_"),
-                "reason": "record_only"
-            })));
+            return Err(
+                CliError::usage(format!("{flag} is accepted only with {commands}")).with_details(
+                    serde_json::json!({
+                        "argument": flag.trim_start_matches("--").replace('-', "_"),
+                        "reason": "record_only"
+                    }),
+                ),
+            );
         }
         return Ok(());
     }

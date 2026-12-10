@@ -2,8 +2,8 @@
 
 use actingcommand_artifact_store::read_projected_verified;
 use actingcommand_contract::{
-    CaptureSequenceSpec, InputFrameReference, ReadonlyObservation, RuntimeCaptureBackend,
-    RuntimeResult,
+    CaptureSequenceSpec, EventType, InputFrameReference, LabPinReleaseTarget, ProjectedEvent,
+    ReadonlyObservation, RuntimeCaptureBackend, RuntimeResult, TerminalEvent,
 };
 use actingcommand_device::{
     CaptureBackend, CaptureBackendAttempt, CaptureBackendChoice, CaptureBackendName, DeviceError,
@@ -79,6 +79,88 @@ pub(super) fn capture_runtime_observation(
     let observation = readonly_observation(&client, &endpoint.instance_alias)?;
     let frame = frame_from_observation(&endpoint.state_root, &observation)?;
     Ok((frame, input_frame_reference(&observation)))
+}
+
+/// #517 LOOK: one capture of a look (`crate::look`): its verified frame, the reference of the
+/// frame the Runtime committed for it, the frame as `frame` answers it (`observe_export`'s
+/// `ObservedFrame`, `None` when no record of the observation carries its frame), and whether its
+/// Lab pin was released ([`release_lab_pin`]; why not, else).
+pub(super) struct LookedFrame {
+    pub(super) frame: Frame,
+    pub(super) input_frame: Option<InputFrameReference>,
+    pub(super) observed: Option<serde_json::Value>,
+    pub(super) released: Result<(), String>,
+}
+
+/// #517 LOOK: one read-only observation through the resident Runtime, as
+/// [`capture_runtime_observation`] takes it (`ObserveReadonly`), its frame read back verified, and
+/// then that frame's Lab pin released on the same connection ([`release_lab_pin`]), so that a
+/// look's frames take the ordinary retention of frames instead of staying kept for a person to
+/// delete. A capture that fails is the device's error; a pin that could not be released is only
+/// said ([`LookedFrame::released`]), the frame stands.
+pub(super) fn capture_runtime_look(endpoint: &RuntimeCaptureEndpoint) -> DeviceResult<LookedFrame> {
+    let client = RuntimeClient::connect(crate::lab_client_config(&endpoint.state_root))
+        .map_err(|error| DeviceError::fatal(error.to_string()))?;
+    let flow = client
+        .observe_readonly(&endpoint.instance_alias)
+        .map_err(|error| DeviceError::fatal(error.to_string()))?;
+    let Some(RuntimeResult::ReadonlyObservationCompleted { observation }) = flow.receipt().result()
+    else {
+        return Err(DeviceError::fatal(
+            "Runtime returned an invalid read-only observation receipt",
+        ));
+    };
+    let frame = frame_from_observation(&endpoint.state_root, observation)?;
+    let observed = actingcommand_lab_ops::observe_export::ObservedFrame::of(&flow)
+        .map(|frame| frame.answer(serde_json::Value::Null));
+    let released = release_lab_pin(&client, observation, flow.events());
+    Ok(LookedFrame {
+        frame,
+        input_frame: input_frame_reference(observation),
+        observed,
+        released,
+    })
+}
+
+/// #517 LOOK: releases the Lab pin of the frame `observation` carries, through a debug session of
+/// `client` (`ReleaseLabPin`, as `lab unpin` sends it): the pin is the record `events` (the
+/// observation's records, which its correlation names) holds as `artifact.pin_recorded` of that
+/// frame, one exactly; its artifact is the observation's. Why it was not released, else: no such
+/// record or more than one, or the Runtime's refusal.
+pub(super) fn release_lab_pin(
+    client: &RuntimeClient,
+    observation: &ReadonlyObservation,
+    events: &[ProjectedEvent],
+) -> Result<(), String> {
+    let artifact = observation.artifact();
+    let Some(frame_id) = artifact.frame_id() else {
+        return Err("the observation names no frame, so no pin of it is known".to_owned());
+    };
+    let pins = events
+        .iter()
+        .filter(|event| {
+            event.event_type == EventType::ArtifactPinRecorded
+                && event.links.frame_id() == Some(frame_id)
+        })
+        .collect::<Vec<_>>();
+    let [pin] = pins.as_slice() else {
+        return Err(format!(
+            "the observation's records hold {} pins of its frame, not one",
+            pins.len()
+        ));
+    };
+    let target = LabPinReleaseTarget {
+        artifact_id: artifact.artifact_id,
+        pin: TerminalEvent {
+            sequence: pin.sequence,
+            event_id: pin.event_id,
+        },
+    };
+    client
+        .begin_debug_session()
+        .and_then(|session| session.release_lab_pin(target))
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 /// Workflow #434 LW-1 fix round 1 (register §1.435): the request [`capture_runtime_observation`]
@@ -482,6 +564,64 @@ mod tests {
                 .iter()
                 .all(|frame| frame.backend_name == CaptureBackendName::NemuIpc)
         );
+        host.close().expect("close Runtime host");
+    }
+
+    /// #517 LOOK (test 8 of the ruling): every capture a look takes releases its frame's Lab pin
+    /// through the Runtime: three captures through `capture_runtime_look` on a sealed Runtime host
+    /// each answer their frame and `released` Ok, and the ledger holds, for each, one
+    /// `artifact.pin_recorded` (the Lab's capture is pinned, as every Lab capture is) and one
+    /// `artifact.pin_released` (the client's own check holds each release to the artifact and the
+    /// pin it named).
+    #[test]
+    fn look_517_every_capture_of_a_look_releases_its_lab_pin() {
+        use actingcommand_contract::{EventQuery, EventType, ProjectionProfile};
+        let root = TempDir::new().expect("tempdir");
+        let instance_id = *IdentifierIssuer::new()
+            .expect("identifier issuer")
+            .mint_instance_id()
+            .expect("instance id")
+            .transport();
+        let host = RuntimeHost::start(
+            RuntimeHostConfig::new(root.path(), b"actinglab-runtime-look-test"),
+            Arc::new(SealedProvider { instance_id }),
+        )
+        .expect("Runtime host");
+        let endpoint =
+            RuntimeCaptureEndpoint::new("fixture-game-a.s1".to_string(), root.path().to_path_buf());
+
+        for capture in 0..3 {
+            let looked = capture_runtime_look(&endpoint).expect("a look's capture");
+            assert_eq!((looked.frame.width, looked.frame.height), (2, 1));
+            assert_eq!(
+                looked.released,
+                Ok(()),
+                "capture {capture}: its pin released"
+            );
+            assert!(
+                looked.input_frame.is_some(),
+                "capture {capture}: its frame id"
+            );
+        }
+
+        let reader =
+            RuntimeClient::connect(crate::lab_client_config(root.path())).expect("connect reader");
+        let records = |event_type: EventType| {
+            reader
+                .query_events(
+                    EventQuery {
+                        event_type: Some(event_type),
+                        ..EventQuery::default()
+                    },
+                    ProjectionProfile::Forensic,
+                )
+                .expect("ledger records")
+        };
+        let pinned = records(EventType::ArtifactPinRecorded);
+        let released = records(EventType::ArtifactPinReleased);
+        assert_eq!(pinned.len(), 3, "one Lab pin per capture: {pinned:?}");
+        assert_eq!(released.len(), 3, "every pin released: {released:?}");
+        drop(reader);
         host.close().expect("close Runtime host");
     }
 }
