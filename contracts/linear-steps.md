@@ -1304,7 +1304,10 @@ could take if it began again from the list. A step plan may declare that block o
 **What it is for** (ruling A6). `again` is only for a round in which nothing happened: reaching
 the block's page in a round means that no step of that round took effect. A path that comes back to
 its first page after it did something (a purchase that returns to the list) is a loop's ("A bounded
-loop"), never this.
+loop"), never this. Before adding it, check P against the frames recorded after each press of the
+block: P must pass on none of them. A package whose P cannot be told from a page of its block ends
+every run with `contained_task_again_rounds_exhausted`, which does not accumulate toward a pause
+("No round took"), so the fault would stay hidden.
 
 **The member** (ruling A1). The entry task of a `linear_steps` package may declare one top-level
 `again`. `first` and `last` are operation ids, the block the operations from `first` to `last` in
@@ -1312,7 +1315,9 @@ plan order; the block's page P is `first`'s `from`, written nowhere else. `at_mo
 from 2 to 10, the rounds a run may make of the block; `settle_ms` a whole number of milliseconds
 from 0 to 60000. All four are required. The recorded chain is unchanged: a Lab recording shows one
 round that took, and this member is added to the stopped recording's package by hand until the
-Lab records it (ruling A7).
+Lab records it (ruling A7). Whoever adds it by hand raises the task's `timeout_ms` too, which a
+recording sets for one round: by about (`at_most` − 1) × (the arrival budget of the step that leaves
+P + `settle_ms`), the time each round that does not take may use.
 
 **The declaration gate** (`resource_declaration_invalid`, each at its pointer, task schema `0.9`
 only, `UnconsumedField` before it; `again: null` is none): an object of `first`, `last`, `at_most`
@@ -1337,7 +1342,7 @@ when one operation is at fault), in this order:
 | no resource adjustment names a step of the block but `last`: a round that does not take spends nothing only where no step before `last` commits anything | `again_spend` |
 | the task declares no `loop` beside it (this version) | `again_loop` |
 | the operations' count plus (`at_most` − 1) times the block's length at most 1000, as a loop's step bound | `again_rounds` |
-| `settle_ms` at most 60000 (the declaration gate refuses more first) | `again_settle` |
+| `settle_ms` at most 60000 (the declaration gate refuses more first), and (fix round 1) below the task's timeout (`timeout_ms`), as a retry's interval is held to it: a settle that long would end the run with `contained_task_timeout` at its first round not taken | `again_settle` |
 
 A package with `again` is no prerequisite, return-home, entry recovery or startup package, and no
 recognition package (the incompatibility word `linear_again`; for a reader the `reader_problem`
@@ -1365,11 +1370,16 @@ adjustment. With rounds left, the run writes one row of its task diagnostic stre
 the recognition error row without a target, on that frame; no ledger record):
 `contained_task_again_round_not_taken`, info, class `none`, with `pack_operation_id` (the step after
 which P passed), `page_id` (P), `count` (the round's number, from 1) and `limit_count` (`at_most`).
-It then waits `settle_ms` (as a retry's interval is waited, the task's deadline included), takes a
-fresh frame on which only P is evaluated (P not passing there ends the run with
-`contained_task_page_unknown`, as a step gap's fresh frame does) and goes on at `first`, whose guard
-judges that frame. The rounds are `at_most` for every run, a policy dispatch's too: a loop's rounds
-in effect do not apply.
+It then waits `settle_ms` (as a retry's interval is waited, the task's deadline included), then
+(fix round 1) awaits P within `step_timeout_ms` as the entry page is awaited, with a loading
+allowance of its own: frames of other pages and loading frames are waited through and the shared
+interrupt pages are handled as there. It goes on at `first`, whose guard judges the frame P passed
+on; P not passing within that time ends the run with `contained_task_page_unknown`, detail
+`page=<P>`. The settle is not cut short: a person's stop or a pause made during it takes effect at
+the run's next capture. A shared interrupt page's `max_per_run` counts per run and going again does
+not reset it, so one that may show in every round needs a `max_per_run` of at least `at_most`. The
+rounds are `at_most` for every run, a policy dispatch's too: a loop's rounds in effect do not
+apply.
 
 **No round took** (ruling A4). When round `at_most` does not take either, the run fails with
 `contained_task_again_rounds_exhausted` (warning, class `none`), detail `operation=<id>`, values
@@ -1377,7 +1387,9 @@ in effect do not apply.
 ending: nothing changed on the screen, so the readings stand as they were and none is published.
 Its class starts no recovery ladder; it does not accumulate toward a pause, is paced as every
 failure that repeats and is never rerun at once ([policy-suspension.md](policy-suspension.md),
-"Which failures accumulate", "Immediate rerun (R22)").
+"Which failures accumulate", "Immediate rerun (R22)"); only a task whose own failure policy pauses
+at a first failure (`sensitive`, `escalation_threshold` 1, or `retry_limit` 0 with `pause`) is
+paused at the first one, as by every failure that is rerun only.
 
 **What the records show.** Each step of each round is dispatched as any step is, with its own
 `step_index`; `executed_steps` counts every one. A step of the block that leaves another page and
@@ -2014,7 +2026,7 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #506 S4 (since 0.12.108): a press of a dialog's maximum in a run whose rounds' source is neither `unbounded` nor `requested` ("The maximum") | `contained_task_spend_unbounded_refused` (class `declaration_error`), detail `operation=<step>`, values `pack_operation_id` (the package's first such step) and `rounds_source` (the source found), after the run's start is recorded and before any capture, input or effect intent | none |
 | Workflow #506 S4: a policy dispatch's `run_cap` or `spend_bounded` held in the snapshot and unreadable, in a package with a press of the maximum ("The maximum") | `contained_task_designated_effect_cap_unresolved`, `pack_operation_id` the step that presses the maximum, at the same place | none |
 | LINEAR-AGAIN (since 0.12.154): every round of `again`'s block came back to the block's page ("Going again") | `contained_task_again_rounds_exhausted` (warning, class `none`), detail `operation=<id>`, values `pack_operation_id` (the step after which the page passed in the last round), `page_id`, `count` and `limit_count` (`at_most` both) | none |
-| LINEAR-AGAIN: the fresh frame taken after a round that did not take shows no block's page ("Going again") | `contained_task_page_unknown`, before the block's first step | none |
+| LINEAR-AGAIN: after a round that did not take and its settle, the block's page does not pass within `step_timeout_ms` ("Going again"; fix round 1: awaited as the entry page is) | `contained_task_page_unknown`, detail `page=<P>` (with the loading values where the wait ended on its loading allowance), before the block's first step | none |
 | The adb command of an application effect fails | `application_backend_operation_failed` | none |
 | A guard refusal | `contained_task_guard_refused`, its outcome naming `page_id` (the page of the frame the guard judged on) and `artifact_id` (that frame, the run's `GuardRejection` pin) on the terminal and the receipt (#411 A30), and (Workflow #469 K2) why, `guard_problem` `page_mismatch` or `target_not_passed` with the target's reason as `failure_code` (above) | none |
 | A select step's attempt fails (Workflow #463 K1, "Select steps") | the select step's codes ([selection-graph.md](selection-graph.md), "Execution", "Record per path"), with their own ladder classes | as there |

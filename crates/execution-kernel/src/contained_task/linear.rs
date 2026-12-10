@@ -139,8 +139,8 @@
 //! leaves P makes one again decision after a missed arrival, its gate first and P after it, in the
 //! place of the retry decision it does not declare (`AgainWatch::Decision`). A round that did not
 //! take ends its step on P ([`LinearStepEnd::Again`]), and the run goes through the block again
-//! from `first` on a fresh frame, at most `at_most` rounds
-//! ([`PreparedContainedTask::linear_go_again`]).
+//! from `first` on the frame P passes on once `settle_ms` has passed, awaited as the entry is, at
+//! most `at_most` rounds ([`PreparedContainedTask::linear_go_again`]).
 //! A task without `again` is admitted, run and recorded as before.
 
 use super::designated_effects::CapFacts;
@@ -1643,7 +1643,7 @@ impl TaskProgram {
                     self.resource_adjustments.as_deref().unwrap_or_default(),
                     self.linear_loop.is_some(),
                 ),
-                &target,
+                (target.as_str(), control.task_timeout().milliseconds),
                 invalid,
             )?),
         };
@@ -2223,7 +2223,8 @@ impl PreparedContainedTask {
                 // round did not take. The step is counted and finished on the block's page; the
                 // frame that page passed on goes to recognition as an arrival's does, and confirms
                 // no adjustment. With rounds left the run goes through the block again from its
-                // first operation on a fresh frame; with none it ends there.
+                // first operation on the frame the block's page passes on after the settle; with
+                // none it ends there.
                 LinearStepEnd::Again(frame) => {
                     let again = plan.again.as_ref().ok_or_else(state_invalid)?;
                     dispatched = dispatched.checked_add(1).ok_or_else(state_invalid)?;
@@ -2840,10 +2841,12 @@ impl PreparedContainedTask {
     /// `frame`. Where `round` is `at_most`, every round did, and the run ends with
     /// `contained_task_again_rounds_exhausted`. Otherwise the run writes the round's row of its
     /// diagnostics (`contained_task_again_round_not_taken`, [`again_values`]), waits `settle_ms`
-    /// as a retry's interval is waited (none for 0), and takes a fresh frame of the block's page,
-    /// on which only that page is evaluated and must pass (else `contained_task_page_unknown`, as
-    /// a step gap's fresh frame): the frame the block's first operation decides on, its guard
-    /// judged on it.
+    /// as a retry's interval is waited (none for 0), and then awaits the block's page within the
+    /// step timeout by the entry's wait (fix round 1): its own loading allowance, the shared
+    /// interrupt pages handled and its loading frames judged as the entry's are. The frame that
+    /// page passes on is the one the block's first operation decides on, its guard judged on it;
+    /// a wait that ends without it is `contained_task_page_unknown` (detail `page=<P>`, the loading
+    /// values when it ended on its allowance).
     fn linear_go_again<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -2866,11 +2869,24 @@ impl PreparedContainedTask {
         if !again.settle.is_zero() {
             self.linear_retry_delay(runtime, run, again.settle)?;
         }
-        let mut retries =
-            SampleRetries::new(run.pacing, ExecutionKernelLocation::ObservationBeforeInput);
-        let (fresh, _) =
-            self.linear_observe_before_input(runtime, run, &again.page, &mut retries)?;
-        Ok(fresh)
+        let mut loading = LoadingAllowance::for_page_wait(self, run.pacing);
+        self.linear_wait(
+            runtime,
+            &[again.page.as_str()],
+            run.step_timeout,
+            run.capture_interval,
+            LinearWaitPurpose::Entry,
+            (run, &mut loading),
+        )?
+        .map_err(|loading_limit| {
+            ContainedTaskRunError::Task(
+                ContainedTaskError::with_detail(
+                    SharedCode::ContainedTaskPageUnknown.code(),
+                    format!("page={}", again.page),
+                )
+                .with_loading_limit(loading_limit),
+            )
+        })
     }
 
     /// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"; the coordinator's

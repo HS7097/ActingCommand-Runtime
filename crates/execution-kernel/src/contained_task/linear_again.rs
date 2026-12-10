@@ -15,9 +15,11 @@
 //!   destination passed the round took, and nothing after it awaits P.
 //! - **After a round that did not take** (ruling A3). With rounds left the run writes one info row
 //!   of its diagnostics (`contained_task_again_round_not_taken`: the step after which P passed, P,
-//!   the round's number and `at_most`), waits `settle_ms`, takes a fresh frame on which P must pass
-//!   and goes on at `first`, whose guard judges that frame. The round confirms no resource
-//!   adjustment. The rounds are `at_most` for every run, a policy dispatch's too.
+//!   the round's number and `at_most`), waits `settle_ms`, then awaits P within the step timeout
+//!   by the entry's wait (fix round 1: loading frames and shared interrupt pages as there; none
+//!   passing is `contained_task_page_unknown`) and goes on at `first`, whose guard judges the frame
+//!   P passed on. The round confirms no resource adjustment. The rounds are `at_most` for every
+//!   run, a policy dispatch's too.
 //! - **No round took** (ruling A4): the run fails with `contained_task_again_rounds_exhausted`
 //!   (warning, class `none`), the same values with `at_most` rounds; nothing changed on the screen.
 //! - **Admission** (ruling A5), [`TaskAgain::admit`]: refused before `PackageAdmitted`, each rule
@@ -98,7 +100,8 @@ impl TaskAgain {
 
     /// Linear admission of `again` over the plan's `steps` and their runs of optional operations
     /// (`runs`), with the task's resource adjustments (`adjustments`), whether the task declares a
-    /// loop (`looped`) and its resolved target page (`target`): a refusal is a
+    /// loop (`looped`), its resolved target page (`target`) and its task timeout
+    /// (`task_timeout_ms`): a refusal is a
     /// `contained_task_linear_invalid` with its reason and, where one is at fault, the operation,
     /// built by `invalid`, the step plan's own refusal. In this order: `again_bounds` (`first` and
     /// `last` name operations, `first` not after `last`), `again_page` (P, `first`'s page, is no
@@ -110,13 +113,14 @@ impl TaskAgain {
     /// (nor names P among its confirmation's loading pages), `again_spend` (no resource adjustment
     /// names a step of the block but `last`), `again_loop` (no `loop` beside it), `again_rounds`
     /// (`at_most` from 2 to 10, and the step bound within the 1000 steps a run may execute) and
-    /// `again_settle` (`settle_ms` at most 60000).
+    /// `again_settle` (`settle_ms` at most 60000, and below the task timeout, as a retry's interval
+    /// is held to it: a settle that long would end the run at its first round not taken).
     pub(super) fn admit(
         &self,
         operations: &[TaskOperation],
         (steps, runs): (&[LinearStep], &[OptionalRun]),
         (adjustments, looped): (&[ResourceAdjustmentDeclaration], bool),
-        target: &str,
+        (target, task_timeout_ms): (&str, u64),
         invalid: impl Fn(&'static str, Option<&TaskOperation>) -> ContainedTaskError,
     ) -> Result<LinearAgain, ContainedTaskError> {
         let Some((first, last)) = self
@@ -200,7 +204,7 @@ impl TaskAgain {
         {
             return Err(invalid("again_rounds", None));
         }
-        if self.settle_ms > MAX_AGAIN_SETTLE_MS {
+        if self.settle_ms > MAX_AGAIN_SETTLE_MS || self.settle_ms >= task_timeout_ms {
             return Err(invalid("again_settle", None));
         }
         Ok(LinearAgain {

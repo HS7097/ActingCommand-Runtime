@@ -6,9 +6,11 @@
 // screen is back on the block's page P, `first`'s page. A step of the block that leaves another
 // page awaits P after its own candidates; one that leaves P makes one again decision after a missed
 // arrival, its gate first and P after it. A round that did not take writes one info row
-// (`contained_task_again_round_not_taken`), waits `settle_ms`, takes a fresh frame of P and goes
-// through the block again from `first`; once `at_most` rounds did not take, the run fails with
-// `contained_task_again_rounds_exhausted`.
+// (`contained_task_again_round_not_taken`), waits `settle_ms`, awaits P within the step timeout as
+// the entry is awaited (fix round 1: frames of another page waited through, none of P within it
+// `contained_task_page_unknown`) and goes through the block again from `first` on the frame P passed
+// on; once `at_most` rounds did not take, the run fails with `contained_task_again_rounds_exhausted`.
+// Fix round 1 also holds `settle_ms` below the task timeout (`again_settle`).
 //
 // Every expected value comes from those rulings and the package values below, never from the code.
 // The packages are synthetic `neutral` packages admitted by the kernel's whole admission
@@ -302,8 +304,16 @@ fn admitted(case: &str, task: &Value) -> PreparedContainedTask {
 
 // The step plan of `task` as linear admission reads it: its refusal, if any.
 fn linear_admission(task: &Value) -> Result<(), ContainedTaskError> {
+    linear_admission_within(task, TASK_MS)
+}
+
+// The step plan of `task` as linear admission reads it under the task timeout `timeout_ms`: its
+// refusal, if any.
+fn linear_admission_within(task: &Value, timeout_ms: u64) -> Result<(), ContainedTaskError> {
     let operations = task["operations"].as_array().map_or(0, Vec::len);
-    let control = parse_task_control_declaration(control(operations)).expect("a valid control");
+    let mut declared = control(operations);
+    declared["timeout_ms"] = json!(timeout_ms);
+    let control = parse_task_control_declaration(declared).expect("a valid control");
     let program: TaskProgram = serde_json::from_value(task.clone()).expect("a task program");
     let page_set: PageSet = serde_json::from_value(pages()).expect("page set");
     let detector = PageDetector::new(page_set).expect("page detector");
@@ -571,11 +581,11 @@ fn again_3_every_round_back_on_the_blocks_page_fails_with_its_own_code_of_class_
     assert_eq!(error.outcome().category(), Category::Warning);
     assert_eq!(
         ExecutionKernelCode::ContainedTaskAgainRoundsExhausted.ladder_class(),
-        LadderClass::None
+        LadderClass::NotApplicable
     );
     assert_eq!(
         ExecutionKernelCode::ContainedTaskAgainRoundNotTaken.ladder_class(),
-        LadderClass::None
+        LadderClass::NotApplicable
     );
     assert_eq!(
         device.rows(),
@@ -594,10 +604,11 @@ fn again_3_every_round_back_on_the_blocks_page_fails_with_its_own_code_of_class_
 // Ruling test 4 (ruling A3, `settle_ms`): `start` is guarded by the mark. After `confirm` the screen
 // is back on the list, at first without the mark (a passing notice over it), then with it. The list
 // passes on the first frame after `confirm`'s tap, the one without the mark: the run waits
-// `settle_ms` (2 s) and only then takes a fresh frame, the second, on which `start`'s guard is
-// judged and holds. Judged on the frame the list passed on, the guard would refuse and the run
-// fail. Completed after five steps, the one pause of 2 s between the recognitions of those two
-// frames.
+// `settle_ms` (2 s) and only then awaits the list again (fix round 1: as the entry is awaited),
+// which passes at once on the second frame, on which `start`'s guard is judged and holds. Judged
+// on the frame the list passed on, the guard would refuse and the run fail. Completed after five
+// steps, the one pause of 2 s between the recognitions of those two frames, nothing captured
+// between them.
 #[test]
 fn again_4_the_settle_is_waited_before_the_fresh_frame_on_which_the_first_steps_guard_is_judged() {
     let guarded_path = vec![
@@ -1140,4 +1151,116 @@ fn again_7_a_package_without_again_runs_and_records_as_before() {
     );
     assert_eq!(device.script.inputs().len(), 2);
     assert!(device.rows().is_empty());
+}
+
+// Fix round 1, test 1 (the review's first point): after the settle the run awaits the block's page
+// within the step timeout, as the entry is awaited, and not on one frame. `confirm` sends the
+// screen back to the list, which passes on the first frame after its tap: the round did not take.
+// The run waits `settle_ms` (1 s); the first frame after it shows another page (`extra`, a dialog
+// over the list, say), on which the list does not pass, and the next one the list again. The run
+// goes through the block again from that frame and the second round takes: Completed after five
+// steps and five taps, one row (`confirm`, round 1 of 3), the one pause of 1 s, and three frames
+// after `confirm`'s tap (the list, the other page, the list).
+#[test]
+fn again_fix1_1_another_page_after_the_settle_is_waited_through_and_the_round_goes_again() {
+    let prepared = admitted("the block", &again_task(3, 1_000));
+    let mut device = Device::new(vec![
+        shows(LIST),
+        shows(DETAIL),
+        vec![plain(LIST), plain(EXTRA), plain(LIST)],
+        shows(DETAIL),
+        shows(RESULT),
+        shows(DONE),
+    ]);
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 5));
+    assert_eq!(
+        step_lines(&device),
+        lines_of(&[START, CONFIRM_BACK, START, CONFIRM, CLOSE])
+    );
+    assert_eq!(device.script.inputs().len(), 5);
+    assert_eq!(
+        device.rows(),
+        [(NOT_TAKEN.to_owned(), values("confirm", 1, 3))]
+    );
+    let settle = Duration::from_millis(1_000);
+    assert_eq!(
+        device
+            .script
+            .pauses()
+            .iter()
+            .filter(|pause| **pause == settle)
+            .count(),
+        1,
+        "{:?}",
+        device.script.pauses()
+    );
+    assert_eq!(
+        device.script.captures_after(2),
+        3,
+        "the frame the list passed on, the other page's after the settle, then the list"
+    );
+}
+
+// Fix round 1, test 2 (the review's first point): after the settle the block's page does not come
+// back within the step timeout. The screen after `confirm`'s tap shows the list once (the round
+// did not take), then another page on every frame. The run waits `settle_ms` (1 s), awaits the
+// list through frame after frame of the other page for the step timeout (5 s), and ends with
+// `contained_task_page_unknown`, detail `page=neutral/list`: no step after `confirm` starts, two
+// taps, the one row of the round (`confirm`, round 1 of 3), and more than one frame after the
+// settle.
+#[test]
+fn again_fix1_2_the_blocks_page_not_back_within_the_step_timeout_ends_with_page_unknown() {
+    let prepared = admitted("the block", &again_task(3, 1_000));
+    let mut device = Device::new(vec![
+        shows(LIST),
+        shows(DETAIL),
+        vec![plain(LIST), plain(EXTRA)],
+    ]);
+
+    let error = failed("the list not back", prepared.run(&mut device));
+
+    assert_eq!(
+        error.code().as_str(),
+        SharedCode::ContainedTaskPageUnknown.as_str(),
+        "{error}"
+    );
+    let detail = format!("page={LIST_PAGE}");
+    assert_eq!(error.detail(), Some(detail.as_str()));
+    assert_eq!(step_lines(&device), lines_of(&[START, CONFIRM_BACK]));
+    assert_eq!(device.script.inputs().len(), 2);
+    assert_eq!(
+        device.rows(),
+        [(NOT_TAKEN.to_owned(), values("confirm", 1, 3))]
+    );
+    assert!(
+        device.script.captures_after(2) > 2,
+        "the other page's frames awaited through: {}",
+        device.script.captures_after(2)
+    );
+}
+
+// Fix round 1, test 3 (the review's second point): linear admission holds `settle_ms` below the
+// task timeout, as a retry's interval is held to it. Under a task timeout of 10 s a settle of 10 s
+// is refused (`contained_task_linear_invalid`, `reason=again_settle`), and so is one above it; one
+// of 9.999 s is admitted.
+#[test]
+fn again_fix1_3_a_settle_not_below_the_task_timeout_is_refused() {
+    let timeout_ms = 10_000;
+    linear_admission_within(&again_task(3, timeout_ms - 1), timeout_ms)
+        .expect("a settle below the task timeout");
+    for settle_ms in [timeout_ms, timeout_ms + 1] {
+        let error = linear_admission_within(&again_task(3, settle_ms), timeout_ms)
+            .expect_err("a settle not below the task timeout");
+        assert_eq!(
+            error.code().as_str(),
+            LINEAR_INVALID,
+            "{settle_ms}: {error}"
+        );
+        assert_eq!(error.detail(), Some("reason=again_settle"), "{settle_ms}");
+    }
 }

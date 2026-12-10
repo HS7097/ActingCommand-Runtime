@@ -12,13 +12,15 @@
 // diagnostic stream, phase `again`.
 //
 // The fixture is `gate_373_nav6`'s B43-2 scheduled run (the policy instance alone on the host's
-// fake provider, a manual Runtime clock), its package a `linear_steps` zip of game `neutral`,
-// server `test`, 16 x 9: `away` is a red first pixel, which the fake device shows all along, and
-// `home` a blue first pixel with a green second one, which it never shows. The one step `go` taps
-// from `away` into `home` within 100 ms, the block of `again` (`go` to `go`, at most two rounds,
-// no settle). The catalog is the budget fixture's one task (due at every evaluation, no cooldown,
-// an activity window open all day) with the recommended `on_failure` of a linear task (a retry,
-// no backoff, an escalation threshold of 2). Neutral names only.
+// fake provider, a manual Runtime clock), the provider a fixture simulation as for every scheduled
+// run of a `linear_steps` package (`gate_463_u1`, `gate_506_loop`; fix round 1), its package a
+// `linear_steps` zip of game `neutral`, server `test`, 2 x 1, the fixture simulation's frame:
+// `away` is a red first pixel, which the fake device shows all along, and `home` a blue first pixel
+// with a green second one, which it never shows. The one step `go` taps from `away` into `home`
+// within 100 ms, the block of `again` (`go` to `go`, at most two rounds, no settle). The catalog is
+// the budget fixture's one task (due at every evaluation, no cooldown, an activity window open all
+// day) with the recommended `on_failure` of a linear task (a retry, no backoff, an escalation
+// threshold of 2). Neutral names only.
 
 use super::gate_373_nav6::{
     B43_TASK, RED, b43_recorded_failure, b43_rerun_time, clock_now, frame, ladder_started, script,
@@ -40,7 +42,7 @@ const FIRST_INTERVAL_MS: u64 = 60_000;
 
 /// The `linear_steps` package of the fixture (above), as a zip.
 fn again_package() -> Vec<u8> {
-    let space = json!({"width": 16, "height": 9});
+    let space = json!({"width": 2, "height": 1});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
         "package_id": "neutral.test.again",
@@ -300,7 +302,6 @@ fn again_8_runs_whose_rounds_never_take_start_no_ladder_never_pause_and_are_pace
     let request = ContainedTaskRequest::new(package_path.to_string_lossy().into_owned())
         .expect("scheduled request");
     let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
-    state.physical_task_geometry.store(true, Ordering::Release);
     let host = RuntimeHost::start(
         config(&temp)
             .with_runtime_clock(clock.clone())
@@ -308,11 +309,10 @@ fn again_8_runs_whose_rounds_never_take_start_no_ladder_never_pause_and_are_pace
                 &package,
                 vec!["after_observation".to_owned()],
             )),
-        Arc::new(FakeProvider::one(
-            POLICY_INSTANCE_ALIAS,
-            instance_id(),
-            Arc::clone(&state),
-        )),
+        Arc::new(
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(&state))
+                .fixture_simulation(),
+        ),
     )
     .expect("runtime host");
     host.activate_policy_catalog(&again_sources())
@@ -351,12 +351,9 @@ fn again_8_runs_whose_rounds_never_take_start_no_ladder_never_pause_and_are_pace
     );
 
     // Once its backoff has passed, the pair is dispatched by its own trigger, not by R22.
-    let (second_context, second_error, second_chain) = failed_run(
-        &host,
-        &clock,
-        &request,
-        (b43_rerun_time(&first, &first_context), 8),
-    );
+    let second_at = b43_rerun_time(&first, &first_context).max(clock_now(&clock));
+    let (second_context, second_error, second_chain) =
+        failed_run(&host, &clock, &request, (second_at, 8));
     assert!(!rerun_at_once(&second_chain), "{second_chain:#?}");
     assert_eq!(second_error.code(), EXHAUSTED, "{second_error:?}");
     let second = b43_recorded_failure(&host, second_context.run_id());
@@ -371,10 +368,14 @@ fn again_8_runs_whose_rounds_never_take_start_no_ladder_never_pause_and_are_pace
         .expect("the pair")
         .expect("the pair's pacing");
     assert_eq!((in_a_row, set_aside), (2, false));
-    assert_eq!(
-        until,
-        settled + FIRST_INTERVAL_MS,
-        "the first interval's wait"
+    // Fix round 1: the wait is the first interval from the second failure's settlement, which came
+    // after its admission at `second_at` and by the time its run returned (`settled`); the manual
+    // clock moves while the run waits, so no one instant of the two is pinned.
+    assert!(
+        (second_at + FIRST_INTERVAL_MS..=settled + FIRST_INTERVAL_MS).contains(&until),
+        "the first interval's wait from the settlement: {until} not within {} and {}",
+        second_at + FIRST_INTERVAL_MS,
+        settled + FIRST_INTERVAL_MS
     );
     let waiting = evaluate_at(&host, &clock, settled + 1_000, 9);
     assert!(
@@ -428,7 +429,7 @@ fn again_8_runs_whose_rounds_never_take_start_no_ladder_never_pause_and_are_pace
     assert_eq!(
         actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskAgainRoundsExhausted
             .ladder_class(),
-        LadderClass::None
+        LadderClass::NotApplicable
     );
     let code = CodeStr::from(
         actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskAgainRoundsExhausted

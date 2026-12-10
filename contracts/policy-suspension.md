@@ -67,7 +67,9 @@ as any failure's (scheduled for a retry where `retry_limit` allows, its backoff 
 before, so a replay rebuilds it unchanged); only the evaluation does not offer the pair as
 `failure_retry_immediate`, nor does the admission admit it so. The pair comes back by its own
 trigger and cooldown, past its retry backoff, and is paced as every failure that repeats ("A pair
-whose runs keep failing").
+whose runs keep failing"); a pair whose rule or task pauses at a first failure (a sensitive task,
+`escalation_threshold` 1, `retry_limit` 0 with `pause`) is paused by the first such failure
+instead, as by any failure that is rerun only.
 
 `PolicyControlState` owns the round. An admitted normal trigger opens it using the original
 `PolicyActivitySample` and budget receipt. An admission whose reason is
@@ -288,7 +290,9 @@ too, a loop's round whose condition its frame did not decide ([linear-steps.md](
 (LINEAR-AGAIN) it covers `contained_task_again_rounds_exhausted` too, a step plan's `again` block
 whose every round came back to its page ([linear-steps.md](linear-steps.md), "Going again"): the
 entry is not available for now, which says nothing of the package; it is never rerun at once
-either ("Immediate rerun (R22)"). Since 0.12.77 (Workflow #490 ENTRY-A) such a failure at the run's entry whose code's
+either ("Immediate rerun (R22)"). As every failure that is rerun only, it still pauses at the first
+one a task marked sensitive, a rule whose `escalation_threshold` is 1 and one whose `retry_limit` is
+0 with `action` `pause` (below and "Catalog"). Since 0.12.77 (Workflow #490 ENTRY-A) such a failure at the run's entry whose code's
 class is `pack_logic_mismatch` (raised by the entry's own layers, whatever `exclude_codes` says of
 its code) and that its instance's block has a recovery for is not rerun either: it settles as a
 condition of the instance ("A failure at the entry" below), always (fix round 4: it never
