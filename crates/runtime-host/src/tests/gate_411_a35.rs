@@ -12,6 +12,11 @@
 //! does what `busy.screen.on_exhausted` says. A probe that cannot capture climbs on as before,
 //! its capture failure recorded. #411 A56 (P10): a recheck whose last probe frame shows a page
 //! of the return-home package's entry runs that package again though the screen still changes.
+//! LADDER-ANY (the coordinator's ruling of 12-10): so does one whose frame shows a page of a
+//! return-home package whose `entry_page` is `any`, the production shape, by the pages its run
+//! recognises at its entry (every page of the package); a step plan whose first step starts from
+//! `any` is still not compared, nor is a first probe, and the time held still counts from the
+//! climb's first verdict across reruns.
 //!
 //! The fixture is the ladder fixture's policy run (`ladder_setup`) on a manual Runtime clock
 //! that only the test and the kernel's waits move: a hold ends only when the test moves the
@@ -24,6 +29,7 @@
 //! scripted: `gate_387_d1c` and the `instance_workers` fixtures only ever show a still screen.
 
 use super::gate_387_d1c::ladder_manifest;
+use super::gate_480_pg2b::hold_next_rung_step;
 use super::instance_workers::{
     admit_ladder_run, all_events, ladder_end_code, ladder_finished, ladder_setup,
     ladder_setup_with_packages, phases, wait_for_ladder_end, wait_until,
@@ -108,13 +114,29 @@ fn settle_ladder_with(
     movement: Option<Movement>,
     return_home: Option<&[u8]>,
 ) -> SettleLadder {
+    let scheduled = neutral_contained_task_package(true);
+    settle_ladder_from(
+        screen,
+        movement,
+        return_home.map(|return_home| (scheduled.as_slice(), return_home)),
+        |_| {},
+    )
+}
+
+/// LADDER-ANY: `settle_ladder_with` whose scheduled package and return-home package are
+/// `packages` when given (the fixture's otherwise), and whose fake `show` sets up right before the
+/// scheduled run, over the unknown frame the fixture shows from there on.
+fn settle_ladder_from(
+    screen: Value,
+    movement: Option<Movement>,
+    packages: Option<(&[u8], &[u8])>,
+    show: impl FnOnce(&FakeState),
+) -> SettleLadder {
     let root = TempDir::new().expect("tempdir");
-    let (host_config, request) = match return_home {
-        Some(return_home) => ladder_setup_with_packages(
-            root.path(),
-            &neutral_contained_task_package(true),
-            return_home,
-        ),
+    let (host_config, request) = match packages {
+        Some((scheduled, return_home)) => {
+            ladder_setup_with_packages(root.path(), scheduled, return_home)
+        }
         None => ladder_setup(root.path()),
     };
     let state = Arc::new(FakeState::default());
@@ -149,6 +171,7 @@ fn settle_ladder_with(
     .expect("physical runtime host");
     let context = admit_ladder_run(&host, &request);
     state.unknown_capture.store(true, Ordering::Release);
+    show(state.as_ref());
     let failed = host
         .run_scheduled_contained_task(&context, &request)
         .expect_err("the scheduled run fails");
@@ -882,6 +905,597 @@ fn a56_t2_an_unrecognised_changing_screen_still_holds_at_the_recheck() {
         failures_after(&events, first.event.sequence()),
         0,
         "the comparison was made"
+    );
+    assert!(
+        ladder_finished(&events).is_none(),
+        "the ladder holds the instance"
+    );
+    assert_eq!(
+        application_commands(&ladder.state),
+        0,
+        "no application stop"
+    );
+    close_while_holding(ladder.host);
+    drop(ladder.root);
+}
+
+// ---- LADDER-ANY (the coordinator's ruling of 12-10; `contracts/emulator-control.md`, "Entry pages
+// on a recheck"): a return-home package whose `entry_page` is `any`.
+
+/// The code a run ends with when it stands on a page its package declares as an error page and
+/// no operation leaves (#411 A45).
+const ERROR_PAGE_REACHED: &str = "contained_task_error_page_reached";
+/// The display adapter's refusal of a frame its gate cannot map to the package's base.
+const DISPLAY_MAP_UNRESOLVED: &str = "display_map_unresolved";
+/// A frame and display of another shape than the packages' 16x9 base, which the fixture's game,
+/// declaring no layout, gives no map to.
+const UNMAPPED_EXTENT: (u32, u32) = (32, 9);
+
+/// LADDER-ANY: the return-home package of these rows in its production shape: a page graph whose
+/// `entry_page` is `any` (it starts from whatever the screen shows), over the fixture's pages
+/// (`home`, `terminal` and `error`, each recognised by the frame's first pixel), with its route
+/// from `home` to `terminal`. `home` is its page whose picture keeps moving: the moving row lies
+/// outside every page's region. With `error_page`, it declares `error` an error page, which no
+/// operation leaves.
+fn any_return_home(error_page: bool) -> Vec<u8> {
+    let mut task = json!({
+        "schema_version": "0.6",
+        "task_id": "task",
+        "game": "neutral",
+        "server_scope": ["test"],
+        "coordinate_space": {"width": 2, "height": 1},
+        "entry_page": "any",
+        "target_page": "terminal",
+        "operations": [{
+            "id": "open_terminal",
+            "from": "home",
+            "click": {"kind": "point", "x": 1, "y": 0},
+            "unguarded_trusted_coordinate": true,
+            "retryable": false
+        }]
+    });
+    if error_page {
+        task["error_pages"] = json!(["error"]);
+    }
+    neutral_contained_task_package_with_task(
+        true,
+        &serde_json::to_vec(&task).expect("any-entry task JSON"),
+    )
+}
+
+/// LADDER-ANY (A2): a return-home package that is a step plan whose first step starts from `any`:
+/// it restarts the application and expects `home` (the frame's first pixel red), so its run acts
+/// before it looks at the screen.
+fn linear_any_return_home() -> Vec<u8> {
+    let space = json!({"width": 16, "height": 9});
+    let files = [
+        (
+            "control.json",
+            json!({
+                "schema_version": "Lab-1y.control.v2",
+                "package_id": "neutral.test.linear_return_home",
+                "execution_mode": "linear_steps",
+                "game": "neutral",
+                "server": "test",
+                "resolution": space.clone(),
+                "entry_task_id": "task",
+                "capture_interval_ms": 10,
+                "step_timeout_ms": 600,
+                "timeout_ms": 8000,
+                "max_steps": 1
+            }),
+        ),
+        (
+            "resources/operations/resources.json",
+            json!({"schema_version": "1.0", "resources": [], "resource_count": 0}),
+        ),
+        (
+            "resources/operations/task/task.json",
+            json!({
+                "schema_version": "0.9",
+                "task_id": "task",
+                "game": "neutral",
+                "server_scope": ["test"],
+                "locale": "en-US",
+                "goal": "LADDER-ANY fixture",
+                "coordinate_space": space,
+                "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0},
+                "color_probes": [{
+                    "id": "first_home",
+                    "region": {"mode": "rect", "rect": {"x": 0, "y": 0, "width": 1, "height": 1}},
+                    "expected": [255, 0, 0]
+                }],
+                "page_rules": {"home": {"required": ["first_home"]}},
+                "entry_page": "any",
+                "target_page": "home",
+                "max_steps": 1,
+                "operations": [{
+                    "id": "restart",
+                    "from": "any",
+                    "to": "home",
+                    "application": {"action": "restart"}
+                }]
+            }),
+        ),
+    ];
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (path, value) in files {
+        zip.start_file(path, options).expect("zip entry");
+        zip.write_all(&serde_json::to_vec_pretty(&value).expect("package JSON"))
+            .expect("zip content");
+    }
+    zip.finish().expect("finish zip").into_inner()
+}
+
+/// LADDER-ANY: the codes of the `runtime.failed` records written after `after` (a record's
+/// sequence), in order.
+fn failure_codes_after(events: &[PersistedEvent], after: u64) -> Vec<&str> {
+    events
+        .iter()
+        .filter(|event| event.sequence() > after)
+        .filter_map(|event| match event.payload() {
+            EventPayload::Runtime(RuntimePayload::Failed(record)) => {
+                Some(record.outcome().code().as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// LADDER-ANY 1 (A1): the return-home package's `entry_page` is `any`. Its run fails on an
+/// unknown, changing screen and the ladder holds. The screen then shows `home`, a page of the
+/// package, while its second row keeps moving (a page whose picture never stands still). The
+/// recheck's probe is still changing, but its last frame shows that page: the return-home rung
+/// runs again after the one hold and recovers. One changing verdict only (the recheck records
+/// none), `rungs_tried` 1, a probe before the hold and one after it, no comparison failure and no
+/// application stop.
+#[test]
+fn ladder_any_1_a_recheck_that_recognises_a_page_of_an_any_entry_package_reruns_return_home() {
+    let ladder = settle_ladder_with(screen_config(), Some(MOVING), Some(&any_return_home(false)));
+    wait_for(&ladder.host, "the screen-changing record", |events| {
+        changing_records(events) >= 1
+    });
+    let events = all_events(&ladder.host);
+    let records = rung_records(&events);
+    let [held] = records.as_slice() else {
+        panic!("one rung record so far");
+    };
+    assert!(is_changing(held), "the first probe makes no comparison");
+    assert!(ladder_finished(&events).is_none(), "the ladder holds");
+    let held_at = held.event.sequence();
+
+    // The screen shows the package's `home` and still moves; the package's tap leads to its
+    // target page.
+    ladder.state.unknown_capture.store(false, Ordering::Release);
+    ladder
+        .state
+        .transition_capture_after_input
+        .store(true, Ordering::Release);
+    assert!(
+        ladder.moving.load(Ordering::Acquire),
+        "the screen still moves"
+    );
+    ladder.clock.advance(RECHECK_MS);
+    wait_for(
+        &ladder.host,
+        "the ladder's end, or a second changing verdict",
+        |events| ladder_finished(events).is_some() || changing_records(events) > 1,
+    );
+    let events = all_events(&ladder.host);
+    assert_eq!(
+        changing_records(&events),
+        1,
+        "a recognised page of the package is not held again"
+    );
+    wait_for_ladder_end(&ladder.host, POLICY_INSTANCE_ALIAS);
+
+    let events = all_events(&ladder.host);
+    let records = rung_records(&events);
+    let [changing, recovered] = records.as_slice() else {
+        panic!(
+            "two rung records: {:?}",
+            records
+                .iter()
+                .map(|record| (record.rung, record.rung_result, code_of(record)))
+                .collect::<Vec<_>>()
+        );
+    };
+    assert!(is_changing(changing));
+    assert_eq!(
+        (recovered.rung, recovered.rung_result),
+        (RecoveryRung::ReturnHome, RecoveryRungOutcome::Recovered),
+        "the return-home rung ran again and recovered"
+    );
+    assert!(recovered.run_id.is_some(), "a run of its own");
+    assert_ne!(recovered.run_id, changing.run_id, "a new return-home run");
+    assert!(
+        recovered.event.timestamp_unix_ms() - changing.event.timestamp_unix_ms() >= RECHECK_MS,
+        "the rerun came after the hold"
+    );
+    let (_, ladder_result, rungs_tried) = ladder_finished(&events).expect("the ladder's end");
+    assert_eq!(
+        (ladder_result, rungs_tried),
+        (RecoveryLadderOutcome::Recovered, 1)
+    );
+    assert_eq!(
+        probe_records(&events, EventType::CaptureCompleted).len() as u64,
+        2 * PROBE_FRAMES,
+        "a probe before the hold and one after it"
+    );
+    assert_eq!(
+        failures_after(&events, held_at),
+        0,
+        "the comparison was made"
+    );
+    assert_eq!(
+        application_commands(&ladder.state),
+        0,
+        "no application stop"
+    );
+    assert!(ladder.host.fatal_error().expect("runtime health").is_none());
+    ladder.host.close().expect("close host");
+    drop(ladder.root);
+}
+
+/// LADDER-ANY 2 (A1): the same `any` package, but the screen stays unknown and keeps changing.
+/// The recheck's last frame shows no page of the package, so the recheck holds as before: a second
+/// changing verdict of the same return-home run (no run between the two), held since the first
+/// one, with its next wait; no comparison failure, the ladder still holding and no application
+/// stop.
+#[test]
+fn ladder_any_2_an_unrecognised_changing_screen_still_holds_for_an_any_entry_package() {
+    let ladder = settle_ladder_with(screen_config(), Some(MOVING), Some(&any_return_home(false)));
+    wait_for(&ladder.host, "the screen-changing record", |events| {
+        changing_records(events) >= 1
+    });
+    ladder.clock.advance(RECHECK_MS);
+    wait_for(
+        &ladder.host,
+        "another rung record, or the ladder's end",
+        |events| rung_records(events).len() > 1 || ladder_finished(events).is_some(),
+    );
+    let events = all_events(&ladder.host);
+    let records = rung_records(&events);
+    let [first, second] = records.as_slice() else {
+        panic!(
+            "two rung records: {:?}",
+            records
+                .iter()
+                .map(|record| (record.rung, record.rung_result, code_of(record)))
+                .collect::<Vec<_>>()
+        );
+    };
+    assert!(
+        is_changing(first) && is_changing(second),
+        "the unrecognised changing screen is held again"
+    );
+    assert_eq!(
+        first.run_id, second.run_id,
+        "no return-home run between the two verdicts"
+    );
+    let outcome = second
+        .outcome
+        .as_ref()
+        .expect("the second changing outcome");
+    assert!(
+        millis(outcome, "held_ms") >= RECHECK_MS,
+        "held since the first verdict: {outcome:?}"
+    );
+    assert!(
+        value(outcome, "retry_after_ms").as_u64().is_some(),
+        "the ladder holds again: {outcome:?}"
+    );
+    assert_eq!(
+        failures_after(&events, first.event.sequence()),
+        0,
+        "the comparison was made"
+    );
+    assert!(
+        ladder_finished(&events).is_none(),
+        "the ladder holds the instance"
+    );
+    assert_eq!(
+        application_commands(&ladder.state),
+        0,
+        "no application stop"
+    );
+    close_while_holding(ladder.host);
+    drop(ladder.root);
+}
+
+/// LADDER-ANY 3 (A2: the limit and the time held are unchanged). At every hold the recheck's last
+/// frame shows `home`, a page of the `any` package, on the moving screen, so the return-home rung
+/// runs again each time; each rerun meets the unknown, changing screen again (shown once the
+/// ladder is about to run it, `hold_next_rung_step`) and fails `contained_task_page_unknown`, and
+/// the probe right after it, a first probe, records its changing verdict. The time held counts
+/// from the climb's first verdict across the reruns: held 0, then each verdict at least the one
+/// before and its wait, the last at the limit without a wait; then the climb goes on to the
+/// application restart rung (`on_exhausted` `escalate`, the default), which stops the
+/// application. Four verdicts, each of a return-home run of its own (three reruns), and no fourth
+/// hold.
+#[test]
+fn ladder_any_3_reruns_that_fail_again_keep_the_time_held_and_escalate_at_the_limit() {
+    let ladder = settle_ladder_with(screen_config(), Some(MOVING), Some(&any_return_home(false)));
+    let mut verdicts = 0;
+    loop {
+        verdicts += 1;
+        wait_for(&ladder.host, "the next screen-changing record", |events| {
+            changing_records(events) >= verdicts
+        });
+        let events = all_events(&ladder.host);
+        let records = rung_records(&events);
+        let last = records
+            .iter()
+            .rfind(|record| is_changing(record))
+            .and_then(|record| record.outcome.as_ref())
+            .expect("the last changing outcome");
+        let Some(wait_ms) = value(last, "retry_after_ms").as_u64() else {
+            break;
+        };
+        assert!(verdicts < 4, "a fourth hold beyond max_wait_ms: {last:?}");
+        // The recheck after this hold sees `home` on the moving screen and is about to run the
+        // return-home rung again; the rerun meets the unknown screen.
+        let (at, go) = hold_next_rung_step(&ladder.host);
+        ladder.state.unknown_capture.store(false, Ordering::Release);
+        ladder.clock.advance(wait_ms);
+        at.recv_timeout(GATE_WAIT)
+            .expect("the recheck recognises home and is about to run return home again");
+        ladder.state.unknown_capture.store(true, Ordering::Release);
+        go.send(()).expect("the rerun goes on");
+    }
+    assert_eq!(verdicts, 4, "changing verdicts until the limit");
+    wait_for_ladder_end(&ladder.host, POLICY_INSTANCE_ALIAS);
+
+    let events = all_events(&ladder.host);
+    let records = rung_records(&events);
+    let changing = records
+        .iter()
+        .filter(|record| is_changing(record))
+        .collect::<Vec<_>>();
+    assert_eq!(changing.len(), 4, "one verdict of each return-home run");
+    let mut held_before = None::<u64>;
+    for record in &changing {
+        let outcome = record.outcome.as_ref().expect("changing outcome");
+        let held_ms = millis(outcome, "held_ms");
+        let retry_after_ms = value(outcome, "retry_after_ms").as_u64();
+        assert_eq!(millis(outcome, "limit_ms"), MAX_WAIT_MS, "{outcome:?}");
+        assert_eq!(
+            first_cause(outcome),
+            Some(PAGE_UNKNOWN),
+            "each run failed on the unknown screen: {outcome:?}"
+        );
+        match held_before {
+            None => assert_eq!(held_ms, 0, "{outcome:?}"),
+            Some(at_least) => assert!(
+                held_ms >= at_least,
+                "a rerun does not count the time held again: {outcome:?}"
+            ),
+        }
+        let expected = (held_ms < MAX_WAIT_MS).then(|| RECHECK_MS.min(MAX_WAIT_MS - held_ms));
+        assert_eq!(retry_after_ms, expected, "{outcome:?}");
+        held_before = Some(held_ms + retry_after_ms.unwrap_or(0));
+    }
+    let runs = changing
+        .iter()
+        .map(|record| record.run_id.expect("each verdict's return-home run"))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(runs.len(), 4, "a rerun between every two verdicts");
+    assert!(
+        records.iter().any(|record| {
+            record.rung == RecoveryRung::ApplicationRestart
+                && record.rung_result != RecoveryRungOutcome::Skipped
+        }),
+        "the application restart rung runs at the limit"
+    );
+    assert_eq!(
+        application_commands(&ladder.state),
+        1,
+        "the application restart rung stops the application"
+    );
+    let (_, ladder_result, _) = ladder_finished(&events).expect("the ladder's end");
+    assert_eq!(ladder_result, RecoveryLadderOutcome::Exhausted);
+    assert!(ladder.host.fatal_error().expect("runtime health").is_none());
+    ladder.host.close().expect("close host");
+    drop(ladder.root);
+}
+
+/// LADDER-ANY 4 (A2: the first probe makes no comparison). The `any` package that declares
+/// `error` its error page is the scheduled package and the return-home package, and the screen
+/// shows `error` from the start while its second row moves. The scheduled run and the return-home
+/// run each stand on that page, which no operation leaves, and fail
+/// `contained_task_error_page_reached` (`pack_logic_mismatch`, a listed class). The gate's first
+/// probe finds the screen changing, and its last frame shows `error`, a page of the package; still
+/// the rung is recorded with its changing verdict (held 0, with its wait) and is not run again;
+/// the ladder holds, no application stop.
+#[test]
+fn ladder_any_4_the_first_probe_compares_nothing_though_its_frame_shows_a_page_of_the_package() {
+    let package = any_return_home(true);
+    let ladder = settle_ladder_from(
+        screen_config(),
+        Some(MOVING),
+        Some((package.as_slice(), package.as_slice())),
+        |state| {
+            state.unknown_capture.store(false, Ordering::Release);
+            state
+                .error_capture_after_capture
+                .store(1, Ordering::Release);
+        },
+    );
+    wait_for(&ladder.host, "the screen-changing record", |events| {
+        changing_records(events) >= 1
+    });
+    let events = all_events(&ladder.host);
+    let records = rung_records(&events);
+    let [held] = records.as_slice() else {
+        panic!("one rung record so far");
+    };
+    assert!(
+        is_changing(held),
+        "the first probe makes no comparison, so its changing verdict is recorded"
+    );
+    let outcome = held.outcome.as_ref().expect("the changing outcome");
+    assert_eq!(
+        first_cause(outcome),
+        Some(ERROR_PAGE_REACHED),
+        "the run stood on a page of the package: {outcome:?}"
+    );
+    assert_eq!(
+        (value(outcome, "held_ms"), value(outcome, "retry_after_ms")),
+        (json!(0), json!(RECHECK_MS))
+    );
+    assert!(ladder_finished(&events).is_none(), "the ladder holds");
+    assert_eq!(
+        application_commands(&ladder.state),
+        0,
+        "no application stop"
+    );
+    close_while_holding(ladder.host);
+    drop(ladder.root);
+}
+
+/// LADDER-ANY 5 (A2): the return-home package is a step plan whose first step starts from `any`
+/// (it restarts the application and expects `home`): its run acts before it looks, so a recheck
+/// never compares a frame with it. Its run fails on the unknown, changing screen after its restart
+/// and the ladder holds; the screen then shows `home`, still moving. The recheck holds as before:
+/// a second changing verdict of the same return-home run (no rerun: no application command since
+/// the first verdict), held since the first one, with its next wait; nothing recorded for a
+/// comparison.
+#[test]
+fn ladder_any_5_a_step_plan_starting_from_any_is_not_compared_at_the_recheck() {
+    let ladder = settle_ladder_with(
+        screen_config(),
+        Some(MOVING),
+        Some(&linear_any_return_home()),
+    );
+    wait_for(&ladder.host, "the screen-changing record", |events| {
+        changing_records(events) >= 1
+    });
+    let commands = application_commands(&ladder.state);
+    ladder.state.unknown_capture.store(false, Ordering::Release);
+    assert!(
+        ladder.moving.load(Ordering::Acquire),
+        "the screen still moves"
+    );
+    ladder.clock.advance(RECHECK_MS);
+    wait_for(
+        &ladder.host,
+        "another rung record, or the ladder's end",
+        |events| rung_records(events).len() > 1 || ladder_finished(events).is_some(),
+    );
+    let events = all_events(&ladder.host);
+    let records = rung_records(&events);
+    let [first, second] = records.as_slice() else {
+        panic!(
+            "two rung records: {:?}",
+            records
+                .iter()
+                .map(|record| (record.rung, record.rung_result, code_of(record)))
+                .collect::<Vec<_>>()
+        );
+    };
+    assert!(
+        is_changing(first) && is_changing(second),
+        "the step plan's screen is held again though it shows its page"
+    );
+    assert_eq!(
+        first.run_id, second.run_id,
+        "no return-home run between the two verdicts"
+    );
+    let outcome = second
+        .outcome
+        .as_ref()
+        .expect("the second changing outcome");
+    assert!(
+        millis(outcome, "held_ms") >= RECHECK_MS,
+        "held since the first verdict: {outcome:?}"
+    );
+    assert!(
+        value(outcome, "retry_after_ms").as_u64().is_some(),
+        "the ladder holds again: {outcome:?}"
+    );
+    assert_eq!(
+        failures_after(&events, first.event.sequence()),
+        0,
+        "nothing compared"
+    );
+    assert_eq!(
+        application_commands(&ladder.state),
+        commands,
+        "no restart of a rerun"
+    );
+    assert!(
+        ladder_finished(&events).is_none(),
+        "the ladder holds the instance"
+    );
+    close_while_holding(ladder.host);
+    drop(ladder.root);
+}
+
+/// LADDER-ANY 7 (A2: a comparison that cannot be made). The `any` package's run fails on the
+/// unknown, changing screen and the ladder holds. The device then delivers frames of another shape
+/// (`UNMAPPED_EXTENT`) that show `home` and still move. The recheck's probe is changing; its last
+/// frame, read back, is refused by the display adapter's frame gate (`display_map_unresolved`):
+/// the refusal is recorded once, the frame counts as showing no page, and the recheck holds as
+/// before: a second changing verdict of the same return-home run, held since the first one, with
+/// its next wait; no application stop.
+#[test]
+fn ladder_any_7_a_frame_the_display_gate_refuses_is_recorded_and_shows_no_page() {
+    let ladder = settle_ladder_with(screen_config(), Some(MOVING), Some(&any_return_home(false)));
+    wait_for(&ladder.host, "the screen-changing record", |events| {
+        changing_records(events) >= 1
+    });
+    *ladder
+        .state
+        .physical_task_extent
+        .lock()
+        .expect("fake physical task extent") = Some(UNMAPPED_EXTENT);
+    ladder.state.unknown_capture.store(false, Ordering::Release);
+    ladder.clock.advance(RECHECK_MS);
+    wait_for(
+        &ladder.host,
+        "another rung record, or the ladder's end",
+        |events| rung_records(events).len() > 1 || ladder_finished(events).is_some(),
+    );
+    let events = all_events(&ladder.host);
+    let records = rung_records(&events);
+    let [first, second] = records.as_slice() else {
+        panic!(
+            "two rung records: {:?}",
+            records
+                .iter()
+                .map(|record| (record.rung, record.rung_result, code_of(record)))
+                .collect::<Vec<_>>()
+        );
+    };
+    assert!(
+        is_changing(first) && is_changing(second),
+        "a frame the gate refuses shows no page, and the screen is held again"
+    );
+    assert_eq!(
+        first.run_id, second.run_id,
+        "no return-home run between the two verdicts"
+    );
+    let outcome = second
+        .outcome
+        .as_ref()
+        .expect("the second changing outcome");
+    assert!(
+        millis(outcome, "held_ms") >= RECHECK_MS,
+        "held since the first verdict: {outcome:?}"
+    );
+    assert!(
+        value(outcome, "retry_after_ms").as_u64().is_some(),
+        "the ladder holds again: {outcome:?}"
+    );
+    let failures = failure_codes_after(&events, first.event.sequence());
+    assert_eq!(
+        failures
+            .iter()
+            .filter(|code| **code == DISPLAY_MAP_UNRESOLVED)
+            .count(),
+        1,
+        "the gate's refusal is recorded once: {failures:?}"
     );
     assert!(
         ladder_finished(&events).is_none(),

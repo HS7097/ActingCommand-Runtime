@@ -3509,6 +3509,20 @@ enum EntryFrame {
     Unmatched(Scene),
 }
 
+/// LADDER-ANY (the coordinator's ruling of 12-10): what a run of a package that the host starts
+/// itself ([`PreparedContainedTask::run_host_package`]) recognises its entry by, as
+/// [`PreparedContainedTask::entry_pages_on_frame`] compares one frame with it.
+enum EntryRecognition {
+    /// The pages its entry lists ([`PreparedContainedTask::navigation_entry_pages`]): a frame
+    /// shows those of them it matches.
+    Listed(Vec<String>),
+    /// Every page of a page-graph package whose `entry_page` is `any` and whose run looks before it
+    /// acts: its first wait for any page of the package (`capture_until_page`) evaluates them all
+    /// in one scene evaluation, and a frame shows the one page it matches; more than one matched
+    /// page is that wait's `contained_task_recognition_conflict`.
+    AnyPage,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainedTaskOutcome {
     pub outcome: TaskOutcome,
@@ -5272,26 +5286,71 @@ impl PreparedContainedTask {
             .collect())
     }
 
-    /// #411 A56 (P10): the pages of this package's entry ([`Self::navigation_entry_pages`]: its
+    /// #411 A56 (P10): the pages a run of this package that the host starts itself recognises at
+    /// its entry that `frame` shows: the pages of its entry ([`Self::navigation_entry_pages`]: its
     /// declared `entry_page`, one page or an entry page set, or a `linear_steps` package's first
-    /// step page) that `frame` shows. The frame goes through the display adapter's frame gate
-    /// under the game's declaration `layout` (`None` without one), as every frame the kernel
-    /// recognises, and the entry pages are evaluated on its scale frame in one scene evaluation
-    /// ([`Self::matching_pages_on_scene`]). Empty, the frame untouched, for a package whose entry
-    /// lists no page (an application entry, `any`, or no `entry_page`). A frame the gate refuses,
-    /// or an evaluation error, is its refusal.
+    /// step page) it matches; LADDER-ANY (the coordinator's ruling of 12-10): for a page-graph
+    /// package whose `entry_page` is `any` and whose run looks before it acts, the one page of the
+    /// package it matches, as that run's first wait for any page of the package recognises it
+    /// (every page of the package, in one scene evaluation; more than one matched page is that
+    /// wait's `contained_task_recognition_conflict`). The frame goes through the display adapter's
+    /// frame gate under the game's declaration `layout` (`None` without one), as every frame the
+    /// kernel recognises, and the pages are evaluated on its scale frame in one scene evaluation
+    /// ([`Self::matching_pages_on_scene`]). Empty, the frame untouched, for a package whose run
+    /// recognises no page before it acts or has no entry to recognise
+    /// ([`Self::recognises_entry_on_frame`]). A frame the gate refuses, or an evaluation error, is
+    /// its refusal.
     pub fn entry_pages_on_frame(
         &self,
         frame: &Frame,
         layout: Option<&StandardPackDisplayLayout>,
     ) -> Result<Vec<String>, ContainedTaskError> {
-        let Some(entry) = self.navigation_entry_pages() else {
+        let Some(entry) = self.entry_recognition() else {
             return Ok(Vec::new());
         };
         let scale = self.control.resolution.validate_frame(frame, layout)?;
         let scene = scale.scene()?;
-        let pages = entry.iter().map(String::as_str).collect::<Vec<_>>();
-        self.matching_pages_on_scene(&scene, &pages)
+        match entry {
+            EntryRecognition::Listed(pages) => {
+                let pages = pages.iter().map(String::as_str).collect::<Vec<_>>();
+                self.matching_pages_on_scene(&scene, &pages)
+            }
+            EntryRecognition::AnyPage => {
+                let matched = self.matching_pages_on_scene(&scene, &self.page_ids())?;
+                if matched.len() > 1 {
+                    return Err(ContainedTaskError::with_detail(
+                        ExecutionKernelCode::ContainedTaskRecognitionConflict.code(),
+                        matched.join(","),
+                    ));
+                }
+                Ok(matched)
+            }
+        }
+    }
+
+    /// LADDER-ANY (the coordinator's ruling of 12-10): whether [`Self::entry_pages_on_frame`]
+    /// compares a frame with this package at all: its entry lists a page, or it is a page-graph
+    /// package whose `entry_page` is `any` and whose run, started by the host, looks before it
+    /// acts. `false` for a package whose run acts before it looks (a `linear_steps` package whose
+    /// first step starts from `any`, a page-graph application entry, R24) and for a page-graph
+    /// package without `entry_page`.
+    pub fn recognises_entry_on_frame(&self) -> bool {
+        self.entry_recognition().is_some()
+    }
+
+    /// LADDER-ANY: what a run of this package that the host starts itself
+    /// ([`Self::run_host_package`]) recognises its entry by. A page-graph package whose
+    /// `entry_page` is `any` first waits for any page of the package (`capture_until_page`), unless
+    /// its first operation is a `from: "any"` application effect, which such a run takes before
+    /// any capture ([`Self::has_graph_application_entry`]).
+    fn entry_recognition(&self) -> Option<EntryRecognition> {
+        if let Some(pages) = self.navigation_entry_pages() {
+            return Some(EntryRecognition::Listed(pages));
+        }
+        (self.control.execution_mode != linear::LINEAR_STEPS
+            && self.has_application_entry()
+            && !self.has_graph_application_entry())
+        .then_some(EntryRecognition::AnyPage)
     }
 
     /// Workflow #373 NAV-5 (M-373 §5.2 item 1, §5.3 item 4): one new frame for a locate or a

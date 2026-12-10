@@ -3646,11 +3646,12 @@ impl HostShared {
     /// `busy.screen.max_wait_ms` since its first "changing" verdict, the ladder holds
     /// `busy.screen.recheck_ms`, no longer than what is left (S1's hold,
     /// `ladder_hold_until`), and probes again: settled, it runs the return-home rung again with
-    /// `deadline_ms` (`Rerun`); changing, it first compares the probe's last frame with the
-    /// return-home package's entry pages (#411 A56, `return_home_entry_shown`) and runs the rung
-    /// again when the frame shows one (`Rerun`), else it holds again; a probe that cannot be made
-    /// goes on to the next rung (`Escalate`). The first probe makes no comparison: the run that
-    /// just failed saw that screen. At the limit `busy.screen.on_exhausted` decides: `stop` ends
+    /// `deadline_ms` (`Rerun`); changing, it first compares the probe's last frame with the pages
+    /// the return-home package recognises at its entry (#411 A56, LADDER-ANY:
+    /// `return_home_entry_shown`) and runs the rung again when the frame shows one (`Rerun`),
+    /// else it holds again; a probe that cannot be made goes on to the next rung (`Escalate`).
+    /// The first probe makes no comparison: the run that just failed saw that screen. At the
+    /// limit `busy.screen.on_exhausted` decides: `stop` ends
     /// the ladder `exhausted` with `recovery_ladder_hold_exhausted` and no restart (`Ended`),
     /// `escalate` goes on to the next rung (`Escalate`). A holding interruption during a hold,
     /// or a renewal refused before a later probe or before an entry page's rerun (renewed to
@@ -3957,17 +3958,22 @@ impl HostShared {
     }
 
     /// #411 A56 (P10; Friday review item 8; #411 comment 6355995369, fix 1): whether `frame`, the
-    /// last frame of a recheck's changing probe, shows a page of the return-home package's entry
-    /// (its declared `entry_page`, one page or an entry page set; a `linear_steps` package's first
-    /// step page), recognised as the package recognises its pages: the climb's return-home
-    /// package (the one its rung runs) admitted again, the frame read back from its artifact, as a
-    /// Lab operation reads its frames, and compared through the display adapter's frame gate under
-    /// the game's declaration (`PreparedContainedTask::entry_pages_on_frame`). A package whose
-    /// entry lists no page (`any`, or none) shows none, and no frame is read. A comparison that
-    /// cannot be made (the package not admitted, the game's standard-pack root refused, the frame
-    /// unreadable, refused by the gate or not evaluated) is recorded under the frame's links and
-    /// shows none, so the hold goes on as before; only a failure that poisons the Runtime is
-    /// returned.
+    /// last frame of a recheck's changing probe, shows a page the return-home package's run
+    /// recognises at its entry: a page of its entry (its declared `entry_page`, one page or an
+    /// entry page set; a `linear_steps` package's first step page), or, LADDER-ANY (the
+    /// coordinator's ruling of 12-10), for a page-graph package whose `entry_page` is `any` and
+    /// whose run looks before it acts, the one page of the package its first wait for any page
+    /// would take, recognised as the package recognises its pages: the climb's return-home package
+    /// (the one its rung runs) admitted again, the frame read back from its artifact, as a Lab
+    /// operation reads its frames, and compared through the display adapter's frame gate under the
+    /// game's declaration (`PreparedContainedTask::entry_pages_on_frame`). A package whose run
+    /// recognises no page before it acts (a `linear_steps` package whose first step starts from
+    /// `any`, a page-graph application entry) or has no entry to recognise (a page-graph package
+    /// without `entry_page`) shows none, and no frame is read
+    /// (`PreparedContainedTask::recognises_entry_on_frame`). A comparison that cannot be made (the
+    /// package not admitted, the game's standard-pack root refused, the frame unreadable, refused
+    /// by the gate or not evaluated) is recorded under the frame's links and shows none, so the
+    /// hold goes on as before; only a failure that poisons the Runtime is returned.
     fn return_home_entry_shown(
         &self,
         pending: &PendingRecoveryLadder,
@@ -4014,7 +4020,7 @@ impl HostShared {
             Ok(prepared) => prepared,
             Err(failure) => return not_compared(failure),
         };
-        if prepared.navigation_entry_pages().is_none() {
+        if !prepared.recognises_entry_on_frame() {
             return Ok(false);
         }
         // Workflow #392 DA-2b-B: the frame is compared under the declaration a run of the
