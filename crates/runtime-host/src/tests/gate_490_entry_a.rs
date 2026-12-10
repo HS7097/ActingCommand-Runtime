@@ -7221,9 +7221,6 @@ const SERVER_SK: &str = "fixture-server-sk";
 /// the case the ruling names (fix round 1, the review's S4: a rule of game A's list, no longer a
 /// pair no catalogue task names).
 const PLACED_TWICE: &str = "fixture.placed-twice";
-/// SETASIDE-KEEP fix round 1 (SK1, the review's S4): a third instance of [`TwoGames`]'s host that
-/// no binding names, so the workbench's check cannot tell its game.
-const UNBOUND: &str = "fixture-instance-unbound";
 /// SETASIDE-KEEP fix round 1 (SK1, the review's S4): the device group of [`TwoGames`]'s two
 /// bound instances.
 const DEVICE_SK: &str = "device.sk";
@@ -7259,7 +7256,9 @@ fn place_one_rule(
 /// two rules of the one package `PLACED`; the second instance plays game B, whose root holds
 /// `PLACED_B` and its package (no pool, profiles of its own, as `gate_rl1b`'s game B). Fix round 1
 /// (the review's S4): the two are members of one device (the device group `DEVICE_SK`, keyed by
-/// the smaller id), and a third instance, `UNBOUND`, is registered that no binding names.
+/// the smaller id). No instance stands beside them that no binding names: the host holds the
+/// registered aliases to the configured identities (`policy_instance_metadata_untrusted`), so the
+/// check's release of an instance whose game it cannot tell is not reached from a running host.
 pub(super) struct TwoGames {
     pub(super) host: RuntimeHost,
     clock: Arc<ManualRuntimeClock>,
@@ -7344,11 +7343,6 @@ impl TwoGames {
                     member_b,
                     Arc::new(FakeState::default()),
                 ),
-                (
-                    UNBOUND.to_owned(),
-                    instance_id(),
-                    Arc::new(FakeState::default()),
-                ),
             ])),
         )
         .expect("start the composer-mode host");
@@ -7415,16 +7409,16 @@ impl TwoGames {
     }
 }
 
-/// SK1 (the ruling's assertion 1, the release of its 2 and the game's half of its 5;
-/// [`TwoGames`], two members of one device that run two games): after the first check (it
-/// activates the first catalogue) the pairs of game A's two rules of one package on its member,
-/// one of game B's and one of the third instance no binding names are set aside (seeded: one
-/// failure against each under a threshold of 1), as the case the ruling names left two tasks of
-/// one package on the broken member; the next check, nothing changed, leaves them. Game B's
-/// package placed again: the check after releases game B's pair and the third instance's, whose
-/// game it cannot tell (no count in a row, no wait, not set aside; the failure against it kept),
-/// and leaves game A's two set aside as they were. Game A's placed again: the check after releases
-/// game A's two as well. No check activates a catalogue: the marks release the pairs.
+/// SK1 (the ruling's assertion 1 and the release of its 2; [`TwoGames`], two members of one
+/// device that run two games): after the first check (it activates the first catalogue) the pairs
+/// of game A's two rules of one package on its member and one of game B's are set aside (seeded:
+/// one failure against each under a threshold of 1), as the case the ruling names left two tasks
+/// of one package on the broken member; the next check, nothing changed, leaves them. Game B's
+/// package placed again: the check after releases game B's pair (no count in a row, no wait, not
+/// set aside; the failure against it kept) and leaves game A's two set aside as they were. Game
+/// A's placed again: the check after releases game A's two as well. No check activates a
+/// catalogue: the marks release the pairs. The game's half of the ruling's assertion 5 (an
+/// instance whose game the check cannot tell) is not written: see [`TwoGames`].
 #[test]
 fn entry_sk1_another_games_placement_leaves_a_set_aside_pair_and_its_own_games_releases_it() {
     let games = TwoGames::start();
@@ -7440,12 +7434,14 @@ fn entry_sk1_another_games_placement_leaves_a_set_aside_pair_and_its_own_games_r
             )
             .expect("set game A's pair aside");
     }
-    for (alias, task_id) in [(POLICY_INSTANCE_ALIAS_B, PLACED_B), (UNBOUND, PLACED)] {
-        games
-            .host
-            .seed_entry_pair_for_test(alias, task_id, (1, POLICY_NOW_UNIX_MS, 0, true))
-            .expect("set the pair aside");
-    }
+    games
+        .host
+        .seed_entry_pair_for_test(
+            POLICY_INSTANCE_ALIAS_B,
+            PLACED_B,
+            (1, POLICY_NOW_UNIX_MS, 0, true),
+        )
+        .expect("set game B's pair aside");
     let pair_of = |alias: &str, task_id: &str| {
         games
             .host
@@ -7462,9 +7458,11 @@ fn entry_sk1_another_games_placement_leaves_a_set_aside_pair_and_its_own_games_r
             "{task_id}: nothing changed"
         );
     }
-    for (alias, task_id) in [(POLICY_INSTANCE_ALIAS_B, PLACED_B), (UNBOUND, PLACED)] {
-        assert_eq!(pair_of(alias, task_id), aside, "{alias}: nothing changed");
-    }
+    assert_eq!(
+        pair_of(POLICY_INSTANCE_ALIAS_B, PLACED_B),
+        aside,
+        "game B's: nothing changed"
+    );
     let activated = games.activations();
 
     games.place_b_again(10);
@@ -7481,11 +7479,6 @@ fn entry_sk1_another_games_placement_leaves_a_set_aside_pair_and_its_own_games_r
         released,
         "its own game's placement releases it, the failure against it kept"
     );
-    assert_eq!(
-        pair_of(UNBOUND, PLACED),
-        released,
-        "an instance whose game the check cannot tell is released, the failure against it kept"
-    );
 
     games.place_a_again(10);
     games.check(3);
@@ -7497,7 +7490,6 @@ fn entry_sk1_another_games_placement_leaves_a_set_aside_pair_and_its_own_games_r
         );
     }
     assert_eq!(pair_of(POLICY_INSTANCE_ALIAS_B, PLACED_B), released);
-    assert_eq!(pair_of(UNBOUND, PLACED), released);
     assert_eq!(
         games.activations(),
         activated,
