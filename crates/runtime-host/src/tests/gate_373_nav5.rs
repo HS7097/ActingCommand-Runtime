@@ -2091,6 +2091,76 @@ fn nav5_a_real_navigation_exhaustion_starts_the_configured_ladder_profile() {
     assert_eq!(finished, Some(RecoveryLadderOutcome::Exhausted));
 }
 
+// REC-CONTENT (the coordinator's ruling of 12-10, C4, test 5): an entry fact a run's navigation
+// records (`host/navigation.rs`) that the ledger's content check refuses fails only that run, with
+// the check's code. The next route a navigation plans is recorded from an empty page
+// (`RuntimeHost::refuse_next_planned_route_for_test`): the page-graph package's direct run starts
+// on `shop`, its gate locates `shop` once and plans its route to `home`, whose fact is refused
+// (`invalid_task_semantic_label`). The run is Failed with that code, not fatal, before any hop or
+// input; its terminal carries it; no route is in the ledger; its gate closed (`FailClosed`) with
+// the code; nothing is latched; one breach warning tells it, in the ledger and in the daemon's
+// log. The next direct run of the instance plans its route, hops and completes.
+#[test]
+fn rec_content_5_an_entry_fact_the_content_check_refuses_fails_only_its_run() {
+    const LABEL_REFUSED: &str = "invalid_task_semantic_label";
+    let state = Arc::new(FakeState::default());
+    screens(&state, vec![SHOP, HOME, DONE]);
+    state.physical_task_geometry.store(true, Ordering::Release);
+    let temp = TempDir::new().expect("tempdir");
+    let root = world(temp.path());
+    root.default_navigation();
+    let log = Arc::new(super::gate_run_scope::DaemonLog::default());
+    let host = RuntimeHost::start(
+        config(&temp)
+            .with_standard_packs_root(Some(root.root.clone()))
+            .with_daemon_reporter(log.clone()),
+        Arc::new(FakeProvider::one(ALIAS, instance_id(), Arc::clone(&state))),
+    )
+    .expect("runtime host");
+    host.refuse_next_planned_route_for_test()
+        .expect("refuse the next planned route");
+
+    let run = run_direct(&host, &temp, "main", &graph_main());
+
+    let receipt = run.receipt.as_ref().expect("the receipt");
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert_eq!(receipt.outcome().code().as_str(), LABEL_REFUSED);
+    assert!(
+        !receipt.error_projection().expect("the run's failure").fatal,
+        "{receipt:?}"
+    );
+    assert_eq!(run.failure().code().as_str(), LABEL_REFUSED);
+    assert!(
+        run.routes().is_empty(),
+        "the refused route is not in the ledger"
+    );
+    assert_eq!(run.located().len(), 1);
+    assert!(
+        run.facts().into_iter().any(|fact| matches!(
+            fact,
+            TaskSemanticFact::EntryTargetDisposition {
+                disposition: TaskEntryTargetDisposition::FailClosed,
+                outcome: Some(outcome),
+            } if outcome.code().as_str() == LABEL_REFUSED
+        )),
+        "the gate closed with the breach"
+    );
+    assert_eq!(inputs(&state), 0, "no hop ran");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    let warnings = super::gate_run_scope::recorded_breaches(&host);
+    let [(_, warning)] = warnings.as_slice() else {
+        panic!("one breach warning: {warnings:?}")
+    };
+    assert_eq!(warning.value("failure_code"), Some(&json!(LABEL_REFUSED)));
+    assert_eq!(log.breaches().len(), 1);
+
+    let next = run_direct(&host, &temp, "next", &graph_main());
+    assert!(next.succeeded(), "{:?}", next.receipt);
+    assert_eq!(next.routes().len(), 1);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close runtime host");
+}
+
 // Workflow #411 slice E4, T4 (B39 A part): an unmatched entry after a prerequisite names the
 // outcome key the layer's run ended on. A child module, so it reuses this world's fixtures.
 #[path = "gate_411_e4.rs"]

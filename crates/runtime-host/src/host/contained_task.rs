@@ -3333,20 +3333,23 @@ impl RuntimeContainedTask<'_> {
         }
         // Failure finalization may record this observation after the execution deadline.
         // It deliberately does not pass through record_entry_fact / ensure_active.
+        // REC-CONTENT (C5): the geometry is the device's report, so an observation the content
+        // check refuses (insets that leave no safe area, an inconsistent source) is the run's
+        // breach, nothing of it written.
         let event = self
-            .host
-            .append_event(
-                if matches!(
-                    conclusion,
-                    TaskGeometryConclusion::Pass | TaskGeometryConclusion::FixtureNotApplicable
-                ) {
-                    EventSeverity::Info
-                } else {
-                    EventSeverity::Warning
-                },
-                EventSource::Runtime,
-                OriginModule::Runtime,
-                EventActor::Runtime,
+            .append_run_record(
+                (
+                    if matches!(
+                        conclusion,
+                        TaskGeometryConclusion::Pass | TaskGeometryConclusion::FixtureNotApplicable
+                    ) {
+                        EventSeverity::Info
+                    } else {
+                        EventSeverity::Warning
+                    },
+                    EventSource::Runtime,
+                    OriginModule::Runtime,
+                ),
                 links.clone(),
                 TaskPayloadDraft::semantic(
                     TaskSemanticFact::GeometryObserved {
@@ -3363,8 +3366,13 @@ impl RuntimeContainedTask<'_> {
                     },
                     AuditInput::new(),
                 ),
+                HostLocation::ObserveTaskGeometry,
+                None,
             )
             .map_err(|mut failure| {
+                if is_run_breach(&failure) {
+                    return failure;
+                }
                 if let Err(observation_error) = result {
                     failure.error = Box::new(
                         failure
@@ -3763,6 +3771,19 @@ impl RuntimeContainedTask<'_> {
             &result,
             None,
         ) {
+            // REC-CONTENT (C5; the coordinator's revision of 12-10, W4): a recheck whose
+            // observation the content check refused, met after the run's kernel returned, is
+            // dropped and told once; it does not take the place of the run's own failure, which
+            // asked for the recheck: the run ends with that failure, its terminal's code and the
+            // recovery it starts unchanged, as a failure diagnostic of the run that could not be
+            // written is. A recheck follows a failure only, so no run that succeeded meets this. A
+            // warning the ledger refused is that refusal, the Runtime's (U3).
+            if is_run_breach(&failure) {
+                if let Err(warning) = self.tell_breach(&failure.error) {
+                    *execution = Err(ContainedTaskRunError::Boundary(warning));
+                }
+                return;
+            }
             let observation_context = failure.error.lifecycle.as_ref();
             let mut preserved_primary = primary.clone();
             // A newly unconfirmed producer still belongs to the original close owner.
@@ -3813,8 +3834,13 @@ impl RuntimeContainedTask<'_> {
                 EventSeverity::Warning,
                 self.links(),
                 TaskPayloadDraft::semantic(fact, AuditInput::new()),
+                ContractLocation::RunContainedTask,
             )
             .map_err(|mut failure| {
+                // REC-CONTENT (C4): a fact the content check refused is the run's breach, as it is.
+                if is_run_breach(&failure) {
+                    return failure;
+                }
                 failure.error = Box::new(
                     failure
                         .error
@@ -3856,8 +3882,13 @@ impl RuntimeContainedTask<'_> {
                 EventSeverity::Warning,
                 self.links(),
                 TaskPayloadDraft::semantic(fact, AuditInput::new()),
+                ContractLocation::RunContainedTask,
             )
             .map_err(|mut failure| {
+                // REC-CONTENT (C4): a fact the content check refused is the run's breach, as it is.
+                if is_run_breach(&failure) {
+                    return failure;
+                }
                 failure.error = Box::new(
                     failure
                         .error
@@ -4413,28 +4444,100 @@ impl RuntimeContainedTask<'_> {
         self.unwritten_selection_record = Some((poisoned, unrecorded));
     }
 
+    /// A task fact of the run, written through the run's own exit ([`Self::append_run_record`]); a
+    /// fact whose content the ledger's check refuses is a breach of the run at `location`.
     fn append_task(
         &self,
         severity: EventSeverity,
         links: EventLinksDraft,
         payload: TaskPayloadDraft,
+        location: impl Into<Location>,
     ) -> Result<(), RequestFailure> {
         // RUN-SCOPE (P2): a run that met a breach records nothing more of its own.
         self.breach_gate()?;
-        self.host
-            .append_event(
+        self.append_run_record(
+            (severity, EventSource::Runtime, OriginModule::Runtime),
+            links,
+            payload,
+            location,
+            None,
+        )
+        .map(|_| ())
+    }
+
+    /// REC-CONTENT (the coordinator's ruling of 12-10, C1; `contracts/runtime-outcomes.md`, "A
+    /// breach of one run's own account"): the run's one exit for a record of its own path. Under
+    /// the fact write gate, as for every record, its draft is made and checked by the ledger's
+    /// content check once ([`HostShared::draft_under_fact_gate`]). A draft the check refuses for
+    /// what the record itself holds (`crate::events::record_content_refusal`) is a breach of the
+    /// run ([`run_breach`], the check's own code at `location`): nothing is written, and the run
+    /// ends failed with it. A draft not made (an identifier, the clock) or refused for what is not
+    /// its content (`crate::events::NOT_RECORD_CONTENT`) is the Runtime's. A passed draft is
+    /// written as it is, not checked again ([`HostShared::append_sanitized_under_fact_gate`]), the
+    /// fact store synchronized and the pipeline told, as `HostShared::append_event_observed` does
+    /// for every record: the same records, in the same order, with the same sequence numbers; a
+    /// failure of the write (the ledger's own rules of a run among them) or of anything after it
+    /// is the Runtime's, as before. `observation`, when given, observes each stage.
+    fn append_run_record(
+        &self,
+        (severity, source, module): (EventSeverity, EventSource, OriginModule),
+        links: EventLinksDraft,
+        payload: impl Into<actingcommand_contract::EventPayloadDraft>,
+        location: impl Into<Location>,
+        mut observation: Option<&mut task_timing::AppendObservation>,
+    ) -> Result<PersistedEvent, RequestFailure> {
+        let gate = self
+            .host
+            .fact_write_gate_observed(observation.as_deref_mut())
+            .map_err(RequestFailure::poison_without_terminal)?;
+        let draft = self
+            .host
+            .draft_under_fact_gate(
                 severity,
-                EventSource::Runtime,
-                OriginModule::Runtime,
+                source,
+                module,
                 EventActor::Runtime,
                 links,
-                payload,
+                (payload, observation.as_deref_mut()),
             )
-            .map(|_| ())
+            .map_err(
+                |error| match crate::events::record_content_refusal(&error) {
+                    Some(code) => run_breach(code, location),
+                    None => RequestFailure::poison_without_terminal(error),
+                },
+            )?;
+        let event = self
+            .host
+            .append_sanitized_under_fact_gate(draft, observation.as_deref_mut())
+            .map_err(RequestFailure::poison_without_terminal)?;
+        self.host
+            .synchronize_after_append(gate, observation.as_deref_mut())
+            .map_err(RequestFailure::poison_without_terminal)?;
+        self.host
+            .observe_appended(&event, observation)
+            .map_err(RequestFailure::poison_without_terminal)?;
+        Ok(event)
     }
 
     pub(super) fn record_entry_fact(&self, fact: TaskSemanticFact) -> Result<(), RequestFailure> {
         self.ensure_active()?;
+        // REC-CONTENT (test 5), tests only: a route the run's navigation plans is recorded from an
+        // empty page, which the ledger's content check refuses.
+        #[cfg(test)]
+        let fact = match fact {
+            TaskSemanticFact::NavigationRoutePlanned { hops, .. }
+                if self
+                    .host
+                    .route_refusal_for_test
+                    .swap(false, Ordering::AcqRel) =>
+            {
+                TaskSemanticFact::NavigationRoutePlanned {
+                    from_page: String::new(),
+                    hops,
+                }
+            }
+            fact => fact,
+        };
         let severity = if matches!(
             &fact,
             TaskSemanticFact::EntryRecoveryFailed { .. }
@@ -4457,10 +4560,14 @@ impl RuntimeContainedTask<'_> {
                 ..
             }
         );
+        // REC-CONTENT (C4): the entry facts of the run's layers (navigation, standard packs,
+        // prerequisite gates) take this exit too, so a fact the content check refuses is the run's
+        // breach, which each layer hands on as its boundary failure.
         self.append_task(
             severity,
             self.links(),
             TaskPayloadDraft::semantic(fact, AuditInput::new()),
+            ContractLocation::RunContainedTask,
         )?;
         self.control.note_entry_fact(checked, started);
         Ok(())
@@ -5873,13 +5980,12 @@ impl RuntimeContainedTask<'_> {
                 ))
                 .with_frame_id(frame_id);
             let (source, module) = self.capture_origin();
-            let requested = self.host.append_event(
-                EventSeverity::Info,
-                source,
-                module,
-                EventActor::Runtime,
+            let requested = self.append_run_record(
+                (EventSeverity::Info, source, module),
                 links.clone(),
                 CapturePayloadDraft::requested(EventAction::CaptureObserve, AuditInput::new()),
+                HostLocation::RecordContainedTaskCapture,
+                None,
             )?;
             if self.capture_evidence.pipeline.is_none()
                 && self.capture_evidence.frame_store.is_none()
@@ -6247,19 +6353,48 @@ impl RuntimeContainedTask<'_> {
                         runtime_error.cleanup_cause().cloned(),
                         AuditInput::new(),
                     );
-                    let failed = self.host.append_event(
-                        EventSeverity::Error,
-                        source,
-                        module,
-                        EventActor::Runtime,
+                    // REC-CONTENT (C1, C5): the failure's record holds the capture's failure as the
+                    // device gave it, so one the content check refuses is a breach of the run. A
+                    // capture failure that neither poisons nor is its session's second death ends
+                    // the run with that breach; one that is keeps its own end (the Runtime's, or
+                    // its instance held) without its record, and the breach is told once.
+                    let failed = match self.append_run_record(
+                        (EventSeverity::Error, source, module),
                         links.clone(),
                         payload,
-                    )?;
-                    self.host
-                        .record_required_failure(&runtime_error, &failed, links.clone())?;
+                        HostLocation::RecordContainedTaskCapture,
+                        None,
+                    ) {
+                        Ok(failed) => Some(failed),
+                        Err(refused)
+                            if is_run_breach(&refused)
+                                && !runtime_error.is_fatal()
+                                && !session_died_again =>
+                        {
+                            return Err(refused);
+                        }
+                        Err(refused) if is_run_breach(&refused) => {
+                            self.tell_breach(&refused.error)?;
+                            // REC-CONTENT (the coordinator's revision of 12-10, W5): the failure
+                            // goes on without its device text (its native detail, which the
+                            // record carried as its foreign link), so its fence record, its
+                            // terminal and a scheduled run's failure record do not meet that text
+                            // again. What else of the device it holds (its outcome, its diagnostic
+                            // detail, its causes' own texts) stays, and a later record that
+                            // carries it can still be refused: left, with the device's text where
+                            // it enters a record, to a later slice.
+                            runtime_error = runtime_error.without_native_detail();
+                            None
+                        }
+                        Err(failure) => return Err(failure),
+                    };
+                    if let Some(failed) = &failed {
+                        self.host
+                            .record_required_failure(&runtime_error, failed, links.clone())?;
+                    }
                     let failure = RequestFailure {
                         state: RuntimeReceiptState::Failed,
-                        terminal: Some(terminal(&failed)),
+                        terminal: failed.as_ref().map(terminal),
                         poison_runtime: runtime_error.is_fatal(),
                         task_failure: Some(TaskFailureEvidence {
                             outcome: runtime_error.outcome(),
@@ -6671,6 +6806,7 @@ impl RuntimeContainedTask<'_> {
                         self.token.expires_at_monotonic_ms(),
                         AuditInput::new(),
                     ),
+                    ContractLocation::RunContainedTask,
                 )?;
                 // Workflow #463 U1b fix round 2 (review item 3): the run of its package began.
                 self.control.note_package_began();
@@ -6686,6 +6822,7 @@ impl RuntimeContainedTask<'_> {
                 EventSeverity::Info,
                 self.links(),
                 TaskPayloadDraft::semantic(TaskSemanticFact::RunStarted, AuditInput::new()),
+                ContractLocation::RunContainedTask,
             ),
             ContainedTaskTrace::EntryRecognition {
                 required_pages,
@@ -6748,11 +6885,10 @@ impl RuntimeContainedTask<'_> {
                         ))
                         .with_frame_id(frame_id);
                     let (source, module) = self.capture_origin();
-                    self.host.append_event(
-                        EventSeverity::Info,
-                        source,
-                        module,
-                        EventActor::Runtime,
+                    // REC-CONTENT (C5): the frame's size is the device's, so either record the
+                    // content check refuses is the run's breach.
+                    self.append_run_record(
+                        (EventSeverity::Info, source, module),
                         links.clone(),
                         CapturePayloadDraft::completed_with_capture_acquire(
                             EventAction::CaptureObserve,
@@ -6762,6 +6898,8 @@ impl RuntimeContainedTask<'_> {
                             capture_acquire_us,
                             AuditInput::new(),
                         ),
+                        HostLocation::RecordContainedTaskCapture,
+                        None,
                     )?;
                     self.append_task(
                         EventSeverity::Info,
@@ -6773,6 +6911,7 @@ impl RuntimeContainedTask<'_> {
                             },
                             AuditInput::new(),
                         ),
+                        HostLocation::RecordContainedTaskCapture,
                     )?;
                     self.host
                         .execution()?
@@ -6850,16 +6989,20 @@ impl RuntimeContainedTask<'_> {
                         task_timing::TaskAppend::RecognitionPayload,
                         identity,
                     );
-                    let (appended, observation) = self.host.append_event_observed(
-                        EventSeverity::Info,
-                        EventSource::Runtime,
-                        OriginModule::Recognition,
-                        EventActor::Runtime,
+                    let mut observation = task_timing::AppendObservation::default();
+                    let appended = self.append_run_record(
+                        (
+                            EventSeverity::Info,
+                            EventSource::Runtime,
+                            OriginModule::Recognition,
+                        ),
                         links.clone(),
                         RecognitionPayloadDraft::requested(
                             EventAction::RecognitionObserve,
                             AuditInput::new(),
                         ),
+                        ContractLocation::RunContainedTask,
+                        Some(&mut observation),
                     );
                     self.task_timing
                         .finish_append(append_started, appended.is_ok(), observation);
@@ -6868,11 +7011,16 @@ impl RuntimeContainedTask<'_> {
                         task_timing::TaskAppend::RecognitionTask,
                         identity,
                     );
-                    let (appended, observation) = self.host.append_event_observed(
-                        EventSeverity::Info,
-                        EventSource::Runtime,
-                        OriginModule::Runtime,
-                        EventActor::Runtime,
+                    // REC-CONTENT (C3): a started recognition whose task fact the content check
+                    // refuses leaves its `recognition.requested` in the ledger, then the run's
+                    // failure terminal, as any run that failed on its way does.
+                    let mut observation = task_timing::AppendObservation::default();
+                    let appended = self.append_run_record(
+                        (
+                            EventSeverity::Info,
+                            EventSource::Runtime,
+                            OriginModule::Runtime,
+                        ),
                         links,
                         TaskPayloadDraft::semantic(
                             TaskSemanticFact::RecognitionStarted {
@@ -6882,6 +7030,8 @@ impl RuntimeContainedTask<'_> {
                             },
                             AuditInput::new(),
                         ),
+                        ContractLocation::RunContainedTask,
+                        Some(&mut observation),
                     );
                     self.task_timing
                         .finish_append(append_started, appended.is_ok(), observation);
@@ -6927,11 +7077,13 @@ impl RuntimeContainedTask<'_> {
                     let append_started = self
                         .task_timing
                         .begin_append(task_timing::TaskAppend::RecognitionPayload, identity);
-                    let (appended, observation) = self.host.append_event_observed(
-                        EventSeverity::Info,
-                        EventSource::Runtime,
-                        OriginModule::Recognition,
-                        EventActor::Runtime,
+                    let mut observation = task_timing::AppendObservation::default();
+                    let appended = self.append_run_record(
+                        (
+                            EventSeverity::Info,
+                            EventSource::Runtime,
+                            OriginModule::Recognition,
+                        ),
                         links.clone(),
                         RecognitionPayloadDraft::completed(
                             EventAction::RecognitionObserve,
@@ -6945,6 +7097,8 @@ impl RuntimeContainedTask<'_> {
                             },
                             AuditInput::new(),
                         ),
+                        ContractLocation::RunContainedTask,
+                        Some(&mut observation),
                     );
                     self.task_timing
                         .finish_append(append_started, appended.is_ok(), observation);
@@ -6952,11 +7106,16 @@ impl RuntimeContainedTask<'_> {
                     let append_started = self
                         .task_timing
                         .begin_append(task_timing::TaskAppend::RecognitionTask, identity);
-                    let (appended, observation) = self.host.append_event_observed(
-                        EventSeverity::Info,
-                        EventSource::Runtime,
-                        OriginModule::Runtime,
-                        EventActor::Runtime,
+                    // REC-CONTENT (C3): a completed recognition whose task fact the content check
+                    // refuses (its targets' regions are the screen's) leaves its
+                    // `recognition.completed` in the ledger, then the run's failure terminal.
+                    let mut observation = task_timing::AppendObservation::default();
+                    let appended = self.append_run_record(
+                        (
+                            EventSeverity::Info,
+                            EventSource::Runtime,
+                            OriginModule::Runtime,
+                        ),
                         links,
                         TaskPayloadDraft::semantic(
                             TaskSemanticFact::RecognitionCompleted {
@@ -6971,6 +7130,8 @@ impl RuntimeContainedTask<'_> {
                             },
                             AuditInput::new(),
                         ),
+                        ContractLocation::RunContainedTask,
+                        Some(&mut observation),
                     );
                     let appended = appended.map(|_| ());
                     self.task_timing
@@ -7028,11 +7189,12 @@ impl RuntimeContainedTask<'_> {
                     .links()
                     .with_frame_id(frame_id)
                     .with_recognition_id(recognition_id);
-                self.host.append_event(
-                    EventSeverity::Error,
-                    EventSource::Runtime,
-                    OriginModule::Recognition,
-                    EventActor::Runtime,
+                self.append_run_record(
+                    (
+                        EventSeverity::Error,
+                        EventSource::Runtime,
+                        OriginModule::Recognition,
+                    ),
                     links,
                     RecognitionPayloadDraft::failed_with_outcome(
                         EventAction::RecognitionObserve,
@@ -7041,6 +7203,8 @@ impl RuntimeContainedTask<'_> {
                         outcome,
                         AuditInput::new(),
                     ),
+                    ContractLocation::RunContainedTask,
+                    None,
                 )?;
                 self.current_recognition_id = None;
                 Ok(())
@@ -7097,6 +7261,7 @@ impl RuntimeContainedTask<'_> {
                         },
                         AuditInput::new(),
                     ),
+                    ContractLocation::RunContainedTask,
                 )?;
                 // #385 P-k (PERF v1.4.2 §5.6 item 4, register P5): the factor the step started
                 // with joins the run's task timing evidence when it is above 1000.
@@ -7138,6 +7303,7 @@ impl RuntimeContainedTask<'_> {
                         },
                         AuditInput::new(),
                     ),
+                    HostLocation::RecordContainedTaskSelection,
                 )
             }
             ContainedTaskTrace::EffectIntent {
@@ -7206,7 +7372,12 @@ impl RuntimeContainedTask<'_> {
                 if let Some(frame_id) = self.last_frame_id {
                     links = links.with_frame_id(frame_id);
                 }
-                self.append_task(EventSeverity::Info, links, payload)?;
+                self.append_task(
+                    EventSeverity::Info,
+                    links,
+                    payload,
+                    HostLocation::RecordContainedTaskEffect,
+                )?;
                 self.input_step_action_id = Some(*action_id.transport());
                 Ok(())
             }
@@ -7224,11 +7395,13 @@ impl RuntimeContainedTask<'_> {
                 let append_started = self
                     .task_timing
                     .begin_append(task_timing::TaskAppend::EffectCompleted, identity);
-                let (appended, observation) = self.host.append_event_observed(
-                    EventSeverity::Info,
-                    EventSource::Runtime,
-                    OriginModule::Runtime,
-                    EventActor::Runtime,
+                let mut observation = task_timing::AppendObservation::default();
+                let appended = self.append_run_record(
+                    (
+                        EventSeverity::Info,
+                        EventSource::Runtime,
+                        OriginModule::Runtime,
+                    ),
                     self.links().with_action_id(action_id),
                     TaskPayloadDraft::semantic(
                         TaskSemanticFact::EffectCompleted {
@@ -7237,6 +7410,8 @@ impl RuntimeContainedTask<'_> {
                         },
                         AuditInput::new(),
                     ),
+                    HostLocation::RecordContainedTaskEffect,
+                    Some(&mut observation),
                 );
                 let appended = appended.map(|_| ());
                 self.task_timing
@@ -7265,6 +7440,7 @@ impl RuntimeContainedTask<'_> {
                     },
                     AuditInput::new(),
                 ),
+                HostLocation::RecordContainedTaskEffect,
             ),
             ContainedTaskTrace::StepFinished {
                 step_index,
@@ -7286,11 +7462,14 @@ impl RuntimeContainedTask<'_> {
                     )
                 })?;
                 let finished_operation = operation_label.clone();
-                let finished = self.host.append_event(
-                    EventSeverity::Info,
-                    EventSource::Runtime,
-                    OriginModule::Runtime,
-                    EventActor::Runtime,
+                // REC-CONTENT (C3): a step whose end the content check refuses leaves its
+                // `task.step_started` in the ledger, then the run's failure terminal.
+                let finished = self.append_run_record(
+                    (
+                        EventSeverity::Info,
+                        EventSource::Runtime,
+                        OriginModule::Runtime,
+                    ),
                     self.links().with_action_id(action_id),
                     TaskPayloadDraft::semantic(
                         TaskSemanticFact::StepFinished {
@@ -7301,6 +7480,8 @@ impl RuntimeContainedTask<'_> {
                         },
                         AuditInput::new(),
                     ),
+                    ContractLocation::RunContainedTask,
+                    None,
                 )?;
                 // Workflow #384 D2-S3: the step a confirmation of adjustments follows.
                 self.last_step_finished = Some((finished_operation, finished.sequence()));
@@ -7654,7 +7835,9 @@ impl RuntimeContainedTask<'_> {
                         ContractLocation::RunContainedTask,
                     ));
                 }
-                self.finalizing = Some(outcome);
+                // REC-CONTENT (C1): the `Finalizing` is noted once its record is written, so a run
+                // whose record the content check refused writes the one its failure terminal
+                // needs itself.
                 self.append_task(
                     EventSeverity::Info,
                     self.links(),
@@ -7664,7 +7847,10 @@ impl RuntimeContainedTask<'_> {
                         },
                         AuditInput::new(),
                     ),
-                )
+                    ContractLocation::RunContainedTask,
+                )?;
+                self.finalizing = Some(outcome);
+                Ok(())
             }
         }
     }
@@ -11491,6 +11677,19 @@ impl HostShared {
                     // kernel's detail.
                     task_error = task_error.with_native_detail(detail.to_owned());
                 }
+                // REC-CONTENT (test 6), tests only: the detail ends with a control character, as a
+                // detail that carried a screen's text could.
+                #[cfg(test)]
+                if detailed
+                    && self
+                        .linear_detail_refusal_for_test
+                        .swap(false, Ordering::AcqRel)
+                {
+                    task_error = task_error.with_native_detail(format!(
+                        "{}\u{7}",
+                        error.detail().unwrap_or("linear failure")
+                    ));
+                }
                 let mut failure = RequestFailure::request(
                     task_error,
                     if error.code().as_str()
@@ -11518,7 +11717,7 @@ impl HostShared {
                 // an outcome with an extra native detail does, at the terminal's severity;
                 // otherwise the terminal alone records the failure.
                 let recorded = if detailed {
-                    self.record_required_failure_with_severity(
+                    self.record_run_failure_detail(
                         &failure.error,
                         &event,
                         self.events
@@ -11538,7 +11737,37 @@ impl HostShared {
                         .diagnostics()
                         .recorded_event()
                         .set(*event.event_id());
-                    Ok(())
+                    Ok(Ok(()))
+                };
+                // REC-CONTENT (the coordinator's ruling of 12-10, C6; revision W1, W2): the run's
+                // terminal is written already, so a detail record whose own content the ledger's
+                // check refused (a control character, a word of a secret in the kernel's detail;
+                // `Ok(Err)`, apart by type from every failure after a write) is dropped, and the
+                // refusal is told once (`contained_task_breach_contained`, in the ledger and the
+                // daemon's log), as a failure diagnostic of the run that could not be written is.
+                // The run keeps its failure and its terminal: the failure goes on without the
+                // refused detail and marked recorded by its terminal, as a failure without a detail
+                // is above, so nothing that records it later (a scheduled run's failure record and
+                // its lifecycle record, its settlement, a cleanup joined to it) meets that text.
+                // Every other failure of the record (`Err`) is the Runtime's, as before.
+                let recorded = match recorded {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(code)) => {
+                        failure.error =
+                            Box::new(failure.error.as_ref().clone().without_native_detail());
+                        let _ = failure
+                            .error
+                            .diagnostics()
+                            .recorded_event()
+                            .set(*event.event_id());
+                        warn_breach(
+                            run_breach(code, HostLocation::AppendRuntimeLifecycleFailure)
+                                .error
+                                .as_ref(),
+                        )
+                        .map_err(|warning| *warning.error)
+                    }
+                    Err(error) => Err(error),
                 };
                 let failure = match post_admission_ocr_failure_diagnostic {
                     Ok(()) => failure,

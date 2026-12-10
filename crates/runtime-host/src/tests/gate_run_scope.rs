@@ -33,6 +33,30 @@
 //! - U6: a scheduled run that breaches starts no recovery ladder, though a trigger item names its
 //!   code by a prefix.
 //!
+//! REC-CONTENT (the coordinator's ruling of 12-10): a record of a run's own path whose content the
+//! ledger's check refuses is a breach of that run, with the check's own code; the write and what
+//! follows it stay the Runtime's.
+//! - 1 to 3: on a real run's run object, a recognition started with no candidate page, a
+//!   recognition completed with a target outside its frame and a step ended on an empty page: the
+//!   run fails alone with the check's code, the first record of each pair stays in the ledger, and
+//!   runtime-client's run status read (its selection of the run's records, which holds no
+//!   recognition record) folds what it selects with no anomaly. No read of the run's evidence is
+//!   tested.
+//! - 4: end to end, a device whose geometry reports insets that leave no safe area (no device
+//!   backend reports insets in production; the value only makes a geometry record the check
+//!   refuses): the run fails alone while a run of another instance goes on and completes.
+//! - 5 and 6 are `gate_373_nav5`'s (a navigation's entry fact) and `gate_463_u1`'s (a linear
+//!   failure's detail, written after the run's terminal).
+//! - 7: a write the ledger refuses on the same exit still stops the Runtime; 8: a draft refused for
+//!   what is not its content (the clock's zero, on the run's own thread only) is answered as the
+//!   Runtime's failure, and stops the Runtime at the request door; 9: the tripwire of the check's
+//!   family and the table of what is not a record's content.
+//!
+//! REC-CONTENT fix round 1 (the coordinator's revision of 12-10), in `gate_463_u1`: test 6 on a
+//! scheduled run (W1), a failure after the detail's record was written (W2), and test 1 on a
+//! scheduled run (W6). Test 5 (an entry fact) has no scheduled run: the navigation tests' scheduled
+//! fixture runs the same package as the instance's startup package in a switch before the run.
+//!
 //! Row 5 (a refused ledger write on the same path still stops the Runtime) is
 //! `gate_403::gate_a_ledger_writer_failure_still_ends_the_whole_runtime`. The fixture is
 //! `gate_press_seed`'s press package on a fake device and, for the scheduled run, the ladder
@@ -44,13 +68,16 @@ use super::gate_387_d1c::ladder_manifest;
 use super::gate_press_seed::{ALIAS, assert_completed, press_package, show_from};
 use super::instance_workers::{admit_ladder_run, all_events, ladder_setup, phases};
 use super::*;
-use crate::codes::HostCode;
+use crate::codes::{HostCode, HostLocation};
 use crate::host::AnsweredForTest;
-use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::codes::{SanitizationCode, SharedCode};
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::page_projection::Rect as PageRect;
 use actingcommand_contract::{
-    ActionId, LeasePayload, OCR_FIELDS_REPORT_SCHEMA, OcrFieldsDeclaration, OcrFieldsLimits,
-    OcrFieldsMode, OcrFieldsReport, RuntimeLifecyclePhase, RuntimePayload,
+    ActionId, CaptureInsets, LeasePayload, OCR_FIELDS_REPORT_SCHEMA, OcrFieldsDeclaration,
+    OcrFieldsLimits, OcrFieldsMode, OcrFieldsReport, RecognitionCandidateScore,
+    RecognitionCandidateScores, RecognizedTarget, RecognizedTargetRole, RunFact, RunFold,
+    RuntimeLifecyclePhase, RuntimePayload,
 };
 use actingcommand_execution_kernel::{
     ContainedTaskGuardOutcome, ContainedTaskTrace, StabilityTerminalReason,
@@ -62,7 +89,7 @@ use std::sync::mpsc;
 
 /// A second instance, whose run goes on while the first one's breaches.
 const OTHER: &str = "neutral.other";
-const BREACH_WARNING: &str = "contained_task_breach_contained";
+pub(super) const BREACH_WARNING: &str = "contained_task_breach_contained";
 /// The ledger's refusal of a breach warning the tests inject (U3).
 const REFUSED_WARNING: &str = "run_breach_warning_injected_refusal";
 /// How long a test waits for a run to reach a point; a bound, not a sleep.
@@ -70,7 +97,7 @@ const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The daemon's log, as actingd's reporter writes it: the warnings the host records.
 #[derive(Default)]
-struct DaemonLog {
+pub(super) struct DaemonLog {
     warnings: Mutex<Vec<Outcome>>,
 }
 
@@ -89,7 +116,7 @@ impl RuntimeDaemonReporter for DaemonLog {
 
 impl DaemonLog {
     /// The breach warnings handed to the log so far.
-    fn breaches(&self) -> Vec<Outcome> {
+    pub(super) fn breaches(&self) -> Vec<Outcome> {
         self.warnings
             .lock()
             .expect("daemon log")
@@ -192,7 +219,7 @@ fn releases(host: &RuntimeHost, lease: LeaseId) -> usize {
 }
 
 /// Every breach warning of the ledger, in order: its record's severity and outcome.
-fn recorded_breaches(host: &RuntimeHost) -> Vec<(EventSeverity, Outcome)> {
+pub(super) fn recorded_breaches(host: &RuntimeHost) -> Vec<(EventSeverity, Outcome)> {
     host.query_persisted_events_for_test(EventQuery {
         event_type: Some(EventType::RuntimeFailed),
         ..EventQuery::default()
@@ -1103,6 +1130,530 @@ fn run_scope_u6_a_breach_starts_no_ladder_though_a_trigger_names_its_code() {
     host.close().expect("close the host");
 }
 
+// ---- REC-CONTENT (the coordinator's ruling of 12-10; `contracts/runtime-outcomes.md`, "A breach
+// of one run's own account"): a record of a run's own path whose content the ledger's check refuses
+// fails only that run, with the check's own code.
+
+/// The content check's codes the tests meet.
+const CANDIDATE_PAGES_REFUSED: &str = "invalid_task_candidate_pages";
+const TARGETS_REFUSED: &str = "invalid_task_recognition_targets";
+const LABEL_REFUSED: &str = "invalid_task_semantic_label";
+const INSETS_REFUSED: &str = "invalid_sanitized_payload";
+const NO_TIME: &str = "invalid_timestamp";
+/// The ledger's write failure test 7 injects.
+const WRITE_FAILED: &str = "run_record_write_injected_failure";
+
+/// Every record of the run whose `task.failed` is the last one of `instance`, in ledger order.
+fn last_failed_run(host: &RuntimeHost, instance: InstanceId) -> Vec<PersistedEvent> {
+    let terminals = host
+        .query_persisted_events_for_test(EventQuery {
+            event_type: Some(EventType::TaskFailed),
+            ..EventQuery::default()
+        })
+        .expect("task.failed records")
+        .into_iter()
+        .filter(|event| event.links().instance_id() == Some(&instance))
+        .collect::<Vec<_>>();
+    let terminal = terminals.last().expect("the run's terminal");
+    host.query_persisted_events_for_test(EventQuery {
+        run_id: Some(*terminal.links().run_id().expect("a terminal's run")),
+        ..EventQuery::default()
+    })
+    .expect("the run's records")
+}
+
+/// The event types of `records`, in order.
+fn event_types(records: &[PersistedEvent]) -> Vec<EventType> {
+    records.iter().map(PersistedEvent::event_type).collect()
+}
+
+/// The record types runtime-client's run status read selects of a run's request (its
+/// `RUN_STATUS_EVENT_TYPES`).
+const RUN_STATUS_EVENT_TYPES: [EventType; 17] = [
+    EventType::CliCommand,
+    EventType::UiAction,
+    EventType::LabRequest,
+    EventType::CommandReceived,
+    EventType::TaskRequested,
+    EventType::TaskStarted,
+    EventType::TaskGeometryObserved,
+    EventType::TaskEntryPreflight,
+    EventType::TaskStepStarted,
+    EventType::TaskStepFinished,
+    EventType::TaskTerminalIntent,
+    EventType::TaskCompleted,
+    EventType::TaskFailed,
+    EventType::TaskCancelled,
+    EventType::TaskTerminalRejected,
+    EventType::LeaseReleased,
+    EventType::LeaseExpired,
+];
+
+/// The run status read of the run whose records are `records`, as runtime-client reads it: the
+/// records of the run's request of the types it selects (`RUN_STATUS_EVENT_TYPES`, no recognition
+/// record among them, so not the first record a refused pair left), folded by `RunFold` in ledger
+/// order. No anomaly after any record, the run's links one value each, and its one terminal a
+/// failure of `code`. It reads none of the run's evidence.
+#[track_caller]
+fn assert_read_back(host: &RuntimeHost, records: &[PersistedEvent], code: &str) {
+    let request_id = *records
+        .iter()
+        .find(|event| event.event_type() == EventType::TaskFailed)
+        .and_then(|event| event.links().request_id())
+        .expect("the run's request");
+    let selected = host
+        .query_persisted_events_for_test(EventQuery {
+            request_id: Some(request_id),
+            event_types: RUN_STATUS_EVENT_TYPES.to_vec(),
+            ..EventQuery::default()
+        })
+        .expect("the run status read's records");
+    assert!(!selected.is_empty());
+    let mut fold = RunFold::new();
+    for event in &selected {
+        let semantic = match event.payload() {
+            EventPayload::Task(TaskPayload::Semantic(payload)) => Some(payload.fact()),
+            _ => None,
+        };
+        fold.fold(RunFact {
+            sequence: event.sequence(),
+            event_id: *event.event_id(),
+            timestamp_unix_ms: event.timestamp_unix_ms(),
+            event_type: event.event_type(),
+            source: event.origin().source(),
+            links: event.links(),
+            semantic,
+        });
+        assert_eq!(fold.anomaly_found(), None, "{:?}", event.event_type());
+    }
+    assert!(fold.links().is_ok(), "the run's links are one value each");
+    let (terminal, _) = fold.terminal().expect("the run's one terminal");
+    assert_eq!(
+        (
+            terminal.outcome,
+            terminal
+                .failure_code
+                .as_ref()
+                .map(|failure| failure.as_str())
+        ),
+        (TaskOutcome::Failure, Some(code))
+    );
+}
+
+/// The ruling's tests 1 to 3: on the run object of a direct run of `ALIAS`, `requests` end with a
+/// record the ledger's content check refuses with `code`. Every request before the last is
+/// answered; the last is the run's breach of `code` (poisoning nothing, not fatal, its own task
+/// failure evidence not severe, not `Global`). The run is `Failed` with `code`, not fatal; its one
+/// `task.failed` carries it, not severe; its lease is released once; nothing is latched; one
+/// warning in the ledger and in the daemon's log, its `failure_code` the code. The run's records
+/// hold `kept`, the pair's first record, and no `refused`; runtime-client's run status read folds
+/// the records it selects of the run (not `kept`, for a recognition) with no anomaly to the failed
+/// terminal. The next direct run of the same instance completes.
+fn refused_record_fails_only_its_run(
+    requests: fn(&mut crate::host::RunObjectForTest<'_, '_>) -> Vec<Result<(), AnsweredForTest>>,
+    code: &str,
+    (kept, refused): (EventType, EventType),
+) {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("press.zip");
+    fs::write(&package, press_package()).expect("write the package");
+    let (first, second) = (instance_id(), instance_id());
+    let (device, other) = (press_device(), press_device());
+    let log = Arc::new(DaemonLog::default());
+    let host = press_host(&root, &log, (first, &device), (second, &other));
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let kept_answers = Arc::clone(&answers);
+    host.before_run_kernel_for_test(ALIAS, move |run| {
+        *kept_answers.lock().expect("the answers") = requests(run);
+    })
+    .expect("the run object hook");
+    let receipt = run_on(&host, ALIAS, &package, 4_701);
+
+    let answers = answers.lock().expect("the answers").clone();
+    let (last, before) = answers.split_last().expect("one request at least");
+    assert!(before.iter().all(Result::is_ok), "{answers:?}");
+    assert_breach(last.as_ref().expect_err("the refused record"), code);
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert_eq!(receipt.outcome().code().as_str(), code, "{receipt:?}");
+    assert!(
+        !receipt.error_projection().expect("the run's failure").fatal,
+        "{receipt:?}"
+    );
+    let terminals = failed_terminals(&host, first);
+    let [(terminal_code, severe, lease)] = terminals.as_slice() else {
+        panic!("one terminal: {terminals:?}")
+    };
+    assert_eq!((terminal_code.as_str(), *severe), (code, false));
+    assert_eq!(releases(&host, *lease), 1);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    let recorded = recorded_breaches(&host);
+    let [(severity, warning)] = recorded.as_slice() else {
+        panic!("one warning: {recorded:?}")
+    };
+    assert_eq!(*severity, EventSeverity::Warning);
+    assert_eq!(warning.value("failure_code"), Some(&json!(code)));
+    assert_eq!(log.breaches().len(), 1);
+    let records = last_failed_run(&host, first);
+    let types = event_types(&records);
+    assert!(types.contains(&kept), "{types:?}");
+    assert!(!types.contains(&refused), "{types:?}");
+    assert_read_back(&host, &records, code);
+
+    show_from(&device, device.input_count.load(Ordering::Acquire));
+    assert_completed(&run_on(&host, ALIAS, &package, 4_702));
+    assert_eq!(recorded_breaches(&host).len(), 1, "nothing more told");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// The ruling's test 1: a recognition started on a frame with no candidate page
+/// (`invalid_task_candidate_pages`, the case `run_scope_1`'s B6 group keeps clear of): its
+/// `recognition.requested` stays in the ledger, its `task.recognition_started` was not written.
+#[test]
+fn rec_content_1_a_recognition_start_the_content_check_refuses_fails_only_its_run() {
+    refused_record_fails_only_its_run(
+        |run| {
+            vec![
+                run.capture(),
+                run.record(ContainedTaskTrace::RecognitionStarted {
+                    candidate_pages: Vec::new(),
+                    width: 2,
+                    height: 1,
+                }),
+            ]
+        },
+        CANDIDATE_PAGES_REFUSED,
+        (
+            EventType::RecognitionRequested,
+            EventType::TaskRecognitionStarted,
+        ),
+    );
+}
+
+/// The ruling's test 2: a recognition completed with a target whose region leaves its 2 x 1 frame
+/// (`invalid_task_recognition_targets`): its `recognition.completed` stays in the ledger, its
+/// `task.recognition_completed` was not written.
+#[test]
+fn rec_content_2_a_recognition_end_the_content_check_refuses_fails_only_its_run() {
+    refused_record_fails_only_its_run(
+        |run| {
+            vec![
+                run.capture(),
+                run.record(ContainedTaskTrace::RecognitionStarted {
+                    candidate_pages: vec!["neutral/shop".to_owned()],
+                    width: 2,
+                    height: 1,
+                }),
+                run.record(ContainedTaskTrace::RecognitionCompleted {
+                    candidate_pages: vec!["neutral/shop".to_owned()],
+                    page_label: None,
+                    width: 2,
+                    height: 1,
+                    targets: vec![RecognizedTarget {
+                        target_id: "page/shop".to_owned(),
+                        role: RecognizedTargetRole::Required,
+                        passed: false,
+                        region: Some(PageRect {
+                            x: 1,
+                            y: 0,
+                            width: 2,
+                            height: 1,
+                        }),
+                    }],
+                    candidate_scores: Box::new(RecognitionCandidateScores {
+                        pages: vec![RecognitionCandidateScore {
+                            page_id: "neutral/shop".to_owned(),
+                            passed: false,
+                            best_score_milli: None,
+                            first_failed_target_id: None,
+                        }],
+                        omitted: 0,
+                    }),
+                }),
+            ]
+        },
+        TARGETS_REFUSED,
+        (
+            EventType::RecognitionCompleted,
+            EventType::TaskRecognitionCompleted,
+        ),
+    );
+}
+
+/// The ruling's test 3: a step ended on an empty page (`invalid_task_semantic_label`): its
+/// `task.step_started` stays in the ledger, its `task.step_finished` was not written.
+#[test]
+fn rec_content_3_a_step_end_the_content_check_refuses_fails_only_its_run() {
+    refused_record_fails_only_its_run(
+        |run| {
+            vec![
+                run.record(step_started(0, "open")),
+                run.record(ContainedTaskTrace::StepFinished {
+                    step_index: 0,
+                    operation_label: "open".to_owned(),
+                    page_label: String::new(),
+                    phase: None,
+                }),
+            ]
+        },
+        LABEL_REFUSED,
+        (EventType::TaskStepStarted, EventType::TaskStepFinished),
+    );
+}
+
+/// The ruling's test 4: the device of `ALIAS` reports a geometry whose insets (one pixel each side
+/// of a 2-pixel-wide display) leave no safe area, which the content check refuses in the run's
+/// geometry record (`invalid_sanitized_payload`). No device backend reports insets in production
+/// (they come only from the declaration files, checked when read): the fake device's value only
+/// makes a geometry record the check refuses; the one production can meet is an iOS handset's
+/// geometry whose sources disagree. While a direct run of `OTHER` is held at its
+/// first frame, the run of `ALIAS` is `Failed` with that code, not fatal, at its first capture and
+/// before any input; its one `task.failed` carries it, not severe; its lease is released once; no
+/// geometry record of it is in the ledger; nothing is latched; one warning in the ledger and in the
+/// daemon's log. The other run then completes.
+#[test]
+fn rec_content_4_a_device_geometry_the_content_check_refuses_fails_only_its_run() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("press.zip");
+    fs::write(&package, press_package()).expect("write the package");
+    let (first, second) = (instance_id(), instance_id());
+    let (device, other) = (press_device(), press_device());
+    *device
+        .physical_task_safe_insets
+        .lock()
+        .expect("fake physical task safe insets") = Some(CaptureInsets {
+        left: 1,
+        top: 0,
+        right: 1,
+        bottom: 0,
+    });
+    let log = Arc::new(DaemonLog::default());
+    let host = press_host(&root, &log, (first, &device), (second, &other));
+
+    let (failed, other_receipt) = while_other_runs(&host, (OTHER, &other), &package, || {
+        run_on(&host, ALIAS, &package, 4_801)
+    });
+
+    assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+    assert_eq!(failed.outcome().code().as_str(), INSETS_REFUSED);
+    assert!(!failed.error_projection().expect("the failure").fatal);
+    let terminals = failed_terminals(&host, first);
+    let [(code, severe, lease)] = terminals.as_slice() else {
+        panic!("one terminal: {terminals:?}")
+    };
+    assert_eq!((code.as_str(), *severe), (INSETS_REFUSED, false));
+    assert_eq!(releases(&host, *lease), 1);
+    assert!(
+        !event_types(&last_failed_run(&host, first)).contains(&EventType::TaskGeometryObserved),
+        "the refused geometry is not in the ledger"
+    );
+    assert_eq!(device.input_count.load(Ordering::Acquire), 0, "no input");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    let recorded = recorded_breaches(&host);
+    let [(_, warning)] = recorded.as_slice() else {
+        panic!("one warning: {recorded:?}")
+    };
+    assert_eq!(warning.value("failure_code"), Some(&json!(INSETS_REFUSED)));
+    assert_eq!(log.breaches().len(), 1);
+    assert_completed(&other_receipt);
+    assert!(failed_terminals(&host, second).is_empty());
+    host.close().expect("close the host");
+}
+
+/// The ruling's test 7: on the same exit, a write the ledger refuses still stops the Runtime. The
+/// ledger's write of the run's first `task.step_started` fails after its draft passed the content
+/// check (`RuntimeHost::fail_next_record_write_for_test`, a writer's `ledger_failure`): the direct
+/// run's receipt is `Failed` and fatal, the Runtime latched with that failure; no
+/// `task.step_started` is in the ledger, the device took no input, and no breach is told.
+/// `gate_403::gate_a_ledger_writer_failure_still_ends_the_whole_runtime` pins the same, unchanged,
+/// for a record of the capture pipeline.
+#[test]
+fn rec_content_7_a_write_the_ledger_refuses_on_the_run_exit_still_stops_the_runtime() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("press.zip");
+    fs::write(&package, press_package()).expect("write the package");
+    let (first, second) = (instance_id(), instance_id());
+    let (device, other) = (press_device(), press_device());
+    let log = Arc::new(DaemonLog::default());
+    let host = press_host(&root, &log, (first, &device), (second, &other));
+    host.fail_next_record_write_for_test(EventType::TaskStepStarted)
+        .expect("fail the next task.step_started write");
+
+    let receipt = run_on(&host, ALIAS, &package, 4_901);
+
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert!(
+        receipt.error_projection().expect("the run's failure").fatal,
+        "{receipt:?}"
+    );
+    assert_eq!(
+        host.fatal_error()
+            .expect("runtime health")
+            .expect("the whole Runtime ended")
+            .code(),
+        WRITE_FAILED
+    );
+    let started = host
+        .query_persisted_events_for_test(EventQuery {
+            event_type: Some(EventType::TaskStepStarted),
+            ..EventQuery::default()
+        })
+        .expect("task.step_started records");
+    assert!(started.is_empty(), "{started:?}");
+    assert_eq!(device.input_count.load(Ordering::Acquire), 0, "no input");
+    assert!(recorded_breaches(&host).is_empty(), "no breach");
+    assert!(log.breaches().is_empty(), "no breach");
+    assert!(host.close().is_err(), "the Runtime stopped");
+}
+
+/// The ruling's test 8 (the coordinator's revision of 12-10, W7): a draft of the run's record
+/// refused for what is not its content stays the Runtime's failure, and the whole Runtime stops on
+/// it. The zero is given to one draft at a time and only on the run's own thread
+/// (`crate::events::zero_next_draft_time_on_this_thread_for_test`), so no other thread's draft (the
+/// sweep's, a sampler's) meets it. On the run object of a direct run of `ALIAS`: first the record
+/// of the run's start the test sends is drafted at 0 (`invalid_timestamp`,
+/// `crate::events::NOT_RECORD_CONTENT`); its answer poisons the Runtime, fatal and `Global`, and is
+/// no breach. The run object keeps no answer of the Runtime's own failure (only a breach is kept
+/// for its run), so the test arms the zero once more for the next draft the run itself makes on
+/// its thread, before any input: that refusal reaches the request door, as any failure of the run
+/// that poisons does. The run's receipt is `Failed` and fatal, the Runtime latched with
+/// `invalid_timestamp` at `sanitize_runtime_event`; nothing drafted at 0 is written, the device took
+/// no input and no breach is told. Had the code been taken for the record's content, each would
+/// have been the run's breach and the Runtime would go on. The other code the ruling names,
+/// `fingerprinter_failed`, cannot be met on a run's path: every record of a run carries an empty
+/// audit (no account, no device serial), so its draft never asks the fingerprinter.
+#[test]
+fn rec_content_8_a_draft_the_clock_gave_no_time_stays_the_runtimes() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("press.zip");
+    fs::write(&package, press_package()).expect("write the package");
+    let (first, second) = (instance_id(), instance_id());
+    let (device, other) = (press_device(), press_device());
+    let log = Arc::new(DaemonLog::default());
+    let host = press_host(&root, &log, (first, &device), (second, &other));
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&answers);
+    host.before_run_kernel_for_test(ALIAS, move |run| {
+        crate::events::zero_next_draft_time_on_this_thread_for_test();
+        let answer = run.record(ContainedTaskTrace::RunStarted);
+        crate::events::zero_next_draft_time_on_this_thread_for_test();
+        *kept.lock().expect("the answers") = vec![answer];
+    })
+    .expect("the run object hook");
+
+    let receipt = run_on(&host, ALIAS, &package, 4_951);
+
+    let answers = answers.lock().expect("the answers").clone();
+    let [answer] = answers.as_slice() else {
+        panic!("the hook ran once: {answers:?}")
+    };
+    let refusal = answer.clone().expect_err("the refused draft");
+    assert_eq!(
+        (
+            refusal.code.as_str(),
+            refusal.poison_runtime,
+            refusal.fatal,
+            refusal.global,
+            refusal.breach,
+        ),
+        (NO_TIME, true, true, true, false),
+        "{refusal:?}"
+    );
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert!(
+        receipt.error_projection().expect("the run's failure").fatal,
+        "{receipt:?}"
+    );
+    let latched = host
+        .fatal_error()
+        .expect("runtime health")
+        .expect("the whole Runtime ended");
+    assert_eq!(
+        (latched.code(), latched.operation()),
+        (NO_TIME, crate::events::SANITIZE_RUNTIME_EVENT.as_str())
+    );
+    assert!(
+        all_events(&host)
+            .iter()
+            .all(|event| event.timestamp_unix_ms() != 0),
+        "nothing drafted at 0 was written"
+    );
+    assert_eq!(device.input_count.load(Ordering::Acquire), 0, "no input");
+    assert!(recorded_breaches(&host).is_empty(), "no breach");
+    assert!(log.breaches().is_empty(), "no breach");
+    assert!(host.close().is_err(), "the Runtime stopped");
+}
+
+/// The ruling's test 9, the tripwire of the content check's family: `SanitizationCode` has the 232
+/// codes it had when the table of what is not a record's own content
+/// (`crate::events::NOT_RECORD_CONTENT`) was drawn, and the table is that one. A code joining or
+/// leaving the family fails here until someone says whether it is a record's content. Every code of
+/// the family a run's exit meets in a draft's refusal is the record's content (a breach of the run)
+/// unless the table names it, and none is once the draft was written (the writer's or the fact
+/// store's failure carries another operation). Fix round 1 (the coordinator's revision of 12-10,
+/// W8): the check also answers with codes of two other families, the shared one (the capture
+/// summary's checks among them) and the runtime contract's (an event query's bounds among them);
+/// each of them but `invalid_timestamp` is taken for the record's content too, and this tripwire
+/// does not see a code of theirs join the check's answers: the host has no list of the codes the
+/// check answers with outside `SanitizationCode`.
+#[test]
+fn rec_content_9_the_content_check_family_and_what_is_not_a_records_content() {
+    assert_eq!(
+        SanitizationCode::ALL.len(),
+        232,
+        "the content check's family changed: say in NOT_RECORD_CONTENT whether each new code is a \
+         record's own content"
+    );
+    let excluded = crate::events::NOT_RECORD_CONTENT
+        .iter()
+        .map(|code| code.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        excluded,
+        [
+            "fingerprinter_failed",
+            "invalid_fingerprint",
+            "artifact_id_issuance_failed",
+            "artifact_verification_failed",
+            "invalid_artifact_byte_count",
+            "invalid_event_query_instance_filter",
+            "invalid_event_query_event_type_filter",
+            "invalid_event_query_fact_key_filter",
+            "invalid_event_query_policy_task_prefix_filter",
+            "policy_runtime_budget_exceeded",
+            NO_TIME,
+        ]
+    );
+    for code in SanitizationCode::ALL
+        .iter()
+        .map(|code| code.code())
+        .chain([SharedCode::InvalidTimestamp.code()])
+    {
+        let refused = RuntimeHostError::fatal(
+            code,
+            crate::events::SANITIZE_RUNTIME_EVENT,
+            RuntimeErrorCode::LedgerFailure,
+        );
+        assert_eq!(
+            crate::events::record_content_refusal(&refused).map(|found| found.as_str()),
+            (!excluded.contains(&code.as_str())).then_some(code.as_str()),
+            "{}",
+            code.as_str()
+        );
+        let written = RuntimeHostError::fatal(
+            code,
+            HostLocation::AppendRuntimeEvent,
+            RuntimeErrorCode::LedgerFailure,
+        );
+        assert_eq!(
+            crate::events::record_content_refusal(&written).map(|found| found.as_str()),
+            None,
+            "{}",
+            code.as_str()
+        );
+    }
+}
+
 /// What a poison left on the run's path is (the ruling's P1 and P6). The tripwire reads the source
 /// text; what it does not see (fix round 1, U8):
 /// - a poison made by `?` or by `From` (a `RuntimeHostResult` whose error a `?` turns into a
@@ -1110,17 +1661,59 @@ fn run_scope_u6_a_breach_starts_no_ladder_though_a_trigger_names_its_code() {
 ///   them;
 /// - the last check (no breach code among the poisons) reads the text of each poison only (its
 ///   token and the whole of its arguments, or an assignment's right side), so a breach code reached
-///   through a variable or a helper is not seen there;
-/// - a run's record whose content the ledger's check refuses (`SanitizationCode`, as
-///   `invalid_task_candidate_pages` of a recognition that names no candidate page) still stops
-///   the Runtime through the ledger's refusal, a `?` the table does not list: the same kind of fault
-///   as a breach, left to a later slice (the lease the sweep took before a run's terminal, C1, is
-///   LEASE-GONE's, `gate_lease_gone.rs`).
+///   through a variable or a helper is not seen there.
+///
+/// REC-CONTENT (the coordinator's ruling of 12-10): a record of the run's own path whose content
+/// the ledger's check refuses (`SanitizationCode`, as `invalid_task_candidate_pages` of a
+/// recognition that names no candidate page) is no poison any more: the run's one exit
+/// (`append_run_record`, which `append_task` and every record of the run's path take, the entry
+/// facts of its layers too) answers it as a breach of the run with the check's own code. The
+/// poisons left at that exit, and the content refusals that still stop the Runtime elsewhere, each
+/// have their class: [`Kept::NotRecordContent`], [`Kept::RecordWrite`] (the ledger's own rules of
+/// a run, C7), [`Kept::FactStore`] (the check of what the fact store writes after the record, C7),
+/// [`Kept::TerminalRecord`] (the run's terminal and summary, C7), [`Kept::BreachWarning`] (U3, C7),
+/// [`Kept::Artifact`] (an artifact's own record, C7) and [`Kept::Pipeline`] (the pipeline's
+/// observation of a written record). Two of the ruling's C7 items share a class with an older
+/// failure (fix round 1, W8): an artifact's own record refused by the check is met at the same
+/// call as the artifact store's failure ([`Kept::Artifact`]), and the check of what the fact store
+/// writes after a record at the same call as the fact store's synchronization
+/// ([`Kept::FactStore`]); the tripwire tells sites apart by function and by call only, so a class
+/// of their own would name the same sites. The capture's device observations
+/// (`append_backend_open_observations`, `append_run_capture_failure_observations`) keep their own
+/// exits and stay [`Kept::Ledger`], and so do the lifecycle records after a capture failure and
+/// after a failed geometry read (`record_required_failure`, a `?`): what the check refuses there is
+/// the device's own text (a control character, a word of a secret in it), which is to be replaced
+/// where it enters a record (`LifecycleNativeDetail::bounded`, a later slice); from then on the
+/// device's text no longer has them refused, and until then such a refusal stops the Runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kept {
     /// The ledger: a record that cannot be written or read, or what it holds of a run read by a
     /// recovery, a settlement or a cancel.
     Ledger,
+    /// REC-CONTENT (C1, C7): the ledger's write of a run's record whose content passed the check:
+    /// the writer's failure, or one of the ledger's own rules of a run (`task.operation_capped`
+    /// once per run, `task.effect_refused` only after its step's `task.effect_completed`), which
+    /// the ledger answers as a failed write. The host checks neither before the write: a run
+    /// records its one `task.operation_capped` as its kernel ends it capped, and writes no
+    /// `task.effect_refused`. Fix round 1 (W8): also what the same write entry does after the
+    /// write, the written record's device diagnostics and its stability count, each failure of
+    /// which is latched there.
+    RecordWrite,
+    /// REC-CONTENT (C2): a draft of a run's record not made (an identifier, the clock), or refused
+    /// by the content check for what is not the record's own content
+    /// (`crate::events::NOT_RECORD_CONTENT`: the fingerprinter, the clock's zero, the artifact
+    /// store, a query).
+    NotRecordContent,
+    /// REC-CONTENT (C7): the run's terminal (`task.terminal_committed`, `task.terminal_rejected`,
+    /// the `Finalizing` its terminal writes, a recovered run's) and its capture summary (its
+    /// record, and the record built again at the terminal): a write the ledger refused, or a
+    /// record its content check refused. Their members are the host's own or bounded by the run's
+    /// admission, no path to such a refusal is known, and a failure terminal in place of a refused
+    /// one would need a terminal of its own.
+    TerminalRecord,
+    /// RUN-SCOPE fix round 1 (U3), REC-CONTENT (C7): the ledger's refusal of the run's breach
+    /// warning: a run that cannot tell its breach stops the Runtime, on purpose.
+    BreachWarning,
     /// Issuing an identifier (or a connection id).
     Identifier,
     /// A clock.
@@ -1132,9 +1725,17 @@ enum Kept {
     Configuration,
     /// Frames and diagnostics written to disk (the artifact store), and the count and size of a
     /// run's configuration records (A1: its layers' count is bounded by its admission).
+    /// REC-CONTENT (C7): also an artifact's own record that the ledger's content check refused
+    /// (`artifact_event_sanitize_failed`), whose content is the references and hashes the host
+    /// makes.
     Artifact,
-    /// The fact store.
+    /// The fact store. REC-CONTENT (C7): also its synchronization after a record was written,
+    /// whose invalidations are drafted and checked there, the record already in the ledger.
     FactStore,
+    /// REC-CONTENT fix round 1 (W8): the pipeline's observation of a written record
+    /// (`observe_pipeline_event`): its pairing of a run's records and its capacity, not the
+    /// ledger.
+    Pipeline,
     /// The kernel's session table.
     Kernel,
     /// C2: a device child not confirmed closed, with no instance to fence.
@@ -1182,8 +1783,30 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     ),
     // U3: the ledger's refusal of the run's breach warning, answered to each later request of the
     // run and at its end, before the breach.
-    ("breach_gate", "refusal.clone", &[Kept::Ledger]),
-    ("settle_breach", "refusal.clone", &[Kept::Ledger]),
+    ("breach_gate", "refusal.clone", &[Kept::BreachWarning]),
+    ("settle_breach", "refusal.clone", &[Kept::BreachWarning]),
+    // REC-CONTENT (C1): the run's one exit for its records. A draft whose own content the check
+    // refuses is the run's breach there, no poison; what poisons there is the shared fact write
+    // gate, a draft not made or refused for what is not its content (C2), the write (the ledger's
+    // own rules of a run among its refusals, C7), the fact store's synchronization after it (its
+    // own check of what it writes, C7) and the pipeline's observation of the written record.
+    (
+        "append_run_record",
+        "fact_write_gate_observed",
+        &[Kept::SharedState],
+    ),
+    ("append_run_record", "error", &[Kept::NotRecordContent]),
+    (
+        "append_run_record",
+        "append_sanitized_under_fact_gate",
+        &[Kept::RecordWrite],
+    ),
+    (
+        "append_run_record",
+        "synchronize_after_append",
+        &[Kept::FactStore],
+    ),
+    ("append_run_record", "observe_appended", &[Kept::Pipeline]),
     ("reading_unix_ms", "code", &[Kept::Clock]),
     ("pause_drain_fatal", "code", &[Kept::Clock]),
     (
@@ -1592,7 +2215,7 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     (
         "append_recovered_contained_task_terminal",
         "append_event_under_fact_gate",
-        &[Kept::Ledger, Kept::Ledger],
+        &[Kept::TerminalRecord, Kept::TerminalRecord],
     ),
     (
         "append_recovered_contained_task_terminal",
@@ -1602,7 +2225,7 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     (
         "append_recovered_contained_task_terminal",
         "observe_pipeline_event",
-        &[Kept::Ledger],
+        &[Kept::Pipeline],
     ),
     (
         "append_recovered_contained_task_release",
@@ -1691,10 +2314,15 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "lock",
         &[Kept::SharedState],
     ),
+    // REC-CONTENT (C7): the run's summary, its `Finalizing` and its terminal.
     (
         "append_contained_task_terminal",
         "append_event_under_fact_gate",
-        &[Kept::Ledger, Kept::Ledger, Kept::Ledger],
+        &[
+            Kept::TerminalRecord,
+            Kept::TerminalRecord,
+            Kept::TerminalRecord,
+        ],
     ),
     (
         "append_contained_task_terminal",
@@ -1714,7 +2342,7 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     (
         "append_contained_task_terminal",
         "observe_pipeline_event",
-        &[Kept::Ledger],
+        &[Kept::Pipeline],
     ),
     (
         "append_contained_task_terminal",
@@ -1751,10 +2379,11 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "ledger_error",
         &[Kept::Ledger],
     ),
+    // REC-CONTENT (C7): the rejection of a second terminal.
     (
         "check_contained_task_terminal",
         "append_event_under_fact_gate",
-        &[Kept::Ledger],
+        &[Kept::TerminalRecord],
     ),
     (
         "check_contained_task_terminal",
@@ -1776,10 +2405,12 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "HostCode::CaptureSummaryStateConflict",
         &[Kept::TwoTerminals, Kept::TwoTerminals],
     ),
+    // REC-CONTENT (C7): the run's summary record built again at the terminal (its first build, at
+    // the run's end, is a breach since RUN-SCOPE).
     (
         "check_contained_task_terminal",
         "error.code()",
-        &[Kept::TwoTerminals],
+        &[Kept::TerminalRecord],
     ),
     (
         "contained_task_terminal_already_committed",

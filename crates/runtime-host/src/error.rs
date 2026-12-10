@@ -1126,6 +1126,16 @@ impl RuntimeHostError {
         ))
     }
 
+    /// REC-CONTENT (the coordinator's revision of 12-10, W1 and W5): this error without its native
+    /// detail. A run that keeps a failure whose record the ledger's content check refused hands it
+    /// on so, and a later record of the failure (its lifecycle record, a scheduled run's failure
+    /// record, a cleanup joined to it) does not meet the refused text again. Its code, operation,
+    /// outcome, scope and recording identity stay.
+    pub(crate) fn without_native_detail(mut self) -> Self {
+        self.lifecycle.diagnostics = self.lifecycle.diagnostics.without_native_detail();
+        self
+    }
+
     /// Workflow #381 A R3′: this error with the condition `cause` latched in the fatal state named
     /// on it: on the developer line, and (ledger revision 3) as the `caused_by` link of its
     /// outcome, which its lifecycle failure records.

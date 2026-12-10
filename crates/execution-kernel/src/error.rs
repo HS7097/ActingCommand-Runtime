@@ -312,6 +312,15 @@ impl ExecutionFailureContext {
         self
     }
 
+    /// REC-CONTENT (Runtime host): this context without its native detail, for a failure whose
+    /// record the ledger's content check refused and that is handed on without that text. Every
+    /// other member, the recording identity included, stays.
+    pub fn without_native_detail(mut self) -> Self {
+        self.native_detail = None;
+        self.native_detail_is_device_message = false;
+        self
+    }
+
     pub fn with_related_stdio(mut self, related: &Self) -> Self {
         for observation in &related.backend_open {
             if !self

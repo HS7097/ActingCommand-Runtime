@@ -1667,14 +1667,7 @@ impl HostShared {
         ),
     ) -> RuntimeHostResult<PersistedEvent> {
         let (payload, mut observation) = input;
-        if let Some(value) = observation.as_mut() {
-            value.fact_gate.begin();
-        }
-        let gate = lock(&self.fact_write_gate, HostLocation::AppendRuntimeEvent);
-        if let Some(value) = observation.as_mut() {
-            value.fact_gate.finish(gate.is_ok());
-        }
-        let gate = gate?;
+        let gate = self.fact_write_gate_observed(observation.as_deref_mut())?;
         let event = self.append_event_under_fact_gate_with_observation(
             severity,
             source,
@@ -1683,6 +1676,37 @@ impl HostShared {
             links,
             (payload, observation.as_deref_mut()),
         )?;
+        self.synchronize_after_append(gate, observation.as_deref_mut())?;
+        self.observe_appended(&event, observation)?;
+        Ok(event)
+    }
+
+    /// REC-CONTENT (the coordinator's ruling of 12-10, C1): the fact write gate one append holds
+    /// from its draft to the fact store's synchronization after its write, its wait observed as the
+    /// append's `fact_gate` stage.
+    pub(super) fn fact_write_gate_observed(
+        &self,
+        mut observation: Option<&mut task_timing::AppendObservation>,
+    ) -> RuntimeHostResult<MutexGuard<'_, ()>> {
+        if let Some(value) = observation.as_mut() {
+            value.fact_gate.begin();
+        }
+        let gate = lock(&self.fact_write_gate, HostLocation::AppendRuntimeEvent);
+        if let Some(value) = observation.as_mut() {
+            value.fact_gate.finish(gate.is_ok());
+        }
+        gate
+    }
+
+    /// REC-CONTENT (C1): after an append's write, under its gate `gate`: the fact store
+    /// synchronized (observed as the append's `fact_sync` stage), then the gate let go. The
+    /// invalidations the synchronization writes are drafted and checked there, after the record
+    /// was written; a failure of any of it is the Runtime's.
+    pub(super) fn synchronize_after_append(
+        &self,
+        gate: MutexGuard<'_, ()>,
+        mut observation: Option<&mut task_timing::AppendObservation>,
+    ) -> RuntimeHostResult<()> {
         if let Some(value) = observation.as_mut() {
             value.fact_sync.begin();
         }
@@ -1692,15 +1716,24 @@ impl HostShared {
         }
         synchronized?;
         drop(gate);
+        Ok(())
+    }
+
+    /// REC-CONTENT (C1): the pipeline's observation of the appended record `event`, once its gate
+    /// is let go, observed as the append's `pipeline` stage.
+    pub(super) fn observe_appended(
+        &self,
+        event: &PersistedEvent,
+        mut observation: Option<&mut task_timing::AppendObservation>,
+    ) -> RuntimeHostResult<()> {
         if let Some(value) = observation.as_mut() {
             value.pipeline.begin();
         }
-        let pipeline = self.observe_pipeline_event(&event);
+        let pipeline = self.observe_pipeline_event(event);
         if let Some(value) = observation.as_mut() {
             value.pipeline.finish(pipeline.is_ok());
         }
-        pipeline?;
-        Ok(event)
+        pipeline
     }
 
     pub(super) fn append_event_under_fact_gate(
@@ -1735,6 +1768,36 @@ impl HostShared {
         ),
     ) -> RuntimeHostResult<PersistedEvent> {
         let (payload, mut observation) = input;
+        let draft = self.draft_under_fact_gate(
+            severity,
+            source,
+            module,
+            actor,
+            links,
+            (payload, observation.as_deref_mut()),
+        )?;
+        self.append_sanitized_under_fact_gate(draft, observation)
+    }
+
+    /// REC-CONTENT (the coordinator's ruling of 12-10, C1): one record's draft as the ledger takes
+    /// it, under the fact write gate the caller holds: made (its identifier and its time) and
+    /// sanitized by the ledger's content check, once, observed as the append's `draft` stage.
+    /// Nothing is written: a draft the check refuses is a sanitization failure
+    /// (`crate::events::is_sanitization_failure`), and the caller hands a passed one to
+    /// [`Self::append_sanitized_under_fact_gate`].
+    pub(super) fn draft_under_fact_gate(
+        &self,
+        severity: EventSeverity,
+        source: EventSource,
+        module: OriginModule,
+        actor: EventActor,
+        links: EventLinksDraft,
+        input: (
+            impl Into<actingcommand_contract::EventPayloadDraft>,
+            Option<&mut task_timing::AppendObservation>,
+        ),
+    ) -> RuntimeHostResult<actingcommand_contract::SanitizedEventDraft> {
+        let (payload, mut observation) = input;
         if let Some(value) = observation.as_mut() {
             value.draft.begin();
         }
@@ -1747,9 +1810,30 @@ impl HostShared {
         if let Some(value) = observation.as_mut() {
             value.draft.finish(draft.is_ok());
         }
-        let draft = draft?;
+        draft
+    }
+
+    /// REC-CONTENT (C1): the write of `draft`, a record [`Self::draft_under_fact_gate`] made and
+    /// the content check passed, under the fact write gate the caller holds; the draft is not
+    /// checked again. Then, as for every record: its wake raised, the device diagnostics and the
+    /// stability count of the written record (each failure of them latched), and the agent-wake
+    /// tap. The fact store's synchronization is the caller's.
+    pub(super) fn append_sanitized_under_fact_gate(
+        &self,
+        draft: actingcommand_contract::SanitizedEventDraft,
+        mut observation: Option<&mut task_timing::AppendObservation>,
+    ) -> RuntimeHostResult<PersistedEvent> {
         if let Some(value) = observation.as_mut() {
             value.writer_response.begin();
+        }
+        // REC-CONTENT (test 7), tests only: the ledger's write of the next record of the type a
+        // test names fails, as a writer that gave up on it would; nothing is written.
+        #[cfg(test)]
+        if let Some(error) = self.injected_record_write_failure_for_test(draft.event_type())? {
+            if let Some(value) = observation.as_mut() {
+                value.writer_response.finish(false);
+            }
+            return Err(error);
         }
         let appended = if let Some(value) = observation.as_mut() {
             let (result, ledger_observation) = self.ledger.append_with_observation(draft);
@@ -1839,6 +1923,29 @@ impl HostShared {
             self.fatal.mark(error.clone())?;
         }
         result
+    }
+
+    /// REC-CONTENT (test 7), tests only: the failure a test armed for the ledger's write of the
+    /// next record of `event_type` (`RuntimeHost::fail_next_record_write_for_test`), taken once:
+    /// `run_record_write_injected_failure`, fatal, a `ledger_failure` as a writer's failure is.
+    #[cfg(test)]
+    fn injected_record_write_failure_for_test(
+        &self,
+        event_type: EventType,
+    ) -> RuntimeHostResult<Option<RuntimeHostError>> {
+        let mut armed = lock(
+            &self.record_write_failure_for_test,
+            crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+        )?;
+        if *armed != Some(event_type) {
+            return Ok(None);
+        }
+        *armed = None;
+        Ok(Some(RuntimeHostError::fatal(
+            crate::codes::test_spellings::TestCode::RunRecordWriteInjectedFailure,
+            crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+            RuntimeErrorCode::LedgerFailure,
+        )))
     }
 }
 
