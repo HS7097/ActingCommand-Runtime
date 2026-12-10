@@ -1681,10 +1681,10 @@ fn rec_content_9_the_content_check_family_and_what_is_not_a_records_content() {
 /// of their own would name the same sites. The capture's device observations
 /// (`append_backend_open_observations`, `append_run_capture_failure_observations`) keep their own
 /// exits and stay [`Kept::Ledger`], and so do the lifecycle records after a capture failure and
-/// after a failed geometry read (`record_required_failure`, a `?`): what the check refuses there is
-/// the device's own text (a control character, a word of a secret in it), which is to be replaced
-/// where it enters a record (`LifecycleNativeDetail::bounded`, a later slice); from then on the
-/// device's text no longer has them refused, and until then such a refusal stops the Runtime.
+/// after a failed geometry read (`record_required_failure`, a `?`). The device's own text they
+/// carry is cleaned where it is made (NATIVE-DETAIL: `LifecycleNativeDetail::new`, which
+/// `bounded` takes), so a control character or a word of a secret in it no longer has them
+/// refused; what else the check refuses there stops the Runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kept {
     /// The ledger: a record that cannot be written or read, or what it holds of a run read by a

@@ -6258,7 +6258,9 @@ impl RuntimeHost {
 
     /// REC-CONTENT (test 6), tests only: the next linear failure detail a run records ends with a
     /// control character, which the ledger's content check refuses in a native detail
-    /// (`invalid_lifecycle_native_detail`), as a detail that carried a screen's text could.
+    /// (`invalid_lifecycle_native_detail`). A detail the Runtime makes is cleaned where it is made
+    /// since NATIVE-DETAIL, so a screen's text in it has it refused no more; the detail is a value
+    /// read back, which with an empty detail is what is left to take that path.
     #[cfg(test)]
     pub(crate) fn refuse_next_linear_detail_for_test(&self) -> RuntimeHostResult<()> {
         self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
@@ -8149,7 +8151,8 @@ struct HostShared {
     #[cfg(test)]
     route_refusal_for_test: AtomicBool,
     // REC-CONTENT (test 6), test only: the next linear failure detail a run records carries a
-    // control character, which the ledger's content check refuses.
+    // control character (a value read back, which no constructor cleaned), which the ledger's
+    // content check refuses.
     #[cfg(test)]
     linear_detail_refusal_for_test: AtomicBool,
     // REC-CONTENT (revision W2), test only: the fact store's synchronization after the next run's
