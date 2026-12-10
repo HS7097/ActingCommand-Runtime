@@ -1313,9 +1313,13 @@ spends part of what the probe's renewal left, the ladder first renews its key to
 `hold.margin_ms`; a renewal refused there is a holding interruption. A page-graph package whose
 `entry_page` is `any` (a return-home package starts from any screen) is compared too
 (LADDER-ANY, the coordinator's ruling of 12-10), with the pages its run recognises at its entry:
-every page of the package, evaluated as its first wait for any page of the package evaluates
-them; the frame shows a page when it matches exactly one (more than one is that wait's
-`contained_task_recognition_conflict`, a comparison that cannot be made). A package whose run
+every page of the package, the ones its first wait for any page evaluates, in one scene
+evaluation of that one frame, without the wait's loading judgement or a target consensus's
+samples (the rerun's own wait still applies both); the frame shows a page when it matches exactly
+one (more than one is that wait's `contained_task_recognition_conflict`, a comparison that cannot
+be made, as is a package whose pages need a consensus over more than one frame). A rerun that
+ends busy is held as every busy end (`busy.outcome`: its own recheck, limit and `on_exhausted`),
+the screen hold's time not reset. A package whose run
 acts before it looks is never compared: a `linear_steps` package whose first step starts from
 `any`, and a page-graph application entry (its first operation a `from: "any"` application
 effect); nor is a page-graph package without `entry_page`; the hold goes on as before. A
