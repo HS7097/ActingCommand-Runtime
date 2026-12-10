@@ -1310,13 +1310,24 @@ declaration, [display-adapter.md](display-adapter.md)). When the frame shows one
 return-home rung runs again at once, as after a settled probe: no changing verdict is recorded
 for that recheck, and the run's end is handled as every return-home end. Since the comparison
 spends part of what the probe's renewal left, the ladder first renews its key to
-`hold.margin_ms`; a renewal refused there is a holding interruption. A package whose entry
-lists no page (`any`, or none) is never compared, and the hold goes on as before. A comparison
-that cannot be made (the package not admitted, the game's standard-pack root refused, the frame
-unreadable, refused by the frame gate or not evaluated) is recorded (`runtime.failed` under the
-frame's links, with its own code) and counts as no entry page shown, so the hold goes on as
-before; only a failure that poisons the Runtime ends it. Nothing new is configured or recorded
-for the comparison itself.
+`hold.margin_ms`; a renewal refused there is a holding interruption. A page-graph package whose
+`entry_page` is `any` (a return-home package starts from any screen) is compared too
+(LADDER-ANY, the coordinator's ruling of 12-10), with the pages its run recognises at its entry:
+every page of the package, the ones its first wait for any page evaluates, in one scene
+evaluation of that one frame, without the wait's loading judgement or a target consensus's
+samples (the rerun's own wait still applies both); the frame shows a page when it matches exactly
+one (more than one is that wait's `contained_task_recognition_conflict`, a comparison that cannot
+be made, as is a package whose pages need a consensus over more than one frame). A rerun that
+ends busy is held as every busy end (`busy.outcome`: its own recheck, limit and `on_exhausted`),
+the screen hold's time not reset. A package whose run
+acts before it looks is never compared: a `linear_steps` package whose first step starts from
+`any`, and a page-graph application entry (its first operation a `from: "any"` application
+effect); nor is a page-graph package without `entry_page`; the hold goes on as before. A
+comparison that cannot be made (the package not admitted, the game's standard-pack root refused,
+the frame unreadable, refused by the frame gate or not evaluated) is recorded (`runtime.failed`
+under the frame's links, with its own code) and counts as no entry page shown, so the hold goes
+on as before; only a failure that poisons the Runtime ends it. Nothing new is configured or
+recorded for the comparison itself.
 
 While a hold waits, `Status` shows it as the instance's `ladder_busy_hold` (#411 A35-S5,
 coordinator decision Q7): `kind` what the ladder waits for, a closed vocabulary (`busy_outcome`
