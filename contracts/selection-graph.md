@@ -1590,9 +1590,11 @@ LINEAR-IDENTITY (`package` revision 43; [linear-steps.md](linear-steps.md), "Sel
 (each poll recognized against that page alone) and compared with what its own tap chose in this
 attempt; a mismatch ends the run before any later input and leaves the dialog open. Where the
 destination is a confirmation dialog, its name is mapped through the list's one identity
-declaration; a name wrapped over two lines or cut short reads as unknown and fails the run without
-the press, and a part of a name both the list and the dialog drop is not caught: the reading is a
-second piece of evidence, not a guarantee.
+declaration; a name wrapped over two lines mostly reads as unknown and fails the run without the
+press; a name cut short reads as unknown or as a shorter known name within the declaration's
+distance, so a choice of that shorter name could pass; and a part of a name both the list and the
+dialog drop or cut is not caught. A poll whose capture fails (a black picture among them) ends the
+run, as on the page graph. The reading is a second piece of evidence, not a guarantee.
 
 Workflow #308 SEL-L4b-T: the template path reads the identity where the destination shows it as
 an image. The neutral example below is not a value:

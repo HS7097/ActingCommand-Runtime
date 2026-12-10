@@ -442,9 +442,11 @@ the last frame read; any other end is `selection_identity_mismatch` after the st
 `StepFinished`, and no later step sends anything: the dialog stays open, and nothing taps its
 cancel. An unknown reading never passes. Its limits: the dialog's name is mapped through the one
 identity declaration the list's is (its aliases, distances and confusions); a name the dialog
-wraps over two lines or cuts short reads as unknown, and the run fails without the press; and
-where the list and the dialog drop the same part of a name, this reading does not catch it. It is
-a second piece of evidence, not a guarantee.
+wraps over two lines mostly reads as unknown, and the run fails without the press; a name it cuts
+short reads as unknown or as a shorter known name within the declaration's distance, so a choice
+of that shorter name could pass; and where the list and the dialog drop or cut the same part of a
+name, this reading does not catch it. A poll whose capture fails (a black picture among them) ends
+the run as on the page graph, with no input. It is a second piece of evidence, not a guarantee.
 
 **A list without its end** (Workflow #463 K-c, since 0.12.70, `package` revision 18; the owner's
 ruling on board #463, option A of question 221). A select that knows the item it wants scrolls
