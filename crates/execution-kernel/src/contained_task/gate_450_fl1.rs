@@ -1190,7 +1190,7 @@ fn list_a_the_offline_replay_answers_a_frame_after_the_lists_end_by_its_own_prob
         },
     )
     .expect("the replay gives a result");
-    let OfflineReplayEnd::Refused { outcome } = &replayed.end else {
+    let OfflineReplayEnd::Refused { outcome, .. } = &replayed.end else {
         panic!("the replay is refused, got {:?}", replayed.end);
     };
     assert_eq!(

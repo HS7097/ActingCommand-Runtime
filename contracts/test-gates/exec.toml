@@ -5526,3 +5526,16 @@ tests = [
     "actingcommand-lab::lib::gate_linear_identity_lab::li_lab_a_mark_taken_without_a_model_is_refused_by_the_cross_check_when_it_reads_no_name",
 ]
 incident = ["LINEAR-IDENTITY-LAB"]
+
+# REPLAY-BIND (contracts/selection-graph.md, "Offline"; the kernel's two whole-package offline adapters and the contract crate's frame identities; the scan replay, the sessions, the hosts, the record shapes, every interface range and the Lab's operation table unchanged): package dry-run and a whole replay bind each frame they capture as a Runtime binds the frame it committed, the n-th capture to the offline frame identity frame_ with sixteen zeros and n, an identity no Runtime's issuer mints (its namespace is never zero) and no ledger holds. On K1's card list package (six cards on one screen, pick keeping WANTED): the whole replay goes through pick's scan, its decision record selected with each coverage viewport naming a list frame's offline identity and the identity confirmed on a later list frame, one tap inside the wanted card's click box, Completed on the detail page after one step (1); the dry run over the list frames stops at that tap (2); the same input replayed twice answers the same bytes, its offline identities included (3); SEL-L6a's completed replays (two click steps, a multi-frame consensus, a fixed-slot select) end and read as they did and serialize no frame identity (4); each adapter answers as committed only a frame it captured, never a Runtime's identity, an offline identity not yet captured or its own at another size (5); a replay whose confirmation captures the detail page ends selection_page_changed with the kernel's detail text in end.detail, as the dry run's refused decision carries it (6). Adapted, OfflineReplayEnd::Refused gaining detail: the patterns of gate_308_l6a, gate_450_fl1, gate_455_tk1 and actinglab's replay.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_463_k1::replay_bind::replay_bind_t1_a_replayed_scan_select_records_its_bound_viewports_and_goes_on",
+    "actingcommand-execution-kernel::lib::contained_task::gate_463_k1::replay_bind::replay_bind_t2_a_dry_run_of_a_scan_select_on_its_first_screen_would_tap_the_wanted_card",
+    "actingcommand-execution-kernel::lib::contained_task::gate_463_k1::replay_bind::replay_bind_t3_the_same_input_replays_to_the_same_bytes",
+    "actingcommand-execution-kernel::lib::contained_task::gate_308_l6a::l6a_replay_bind_a_package_without_a_scan_answers_no_frame_identity",
+    "actingcommand-execution-kernel::lib::offline::tests::replay_bind_an_offline_run_answers_only_the_frames_it_captured",
+    "actingcommand-execution-kernel::lib::contained_task::gate_463_k1::replay_bind::replay_bind_t6_a_refused_step_s_end_carries_the_kernel_s_detail",
+]
+incident = ["REPLAY-BIND"]

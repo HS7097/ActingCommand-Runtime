@@ -50,14 +50,23 @@ impl InputFrameContext {
         self.reference
     }
 
-    /// Tests (HS-4): the context of a committed frame `reference` with no Nemu geometry, as a
-    /// host's runtime hands a run for a frame it committed.
-    #[cfg(test)]
-    pub(crate) fn for_test(reference: InputFrameReference) -> Self {
+    /// REPLAY-BIND (`contracts/selection-graph.md`, "Offline"): the context of the frame
+    /// `reference` an offline run of this crate (the dry run and the whole replay, which have no
+    /// session and write no ledger) captured and bound itself, with no Nemu geometry. Only those
+    /// adapters make one; outside this crate a context comes from a session's committed frame
+    /// alone.
+    pub(crate) fn offline(reference: InputFrameReference) -> Self {
         Self {
             reference,
             geometry: None,
         }
+    }
+
+    /// Tests (HS-4): the context of a committed frame `reference` with no Nemu geometry, as a
+    /// host's runtime hands a run for a frame it committed.
+    #[cfg(test)]
+    pub(crate) fn for_test(reference: InputFrameReference) -> Self {
+        Self::offline(reference)
     }
 
     fn captured(frame_id: FrameId, frame: &Frame) -> Self {

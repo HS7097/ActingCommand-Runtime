@@ -149,7 +149,7 @@ fn tk1_k2_an_offline_run_without_the_value_is_refused_before_its_first_capture()
     )
     .expect("a replay");
     assert_eq!(replayed.frames_read, 0);
-    let crate::OfflineReplayEnd::Refused { outcome } = &replayed.end else {
+    let crate::OfflineReplayEnd::Refused { outcome, .. } = &replayed.end else {
         panic!("the replay is refused");
     };
     assert_eq!(outcome.code().as_str(), MISSING);
