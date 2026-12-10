@@ -5539,3 +5539,14 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_463_k1::replay_bind::replay_bind_t6_a_refused_step_s_end_carries_the_kernel_s_detail",
 ]
 incident = ["REPLAY-BIND"]
+
+# REPLAY-CLOCK (contracts/selection-graph.md, "Offline"; the kernel's two whole-package offline adapters only; the interpreter, the scan replay, the hosts, every interface range and the Lab unchanged): package dry-run and a whole replay sleep through no wait. Each wait passes at once and moves the run's clock, the process's monotonic clock plus every wait so far, on by its declared length, so every limit falls where it did and only the sleeping is gone. On a two-step route whose page wait and two confirmations each see three frames 15 s apart (135 s declared): the replay completes on the last page after both steps, one tap each, 12 frames read, its whole answer equal to the same frames' with waits of 1 ms, the run's clock 120 s or more ahead, the process's under a minute (1); a step whose destination never comes, its page repeated a frame a second, ends page_confirmation_failed after its minute, one tap, at once (2); the dry run over three frames of no page 15 s apart decides the tap one frame of the first page decides, four frames captured, its clock 45 s or more ahead, at once (3); each adapter's clock only moves forward, at least the length of each wait, at once (4). The existing offline tests are unchanged.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::offline::tests::replay_clock_a_whole_replay_passes_its_declared_waits_at_once",
+    "actingcommand-execution-kernel::lib::offline::tests::replay_clock_a_destination_that_never_comes_ends_with_its_code_at_once",
+    "actingcommand-execution-kernel::lib::offline::tests::replay_clock_a_dry_run_passes_its_declared_waits_at_once",
+    "actingcommand-execution-kernel::lib::offline::tests::replay_clock_an_offline_run_s_clock_moves_on_by_each_wait",
+]
+incident = ["REPLAY-CLOCK"]
