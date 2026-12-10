@@ -75,8 +75,9 @@
 //!   runs and every other entry of `goals.json` applies as before. Nothing reads the tables in an
 //!   evaluation yet.
 //! - **What the Runtime keeps beside the workbench** (#503 PLACE-R, register §1.569). The check
-//!   that finds the files of a game in use's packages changed (the comparison that frees the entry
-//!   pairs) also has the rest of what the Runtime keeps in memory of those files read again,
+//!   that finds the files of a game in use's packages changed (the comparison that releases the
+//!   pairs of that game's instances, SETASIDE-KEEP) also has the rest of what the Runtime keeps in
+//!   memory of those files read again, for any game in use that changed,
 //!   whether or not a catalogue is activated: the remedy table at the next evaluation, the
 //!   recognition maintenance packages' marks at once (`reread_package_files`). Fix round 1
 //!   (ruling 3): every other check reads again the marks of a binding that could not be read,
@@ -85,6 +86,7 @@
 use super::standard_pack::{RootFailure, read_root_file};
 use super::*;
 use crate::codes::{GoalsFailure, HostCode, HostLocation, StandardPackGoalsCode};
+use crate::failure_pacing::PairChange;
 use crate::goal_needs::{RecordRoots, RecordsRoot};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, Record};
@@ -425,8 +427,9 @@ const RECOGNITION_FILES: [&str; 3] = [
 ];
 
 /// Workflow #490 ENTRY-A fix round 6 (ruling 4): what the workbench compares of a game in use to
-/// tell that its packages changed without a catalogue's activation, which frees the entry pairs
-/// (`clear_entry_pairs`): the mark of `bundle.json` (the root's index of its packs, which holds
+/// tell that its packages changed without a catalogue's activation, which releases the pairs of
+/// its instances (SETASIDE-KEEP, `release_pairs_of_games`): the mark of `bundle.json` (the root's
+/// index of its packs, which holds
 /// each pack's file and byte counts and no digest, and which `place` writes again only when its
 /// bytes change), the marks of the recognition files ([`RECOGNITION_FILES`]) and the marks of
 /// each registered package's declaration files ([`DECLARATION_FILES`]; `place` replaces a
@@ -1404,6 +1407,37 @@ impl HostShared {
         Ok(())
     }
 
+    /// SETASIDE-KEEP: the workbench's check found the packages of the games `changed` changed: the
+    /// pairs (ENTRY-A's and #503 PACE's) of each instance `bound` (by alias) to one of them are
+    /// released with their evidence, and so are those of an instance whose game the check cannot
+    /// tell (no binding of its alias); every other pair stays as it is, set aside if it was. A
+    /// composition instantiates a game's rules for the instances bound to it alone, so a pair's
+    /// game is its instance's.
+    fn release_pairs_of_games(
+        &self,
+        bound: &BTreeMap<String, StandardPackBinding>,
+        changed: &BTreeSet<String>,
+    ) -> RuntimeHostResult<()> {
+        let unchanged = lock(&self.registered_instances, HostLocation::StandardPackRead)?
+            .iter()
+            .filter(|(_, instance)| {
+                bound
+                    .get(&instance.instance_alias)
+                    .is_some_and(|binding| !changed.contains(&binding.game_id))
+            })
+            .map(|(instance_id, _)| *instance_id)
+            .collect::<BTreeSet<_>>();
+        let change = |instance_id: InstanceId, _: &str| {
+            if unchanged.contains(&instance_id) {
+                PairChange::Kept
+            } else {
+                PairChange::Released
+            }
+        };
+        self.change_entry_pairs(&change)?;
+        self.change_failure_pairs(&change)
+    }
+
     fn refresh_standard_pack_rules(
         &self,
         workbench: &StandardPackWorkbench,
@@ -1525,14 +1559,16 @@ impl HostShared {
         // Workflow #490 ENTRY-A fix round 5 (ruling 5): a placement can replace a registered
         // package's files without changing the rules a composition activates, and a scheduled run
         // takes its package as the registry places it when it is dispatched, so a pair's packages
-        // can change while no catalogue becomes active. A game in use whose packages changed
-        // since the last check frees every pair as an activation does (`clear_entry_pairs`): a
-        // pair that waits or is set aside is dispatched again. Fix round 6 (ruling 4): compared
-        // with the marks this comparison kept last ([`PairMarks`]), not the composition's (which
-        // only a composition that succeeds updates), so one change frees the pairs once, while a
-        // game root is broken or a composition refused too; a game whose root failed at this
-        // check keeps its last marks. Before the check's early return: the recognition files are
-        // none of the composition's marks.
+        // can change while no catalogue becomes active. SETASIDE-KEEP (it replaces fix round 5's
+        // freeing of every pair): the pairs of the instances bound to a game in use whose
+        // packages changed since the last check are released with their evidence
+        // ([`Self::release_pairs_of_games`]): a pair that waits or is set aside is dispatched
+        // again, and its next failure with the same packages counts on. Fix round 6 (ruling 4):
+        // compared with the marks this comparison kept last ([`PairMarks`]), not the composition's
+        // (which only a composition that succeeds updates), so one change releases the pairs once,
+        // while a game root is broken or a composition refused too; a game whose root failed at
+        // this check keeps its last marks. Before the check's early return: the recognition files
+        // are none of the composition's marks.
         let mut bindings_read = false;
         if let Some(root) = &root {
             let now = marks
@@ -1541,21 +1577,25 @@ impl HostShared {
                     (game.clone(), PairMarks::of(game_marks, &root.join(game)))
                 })
                 .collect::<BTreeMap<_, _>>();
-            let changed = now.iter().any(|(game, marked)| {
-                state
-                    .pair_marks
-                    .get(game)
-                    .is_some_and(|kept| marked.changed_since(kept))
-            });
+            let changed = now
+                .iter()
+                .filter(|(game, marked)| {
+                    state
+                        .pair_marks
+                        .get(*game)
+                        .is_some_and(|kept| marked.changed_since(kept))
+                })
+                .map(|(game, _)| game.clone())
+                .collect::<BTreeSet<_>>();
             state.pair_marks.retain(|game, _| games.contains(game));
             state.pair_marks.extend(now);
-            if changed {
-                self.clear_entry_pairs()?;
-                // #503 PACE (register §1.545, ruling 5): every pair whose scheduled runs keep
-                // failing is freed the same way.
-                self.clear_failure_pairs()?;
+            if !changed.is_empty() {
+                // ENTRY-A's pairs and #503 PACE's (register §1.545) alike, of the changed games
+                // alone.
+                self.release_pairs_of_games(&bound, &changed)?;
                 // #503 PLACE-R (register §1.569, rulings 1 and 2): and what the Runtime keeps in
-                // memory of the packages' files beside this workbench is read again.
+                // memory of the packages' files beside this workbench is read again, whichever
+                // game in use changed (not narrowed to the changed games' pairs).
                 self.reread_package_files()?;
                 bindings_read = true;
             }

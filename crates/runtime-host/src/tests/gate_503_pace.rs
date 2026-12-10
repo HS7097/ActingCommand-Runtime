@@ -25,6 +25,14 @@
 //! writes a failure that does not accumulate) and its lease ended. The memory, the gate and a store
 //! update task's runs are also tested on their own (`crate::failure_pacing`). No clock is read in
 //! this file.
+//!
+//! SETASIDE-KEEP (`contracts/policy-suspension.md`, "A pair whose runs keep failing", *Released,
+//! its evidence kept*): a catalogue's activation and a changed package release the pairs they may
+//! have changed, their evidence kept, where they cleared every pair. P8 (a) (renamed) and P8 (b)
+//! assert that. New: on the production shape, two instances that run two games, another game's
+//! placement leaves a set-aside pair and its own game's releases it (SK1); released, the same
+//! packages failing again set the pair aside again at once and tell a person again (SK2), other
+//! packages count from one (SK3).
 
 use super::gate_372k2::{SlotTask, Slots, at, slot_sources};
 use super::gate_386_sr2b1::failure_of;
@@ -34,6 +42,7 @@ use crate::codes::HostCode;
 use crate::failure_identity::{FailureIdentity, IdentityFrame, IdentityPackage};
 use crate::failure_pacing::{
     FailurePacingGate, FailurePacingGates, FailurePairs, PacedRecord, PacedSettlement, PacingRule,
+    PairChange,
 };
 use crate::idle_action::IdlePlan;
 use actingcommand_contract::codes::SharedCode;
@@ -76,6 +85,11 @@ const WAITS_MS: [u64; 7] = [
 /// The shipped `scheduling.unavailable_probe.max_interval_ms`, the longest wait: the seventh failure
 /// in a row sets it first, and it is the first that can count against the pair (fix round 2).
 const LONGEST_MS: u64 = 30 * MINUTE_MS;
+/// SETASIDE-KEEP: the packages [`failure`]'s identity names (its main package, not measured), as
+/// the pair keeps them.
+const PACKAGES: &str = "m0a1b2c3dx";
+/// SETASIDE-KEEP: other packages, its main package measured anew (a placement of a mended one).
+const MENDED: &str = "m0a1b2c3d0123456789ab";
 const WAITING: HostCode = HostCode::InstanceTaskFailureWaiting;
 const SET_ASIDE: HostCode = HostCode::InstanceTaskFailureSetAside;
 const REPORTED: HostCode = HostCode::InstanceTaskFailureSetAsideReported;
@@ -500,8 +514,13 @@ fn shipped() -> UnavailableProbeConfig {
 }
 
 /// A failure that counts, of the dispatch `decision_id` settled at `unix_ms`, `exempt` when its
-/// record is `performance_tax_exempt`.
+/// record is `performance_tax_exempt`; its identity names the packages [`failure`]'s does.
 fn failed(decision_id: &str, unix_ms: u64, exempt: bool) -> PacedSettlement {
+    failed_with(decision_id, unix_ms, exempt, PACKAGES)
+}
+
+/// SETASIDE-KEEP: [`failed`] of a failure whose identity names `packages`.
+fn failed_with(decision_id: &str, unix_ms: u64, exempt: bool, packages: &str) -> PacedSettlement {
     PacedSettlement::Failed {
         decision_id: decision_id.to_owned(),
         failure_code: actingcommand_contract::scheduled_failure_code_str(&Outcome::new(
@@ -509,6 +528,7 @@ fn failed(decision_id: &str, unix_ms: u64, exempt: bool) -> PacedSettlement {
         )),
         observed_at_unix_ms: unix_ms,
         exempt,
+        packages: packages.to_owned(),
     }
 }
 
@@ -1035,31 +1055,72 @@ fn pace_p7_the_windows_end_ends_the_set_aside_and_the_next_windows_first_failure
     pace.close();
 }
 
-/// Test 8 (a): one task, `retry_limit` 1, waiting after its second failure in a row, on two hosts.
-/// On the first a catalogue that becomes active (version 2 of the same rules) clears the pair at
-/// once, and the task is dispatched before the old wait's end with no reason of this slice. On the
-/// second a restart starts with no pair, and its first evaluation names none. (No run is admitted
-/// under the second catalogue: the fixture's one approval id names the first for good, and a run
-/// under another stops on `approval_target_identity_conflict`.)
+/// SETASIDE-KEEP: [`sources_at`] (`retry_limit` 1, `escalation_threshold` 3) as the catalog
+/// version `version` in which the first of `tasks` runs another procedure (the fixture manifest's
+/// `procedure.detect`): the same task bound anew.
+fn rebound(version: u64, tasks: &[SlotTask]) -> CatalogSources {
+    let mut catalog = sources_at(version, tasks, 1, 3);
+    let mut document: Value =
+        serde_json::from_slice(&catalog.tasks.bytes).expect("the task fixture");
+    document["tasks"][0]["procedure_ref"] = json!("procedure.detect");
+    catalog.tasks.bytes = serde_json::to_vec_pretty(&document).expect("the task bytes");
+    catalog
+}
+
+/// Test 8 (a), SETASIDE-KEEP (the ruling's assertion 6 for its 4): one task, `retry_limit` 1,
+/// waiting after its second failure in a row, on two hosts. On the first, a catalogue that becomes
+/// active and binds the task as before (version 2 of the same rules) keeps the pair as it is: the
+/// task still waits. One that binds it to another procedure (version 3) releases the pair: its
+/// failures in a row stay, its wait ends, and the task is dispatched before the old wait's end
+/// with no reason of this slice. One that holds the task no more (version 4) drops the pair. On
+/// the second a restart starts with no pair, and its first evaluation names none. (No run is
+/// admitted under a later catalogue: the fixture's one approval id names the first for good, and a
+/// run under another stops on `approval_target_identity_conflict`.)
 #[test]
-fn pace_p8_a_an_activation_and_a_restart_clear_every_pair() {
+fn pace_p8_a_an_activation_releases_only_a_pair_whose_task_it_binds_anew_and_a_restart_clears_every_pair()
+ {
     let tasks = [due(TASK, 100)];
     let (mut activated, settled_at) = waiting_after_its_second_failure(&tasks);
+    let until = settled_at + MINUTE_MS;
     activated
         .host()
         .activate_policy_catalog(&sources_at(2, &tasks, 1, 3))
-        .expect("activate the next catalogue");
+        .expect("activate the same rules again");
     assert_eq!(
         activated.pair(TASK),
-        None,
-        "an activation clears every pair"
+        Some((2, 0, until, false)),
+        "the same binding keeps the pair as it is"
     );
-    let free = activated.evaluate(settled_at + BACKOFF_MS);
+    let (_, wake) = deferred_by(
+        &activated.evaluate(settled_at + BACKOFF_MS + 1_000),
+        TASK,
+        WAITING,
+    );
+    assert_eq!(wake, Some(until), "it still waits");
+    activated
+        .host()
+        .activate_policy_catalog(&rebound(3, &tasks))
+        .expect("activate the task bound anew");
+    assert_eq!(
+        activated.pair(TASK),
+        Some((2, 0, 0, false)),
+        "another binding releases the pair, its failures in a row kept"
+    );
+    let free = activated.evaluate(settled_at + BACKOFF_MS + 2_000);
     assert!(
         dispatched(&free, TASK),
         "dispatched before the old wait's end: {free:#?}"
     );
     assert!(!paced(&free, TASK), "{free:#?}");
+    activated
+        .host()
+        .activate_policy_catalog(&sources_at(4, &[due(OTHER, 50)], 1, 3))
+        .expect("activate a catalogue without the task");
+    assert_eq!(
+        activated.pair(TASK),
+        None,
+        "a catalogue that holds its task no more drops the pair"
+    );
     activated.close();
 
     let (waiting, failed_at) = waiting_after_its_second_failure(&tasks);
@@ -1095,7 +1156,8 @@ fn touch(path: &Path, seconds: u64) {
 /// Test 8 (b), in composer mode (`gate_490_entry_a`'s P4 with one game): after the first check
 /// (it activates the first catalogue) a pair of the game's rule waits (seeded); the next check,
 /// nothing changed, leaves it; the rule's control file placed again (its modification time moved)
-/// frees it at the check after.
+/// frees it at the check after (SETASIDE-KEEP: released, its wait ended and its failures in a row
+/// kept, where it was cleared before).
 #[test]
 fn pace_p8_b_a_changed_package_frees_the_pairs_at_the_workbenchs_check() {
     const PLACED: &str = "fixture.placed";
@@ -1174,7 +1236,7 @@ fn pace_p8_b_a_changed_package_frees_the_pairs_at_the_workbenchs_check() {
     check(2);
     assert_eq!(
         host.failure_pair_for_test(ALIAS, PLACED).expect("the pair"),
-        None,
+        Some((2, 0, 0, false)),
         "the changed package frees it"
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
@@ -1711,5 +1773,166 @@ fn pace_f2_a_failure_settled_at_or_after_its_windows_end_writes_no_record_and_se
         ),
         (next_end, 1, 0, 0, false),
         "the next window's first failure is a first"
+    );
+}
+
+// ---- SETASIDE-KEEP.
+
+/// SK1 (the ruling's assertion 6 for its 1, and the release of its 2; the production shape,
+/// `gate_490_entry_a`'s [`super::gate_490_entry_a::TwoGames`]: composer mode, two instances that
+/// run two games): after the first check (it activates the first catalogue) a pair of each game's
+/// rule is set aside (seeded: eight in a row, one against it, waiting an hour); the next check,
+/// nothing changed, leaves both. Game B's package placed again: the check after releases game B's
+/// pair (its wait ended, not set aside; its failures in a row and the one against it kept) and
+/// leaves game A's as it was. Game A's placed again: the check after releases game A's too.
+#[test]
+fn pace_sk1_another_games_placement_leaves_a_set_aside_pair_and_its_own_games_releases_it() {
+    use super::gate_490_entry_a::{PLACED, PLACED_B, TwoGames};
+    let games = TwoGames::start();
+    let until = POLICY_NOW_UNIX_MS + HOUR_MS;
+    let window_end = POLICY_NOW_UNIX_MS + 2 * HOUR_MS;
+    games.check(0);
+    for (alias, task_id) in [(ALIAS, PLACED), (POLICY_INSTANCE_ALIAS_B, PLACED_B)] {
+        games
+            .host
+            .seed_failure_pair_for_test(
+                alias,
+                task_id,
+                (8, POLICY_NOW_UNIX_MS, until, window_end, true),
+            )
+            .expect("set the pair aside");
+    }
+    let pair_of = |alias: &str, task_id: &str| {
+        games
+            .host
+            .failure_pair_for_test(alias, task_id)
+            .expect("the pair")
+    };
+    let aside = Some((8, 1, until, true));
+    let released = Some((8, 1, 0, false));
+    games.check(1);
+    assert_eq!(pair_of(ALIAS, PLACED), aside, "nothing changed");
+    assert_eq!(
+        pair_of(POLICY_INSTANCE_ALIAS_B, PLACED_B),
+        aside,
+        "nothing changed"
+    );
+    games.place_b_again(10);
+    games.check(2);
+    assert_eq!(
+        pair_of(ALIAS, PLACED),
+        aside,
+        "another game's placement leaves it set aside, as it was"
+    );
+    assert_eq!(
+        pair_of(POLICY_INSTANCE_ALIAS_B, PLACED_B),
+        released,
+        "its own game's placement releases it, its evidence kept"
+    );
+    games.place_a_again(10);
+    games.check(3);
+    assert_eq!(
+        pair_of(ALIAS, PLACED),
+        released,
+        "its own game's placement releases it, its evidence kept"
+    );
+    assert_eq!(pair_of(POLICY_INSTANCE_ALIAS_B, PLACED_B), released);
+    games.close();
+}
+
+/// SK2 (the ruling's assertion 6 for its 2; K3, K4; the memory alone, `escalation_threshold` 2):
+/// `TASK` fails eight times in a row, each after a success of `OTHER`
+/// ([`fail_with_evidence`]): set aside at the eighth. Released, as a catalogue that binds its task
+/// anew or a placement of its game releases it: it waits for nothing and is set aside no more, so
+/// its gate holds it no more; its eight in a row and the two against it stay. Its next failure,
+/// the same packages and nothing succeeding since: set aside again at once and said again, in
+/// place of a wait, the count against it going on.
+#[test]
+fn pace_sk2_released_the_same_packages_failing_again_set_the_pair_aside_again_at_once() {
+    let instance = instance_id();
+    let under = rule(at(1, 23, 30), false);
+    let mut pairs = FailurePairs::default();
+    let told = fail_with_evidence(&mut pairs, instance, 8, under, shipped());
+    assert!(
+        matches!(told.last(), Some(Some(PacedRecord::SetAside(_)))),
+        "set aside at the eighth: {told:#?}"
+    );
+    pairs.change(&|_: InstanceId, _: &str| PairChange::Released);
+    let released = pairs.pair(instance, TASK).expect("the pair stays").clone();
+    assert_eq!(
+        (
+            released.in_a_row,
+            released.against,
+            released.until_unix_ms,
+            released.ladder_until_unix_ms,
+            released.set_aside
+        ),
+        (8, 2, 0, 0, false),
+        "released: no wait, not set aside, its evidence kept"
+    );
+    let gates = FailurePacingGates::new(BTreeMap::from([(
+        (ALIAS.to_owned(), TASK.to_owned()),
+        FailurePacingGate::of(&released),
+    )]));
+    assert_eq!(
+        gates.deferral(ALIAS, TASK, at(1, 14, 1), false),
+        None,
+        "it may be dispatched at once"
+    );
+    let told = pairs.settle(
+        instance,
+        TASK,
+        failed("decision-again", at(1, 14, 2), false),
+        under,
+        shipped(),
+    );
+    let Some(PacedRecord::SetAside(pair)) = &told else {
+        panic!("set aside again at once, said again: {told:?}");
+    };
+    assert_eq!(
+        (
+            pair.in_a_row,
+            pair.against,
+            pair.set_aside,
+            pair.decision_id.as_str()
+        ),
+        (9, 2, true, "decision-again"),
+        "the count against it going on"
+    );
+}
+
+/// SK3 (the ruling's assertion 6 for its 3; K4; the memory alone, `escalation_threshold` 2): `TASK`
+/// set aside at its eighth failure as SK2's, then released; its next failure names other packages
+/// (its main package measured anew): a first in a row, nothing against it, not set aside, no wait
+/// and no record.
+#[test]
+fn pace_sk3_released_its_next_failure_with_other_packages_counts_from_one() {
+    let instance = instance_id();
+    let under = rule(at(1, 23, 30), false);
+    let mut pairs = FailurePairs::default();
+    let told = fail_with_evidence(&mut pairs, instance, 8, under, shipped());
+    assert!(
+        matches!(told.last(), Some(Some(PacedRecord::SetAside(_)))),
+        "set aside at the eighth: {told:#?}"
+    );
+    pairs.change(&|_: InstanceId, _: &str| PairChange::Released);
+    let told = pairs.settle(
+        instance,
+        TASK,
+        failed_with("decision-mended", at(1, 14, 2), false, MENDED),
+        under,
+        shipped(),
+    );
+    assert_eq!(told, None, "a first writes none");
+    let pair = pairs.pair(instance, TASK).expect("the pair");
+    assert_eq!(
+        (
+            pair.in_a_row,
+            pair.against,
+            pair.until_unix_ms,
+            pair.set_aside
+        ),
+        (1, 0, 0, false),
+        "other packages: a first, nothing against it"
     );
 }

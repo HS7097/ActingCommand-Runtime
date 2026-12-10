@@ -19,7 +19,8 @@
 //!   one at the entry, each with its own pacing), a reconciled or interrupted settlement leave the
 //!   pair as it is; a store update package's task is neither counted nor held.
 //! - **The count in a row and the wait.** A failure is one more in a row when the pair's previous
-//!   one was in the same activity window, else the first. After the first nothing is added (R22:
+//!   one was in the same activity window and named the same packages (SETASIDE-KEEP), else the
+//!   first. After the first nothing is added (R22:
 //!   the first rerun is as immediate as before). After the n-th, n ≥ 2, the pair is not
 //!   dispatched on its instance before `scheduling.unavailable_probe`'s interval for n − 1 has
 //!   passed since that failure's settlement, never past the window's end
@@ -37,9 +38,17 @@
 //!   that hits some tasks and not others sets nothing aside. A failure settled at or after its
 //!   window's end (a run that overran it) is the pair's latest, but nothing follows from it: it
 //!   counts nothing against the pair, sets nothing aside and writes no record.
-//! - **Its end.** A success of the pair, a settlement that pauses it, the window's end, a
-//!   catalogue's activation, the scheduler workbench's changed package, a store update task's
-//!   success on the instance (every pair of it) and a restart (memory only).
+//! - **Its end.** A success of the pair, a settlement that pauses it, the window's end, a store
+//!   update task's success on the instance (every pair of it), a catalogue in which its task is no
+//!   more, and a restart (memory only).
+//! - **Released, not forgotten** (SETASIDE-KEEP). A catalogue's activation releases a pair whose
+//!   task it binds otherwise than the catalogue before it did, and the scheduler workbench's check
+//!   releases each pair of an instance whose game's packages it found changed; a pair either cannot
+//!   tell apart is released too ([`PairChange`]). Released, the pair waits for nothing and is set
+//!   aside no more, but what it saw stays: its window, its packages, its failures in a row and those
+//!   against it. Its next failure with the same packages in the same window goes on from there (set
+//!   aside again at once, and said again, when the count against it is at its threshold already);
+//!   with other packages it is a first.
 //! - **A failure that met the recovery ladder** (#503 LADDER-HOLD). A counted failure whose lease
 //!   end started a ladder, or had it suppressed by the instance's cool-down window, keeps the pair
 //!   off its instance until that window ends (`FailurePair::ladder_until_unix_ms`), the first
@@ -64,6 +73,7 @@
 //! names no game, package or page here.
 
 use crate::codes::HostCode;
+use crate::failure_identity::FailureIdentity;
 use actingcommand_contract::outcome::{CodeStr, Outcome};
 use actingcommand_contract::{
     InstanceId, PolicyExecutionEventData, PolicyExecutionOutcome, PolicyFailureDisposition,
@@ -100,6 +110,9 @@ pub(crate) enum PacedSettlement {
         observed_at_unix_ms: u64,
         /// Its record is `performance_tax_exempt`: it never counts against the pair.
         exempt: bool,
+        /// SETASIDE-KEEP: the packages its failure identity names ([`FailureIdentity::packages`];
+        /// empty for a record without one).
+        packages: String,
     },
     /// A failure whose disposition pauses the pair: the pair starts from nothing.
     Paused,
@@ -127,6 +140,12 @@ impl PacedSettlement {
                         ),
                         observed_at_unix_ms: data.observed_at_unix_ms,
                         exempt: failure.performance_tax_exempt,
+                        packages: failure
+                            .failure_identity
+                            .as_deref()
+                            .and_then(FailureIdentity::parse)
+                            .map(|identity| identity.packages())
+                            .unwrap_or_default(),
                     }
                 }
             }
@@ -139,6 +158,9 @@ impl PacedSettlement {
 pub(crate) struct FailurePair {
     /// The end of the activity window its failures' admissions were committed in (`0`: unknown).
     pub(crate) window_end: u64,
+    /// SETASIDE-KEEP: the packages its latest failure's identity named; a failure naming others is
+    /// a first in a row.
+    pub(crate) packages: String,
     /// The latest failure: its dispatch, its code and its execution record's observation time.
     pub(crate) decision_id: String,
     pub(crate) failure_code: CodeStr,
@@ -168,6 +190,29 @@ impl FailurePair {
     pub(crate) fn wait_end(&self) -> u64 {
         wait_end(self.until_unix_ms, self.window_end).max(self.ladder_until_unix_ms)
     }
+
+    /// SETASIDE-KEEP: what may have changed under the pair (its task's binding, its game's
+    /// packages) releases it: its wait, its wait for the ladder and its being set aside end, so it
+    /// may be dispatched at once; its evidence stays (its window, its packages, its failures in a
+    /// row, the successes it saw and the failures against it).
+    fn release(&mut self) {
+        self.until_unix_ms = 0;
+        self.ladder_until_unix_ms = 0;
+        self.set_aside = false;
+    }
+}
+
+/// SETASIDE-KEEP: what a catalogue's activation or the scheduler workbench's check that finds a
+/// game's packages changed does to one pair (ENTRY-A's or #503 PACE's), by its instance and task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PairChange {
+    /// Nothing the pair's runs take changed: it stays as it is, set aside if it was.
+    Kept,
+    /// What its runs take may have changed, or which it is cannot be told: it is released, its
+    /// evidence kept.
+    Released,
+    /// The catalogue now active holds its task no more: the pair goes.
+    Gone,
 }
 
 /// The end of a wait until `until_unix_ms` in the activity window ending at `window_end` (`0`:
@@ -258,6 +303,7 @@ impl FailurePairs {
                 failure_code,
                 observed_at_unix_ms,
                 exempt,
+                packages,
             } => {
                 let succeeded = self.succeeded.get(&instance_id).copied().unwrap_or(0);
                 // Fix round 2 (F2): a failure settled at or after the end of the window its
@@ -266,10 +312,12 @@ impl FailurePairs {
                 // at that end): it counts nothing against the pair, sets nothing aside and writes
                 // no record.
                 let after_end = rule.window_end > 0 && observed_at_unix_ms >= rule.window_end;
+                // SETASIDE-KEEP: and with the same packages, as ENTRY-A's pair compares them, so
+                // a pair a release kept goes on only while its packages are the same.
                 let previous = self
                     .pairs
                     .get(&key)
-                    .filter(|pair| pair.window_end == rule.window_end);
+                    .filter(|pair| pair.window_end == rule.window_end && pair.packages == packages);
                 let in_a_row = previous.map_or(1, |pair| pair.in_a_row.saturating_add(1));
                 // Fix round 2 (F1): only a failure whose wait is the longest interval can count
                 // against the pair, so the evidence spans every shorter wait.
@@ -293,6 +341,7 @@ impl FailurePairs {
                 };
                 let pair = FailurePair {
                     window_end: rule.window_end,
+                    packages,
                     decision_id,
                     failure_code,
                     observed_at_unix_ms,
@@ -372,10 +421,20 @@ impl FailurePairs {
         }
     }
 
-    /// Every pair starts from nothing: a catalogue became active, or the scheduler workbench's
-    /// check found a package of a game in use changed.
-    pub(crate) fn clear(&mut self) {
-        self.pairs.clear();
+    /// SETASIDE-KEEP: a catalogue became active, or the scheduler workbench's check found a
+    /// game's packages changed: each pair as `change` says of it (its instance and task), kept,
+    /// released with its evidence ([`FailurePair::release`]) or gone.
+    pub(crate) fn change(&mut self, change: &dyn Fn(InstanceId, &str) -> PairChange) {
+        self.pairs.retain(|(instance_id, task_id), pair| {
+            match change(*instance_id, task_id.as_str()) {
+                PairChange::Kept => true,
+                PairChange::Released => {
+                    pair.release();
+                    true
+                }
+                PairChange::Gone => false,
+            }
+        });
     }
 
     /// The pairs, by instance and catalog task.

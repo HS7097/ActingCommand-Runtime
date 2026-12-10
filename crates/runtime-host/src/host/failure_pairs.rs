@@ -8,9 +8,10 @@
 //! ([`crate::failure_pacing::PacedSettlement`]) under the policy outcome gate, after ENTRY-A's
 //! settlement; the evaluation reads the pairs under the same gate
 //! ([`HostShared::failure_pacing_gates`]), so no evaluation sees a run's settlement without its
-//! pair. A catalogue that becomes active and the scheduler workbench's check that finds a package of
-//! a game in use changed clear every pair, at the places that clear ENTRY-A's
-//! ([`HostShared::clear_failure_pairs`]). The owner's ruling on this slice: the situation has its
+//! pair. SETASIDE-KEEP: a catalogue that becomes active and the scheduler workbench's check that
+//! finds a game's packages changed release the pairs they may have changed and drop those whose
+//! task is gone, at the places that do so to ENTRY-A's ([`HostShared::change_failure_pairs`]); a
+//! released pair keeps its evidence. The owner's ruling on this slice: the situation has its
 //! code, which says the result and the operation that follows. So each failure that sets a wait
 //! (the second in a row and every later one) writes one record under the instance, with the wait's
 //! code and values (`instance_task_failure_waiting`), at that settlement; a failure that sets the
@@ -23,7 +24,7 @@ use super::*;
 use crate::codes::{HostCode, HostLocation};
 use crate::failure_pacing::{
     FailurePacingGate, FailurePacingGates, FailurePair, LadderInstanceGate, PacedRecord,
-    PacedSettlement, PacingRule,
+    PacedSettlement, PacingRule, PairChange,
 };
 use actingcommand_contract::outcome::Outcome;
 
@@ -170,12 +171,15 @@ impl HostShared {
         })
     }
 
-    /// #503 PACE: a catalogue became active (an activation or a rollback), or the scheduler
-    /// workbench's check found a package of a game in use changed: every pair of every instance
-    /// starts from nothing, its count, its wait and its being set aside cleared, as ENTRY-A's pairs
-    /// are at the same events.
-    pub(super) fn clear_failure_pairs(&self) -> RuntimeHostResult<()> {
-        lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?.clear();
+    /// #503 PACE, SETASIDE-KEEP: a catalogue became active (an activation or a rollback), or the
+    /// scheduler workbench's check found a game's packages changed: each pair of every instance as
+    /// `change` says of it (its instance and task), kept, released with its evidence or gone, as
+    /// ENTRY-A's pairs are at the same events (`change_entry_pairs`).
+    pub(super) fn change_failure_pairs(
+        &self,
+        change: &dyn Fn(InstanceId, &str) -> PairChange,
+    ) -> RuntimeHostResult<()> {
+        lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?.change(change);
         Ok(())
     }
 
@@ -259,6 +263,7 @@ impl HostShared {
             task_id,
             FailurePair {
                 window_end,
+                packages: String::new(),
                 decision_id: format!("seeded-{task_id}"),
                 failure_code: actingcommand_contract::scheduled_failure_code_str(&Outcome::new(
                     actingcommand_contract::codes::SharedCode::ContainedTaskPageUnknown,

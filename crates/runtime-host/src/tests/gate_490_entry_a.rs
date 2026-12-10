@@ -191,6 +191,18 @@
 //! end (E2 (b)); the pair waits for the window its failure met the ladder in (E3); an excluded
 //! code alone climbs no ladder (E4); a long series tells a person once per series (E5); alone, the
 //! task is tried again at its interval, blocking and restarting nothing (E7).
+//!
+//! SETASIDE-KEEP (`contracts/policy-suspension.md`, "A pair that keeps failing at its entry",
+//! *Released, its evidence kept*): a catalogue's activation and a changed package no longer clear
+//! every pair; they release the pairs they may have changed and keep the evidence. M7 and P4
+//! assert the release (the pair kept, its count against it too) where they asserted the pair gone.
+//! New: on the production shape, two instances that run two games, another game's placement leaves
+//! a set-aside pair and its own game's releases it (SK1); released, the same packages failing again
+//! set the pair aside again at once and tell a person again (SK2), other packages count from one
+//! (SK3); a catalogue that binds the task as before keeps the pair set aside and one without the
+//! task drops it (SK4); a pair whose binding before cannot be told is released, its evidence kept
+//! (SK5); a lone pair that fails while healthy runs get in between is set aside at its threshold,
+//! never blocking the instance (SK7).
 
 use super::gate_369_s6c::{instance_scope, pause, resume};
 use super::gate_373_nav3a::{
@@ -332,7 +344,12 @@ fn two_tasks_at(version: u64, escalation_threshold: u16) -> CatalogSources {
 /// procedure (the fixture manifest's third binding), ranked between them (priority 75), due at
 /// every evaluation too.
 fn three_tasks(escalation_threshold: u16) -> CatalogSources {
-    let mut sources = two_tasks(escalation_threshold);
+    three_tasks_at(1, escalation_threshold)
+}
+
+/// SETASIDE-KEEP (SK5): [`three_tasks`] as the catalog version `version`.
+fn three_tasks_at(version: u64, escalation_threshold: u16) -> CatalogSources {
+    let mut sources = two_tasks_at(version, escalation_threshold);
     let mut tasks: Value = serde_json::from_slice(&sources.tasks.bytes).expect("the task fixture");
     let mut broken = tasks["tasks"][1].clone();
     broken["id"] = json!(BROKEN);
@@ -360,6 +377,29 @@ fn identity(code: &str, frame: IdentityFrame) -> String {
         frame,
     }
     .encode()
+}
+
+/// SETASIDE-KEEP (SK3): [`at_entry`] of a run whose main package was measured with the content
+/// hash `hash` (twelve hex digits): its packages are other than [`at_entry`]'s, whose main package
+/// was not measured.
+fn at_entry_measured(intent: &DispatchIntent, hash: &str) -> PolicyExecutionInput {
+    PolicyExecutionInput::Failed {
+        outcome: Outcome::new(SharedCode::ContainedTaskPageUnknown),
+        failure_identity: Some(
+            FailureIdentity {
+                base: PAGE_UNKNOWN.to_owned(),
+                key: "0".repeat(12),
+                main: IdentityPackage {
+                    id_hash: "0a1b2c3d".to_owned(),
+                    hash: hash.to_owned(),
+                },
+                layers: Vec::new(),
+                frame: IdentityFrame::unique(&intent.decision_id),
+            }
+            .encode(),
+        ),
+        class: PolicyFailureClass::Recoverable,
+    }
 }
 
 /// `intent`'s run failed in its prerequisite layer on a screen the layer does not know: the input
@@ -1185,8 +1225,9 @@ fn changed_package(escalation_threshold: u16) -> CatalogSources {
 /// `escalation_threshold` 1): `TASK` fails at its entry, `OTHER` gets in after its block's end, and
 /// `TASK`'s second failure at the entry sets it aside until its window's end: after that block's
 /// end it waits `instance_entry_task_set_aside`. A catalogue in which `TASK` runs another package
-/// is activated: the pair's count, wait and being set aside are cleared then, and a second later,
-/// long before the window's end, `TASK` is dispatched with no reason of its pair.
+/// is activated: SETASIDE-KEEP, the pair is released then (its count in a row, its wait and its
+/// being set aside end; the failure against it stays, where the pair was cleared before), and a
+/// second later, long before the window's end, `TASK` is dispatched with no reason of its pair.
 #[test]
 fn entry_m7_a_catalogue_with_a_changed_package_frees_a_set_aside_pair_at_once() {
     let root = TempDir::new().expect("tempdir");
@@ -1233,7 +1274,11 @@ fn entry_m7_a_catalogue_with_a_changed_package_frees_a_set_aside_pair_at_once() 
 
     host.activate_policy_catalog(&changed_package(1))
         .expect("activate the catalogue with the changed package");
-    assert_eq!(pair(&host, TASK), None, "the pair starts from nothing");
+    assert_eq!(
+        pair(&host, TASK),
+        Some((0, 1, 0, false)),
+        "the pair is released, the failure against it kept"
+    );
     let at = at + 1_000;
     assert!(at < window_end);
     advance_manual_clock_to(&clock, at);
@@ -1899,7 +1944,7 @@ fn entry_p3_b_two_broken_pairs_ahead_of_a_healthy_one_do_not_take_turns_ahead_of
 }
 
 /// P4: the rule of game A's root, its package's id.
-const PLACED: &str = "fixture.placed";
+pub(super) const PLACED: &str = "fixture.placed";
 /// P4: the second game in use, which has no root (until a test breaks it), and its server.
 const GAME_P4: &str = "fixture-game-p4";
 const SERVER_P4: &str = "fixture-server-p4";
@@ -1922,7 +1967,8 @@ fn touch(path: &Path, seconds: u64) {
 /// (seeded; fix round 7: before the second check, which leaves it, nothing having changed).
 /// `PLACED`'s control file is placed again as it was (its bytes the same, its modification time
 /// moved, as `place` writes a package's directory anew): the rules do not change, so the check
-/// after activates no catalogue (fix round 7: asserted on the ledger) and clears the pairs. The
+/// after activates no catalogue (fix round 7: asserted on the ledger) and frees the pair
+/// (SETASIDE-KEEP: released, the failure against it kept, where it was cleared before). The
 /// pair is set aside again, and the next check, nothing changed since, leaves it. Then the same on
 /// a host whose second game's root is broken from the check after the first (its
 /// `schedule.json`'s metadata fails, the gate tests' seam): every check reads and composes again
@@ -2037,7 +2083,8 @@ fn entry_p4_a_changed_package_frees_the_pairs_at_one_check_even_with_another_gam
                 .expect("the metadata seam")
         };
 
-        // The first check activates the first catalogue, which clears every pair itself.
+        // The first check activates the first catalogue (SETASIDE-KEEP: no catalogue before it,
+        // so it would release every pair; none is seeded yet).
         check(0);
         if broken {
             seam().insert(failing.clone());
@@ -2054,9 +2101,10 @@ fn entry_p4_a_changed_package_frees_the_pairs_at_one_check_even_with_another_gam
         let activated = activations();
         touch(&control, 10);
         check(2);
+        // SETASIDE-KEEP: released, the failure against it kept (the pair was cleared before).
         assert_eq!(
             pair(&host, PLACED),
-            None,
+            Some((0, 1, 0, false)),
             "{broken}: the changed package frees it"
         );
         assert_eq!(
@@ -5825,6 +5873,7 @@ fn ladder_hold_t7_the_hold_keeps_its_pair_alone_and_outlasts_the_activity_window
             )),
             observed_at_unix_ms: failed_at,
             exempt: false,
+            packages: String::new(),
         },
         PacingRule {
             window_end,
@@ -5890,6 +5939,7 @@ fn ladder_hold_t7_the_hold_keeps_its_pair_alone_and_outlasts_the_activity_window
             )),
             observed_at_unix_ms: failed_at,
             exempt: false,
+            packages: String::new(),
         },
         PacingRule {
             window_end,
@@ -6081,6 +6131,7 @@ fn counted_failure(decision_id: &str, at: u64) -> crate::failure_pacing::PacedSe
         )),
         observed_at_unix_ms: at,
         exempt: false,
+        packages: String::new(),
     }
 }
 
@@ -7151,4 +7202,567 @@ fn entry_e7_alone_the_task_is_tried_again_at_its_interval_blocking_and_restartin
     assert_eq!(report.value("count"), Some(&json!(2)));
     assert_eq!(report.value("limit_ms"), Some(&json!(ATTENTION_AFTER_MS)));
     replay.close();
+}
+
+// ---- SETASIDE-KEEP.
+
+/// SETASIDE-KEEP: the rule of game B's root, its package's id (the second instance's game).
+pub(super) const PLACED_B: &str = "fixture.placed-b";
+/// SETASIDE-KEEP: game B and its server.
+const GAME_SK: &str = "fixture-game-sk";
+const SERVER_SK: &str = "fixture-server-sk";
+/// SETASIDE-KEEP (SK1): a second task of game A's instance whose failures at the entry are kept
+/// beside `PLACED`'s, as two tasks of one package kept failing on one instance in the case the
+/// ruling names.
+const PLACED_TWICE: &str = "fixture.placed-twice";
+/// SETASIDE-KEEP (SK3): a content hash of the main package (twelve hex digits), as a placement of
+/// a mended package gives it.
+const MENDED: &str = "0123456789ab";
+
+/// SETASIDE-KEEP: game `game`'s root below `packs` holding the one rule `schedule` gives, on
+/// `server`, and its package `package`, whose control file's modification time is the fixed
+/// instant's: that control file.
+fn place_one_rule(
+    packs: &Path,
+    game: &str,
+    server: &str,
+    package: &str,
+    schedule: &Value,
+) -> PathBuf {
+    let root = packs.join(game);
+    super::gate_rl1b::write_json(
+        &root.join("bundle.json"),
+        &super::gate_rl1b::bundle(game, server, &[package]),
+    );
+    super::gate_rl1b::write_json(&root.join("schedule.json"), schedule);
+    super::gate_442_rem1::write_package(&root.join(package), package, None, None);
+    let control = root.join(package).join("control.json");
+    touch(&control, 0);
+    control
+}
+
+/// SETASIDE-KEEP: the production shape the ruling names (P4's fixture with a root for each game):
+/// a composer-mode host whose two instances run two different games, on a manual clock, one fake
+/// instance each. The policy instance plays game A, whose root holds `PLACED` and its package; the
+/// second instance plays game B, whose root holds `PLACED_B` and its package (no pool, profiles of
+/// its own, as `gate_rl1b`'s game B).
+pub(super) struct TwoGames {
+    pub(super) host: RuntimeHost,
+    clock: Arc<ManualRuntimeClock>,
+    facts: EvaluationFacts,
+    control_a: PathBuf,
+    control_b: PathBuf,
+    _packs: TempDir,
+    _state: TempDir,
+}
+
+impl TwoGames {
+    pub(super) fn start() -> Self {
+        let packs = TempDir::new().expect("standard-pack root");
+        let control_a = place_one_rule(
+            packs.path(),
+            super::gate_rl1b::GAME_A,
+            super::gate_rl1b::SERVER_A,
+            PLACED,
+            &super::gate_rl1b::schedule_a(&[(PLACED, PLACED, 100)]),
+        );
+        let control_b = place_one_rule(
+            packs.path(),
+            GAME_SK,
+            SERVER_SK,
+            PLACED_B,
+            &json!({
+                "schema_version": "actingcommand.schedule.v1",
+                "requires": [],
+                "rules": [super::gate_rl1b::rule(PLACED_B, PLACED_B, 100, None)],
+                "pools": [],
+                "activity": super::gate_rl1b::profiles("-b", None),
+                "timeline": [],
+                "held": []
+            }),
+        );
+        let mut facts = policy_facts();
+        facts.outcomes.clear();
+        facts.instances = [
+            (
+                POLICY_INSTANCE_ALIAS,
+                super::gate_rl1b::GAME_A,
+                super::gate_rl1b::SERVER_A,
+            ),
+            (POLICY_INSTANCE_ALIAS_B, GAME_SK, SERVER_SK),
+        ]
+        .into_iter()
+        .map(|(alias, game_id, server_id)| InstanceSnapshot {
+            instance_id: alias.to_owned(),
+            server_id: server_id.to_owned(),
+            game_id: game_id.to_owned(),
+            host_id: "fixture-host-a".to_owned(),
+            available: true,
+            capability_operation_ids: vec![
+                actingcommand_policy::STANDARD_PACK_OPERATION_ID.to_owned(),
+            ],
+            preferred_task_ids: Vec::new(),
+        })
+        .collect();
+        let state = TempDir::new().expect("state root");
+        let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+        let host = RuntimeHost::start(
+            config(&state)
+                .with_policy_inputs(PolicyInputSnapshot::new(facts.clone(), policy_resources()))
+                .with_runtime_clock(clock.clone())
+                .with_standard_packs_root(Some(packs.path().to_owned()))
+                .with_standard_pack_schedule(true),
+            Arc::new(FakeProvider::from_entries([
+                (
+                    POLICY_INSTANCE_ALIAS.to_owned(),
+                    instance_id(),
+                    Arc::new(FakeState::default()),
+                ),
+                (
+                    POLICY_INSTANCE_ALIAS_B.to_owned(),
+                    instance_id(),
+                    Arc::new(FakeState::default()),
+                ),
+            ])),
+        )
+        .expect("start the composer-mode host");
+        Self {
+            host,
+            clock,
+            facts,
+            control_a,
+            control_b,
+            _packs: packs,
+            _state: state,
+        }
+    }
+
+    /// One policy cycle with the monotonic clock at `checks` check intervals (the shipped
+    /// `standard_packs.check_interval_ms`, a minute): its workbench check runs first.
+    pub(super) fn check(&self, checks: u64) {
+        self.clock.set_unix_ms(POLICY_NOW_UNIX_MS);
+        self.clock.set_monotonic_ms(checks * MINUTE_MS);
+        self.host
+            .capacity_sampler_for_test()
+            .expect("capacity owner")()
+        .expect("capacity sample");
+        self.host
+            .evaluate_policy_cycle_with_test_inputs(
+                &self.facts,
+                &super::gate_rl1b::resources(&[super::gate_rl1b::POOL_A]),
+                EvaluationTime {
+                    unix_ms: POLICY_NOW_UNIX_MS,
+                    monotonic_ms: POLICY_NOW_UNIX_MS,
+                },
+                7,
+                PolicyTrigger::Recovery,
+            )
+            .unwrap_or_else(|error| panic!("check {checks}: {error}"));
+    }
+
+    /// Game A's package placed again as it was: its bytes the same, its control file's
+    /// modification time `seconds` after the fixed instant (`place` writes a package's directory
+    /// anew).
+    pub(super) fn place_a_again(&self, seconds: u64) {
+        touch(&self.control_a, seconds);
+    }
+
+    /// Game B's package placed again as it was ([`Self::place_a_again`]).
+    pub(super) fn place_b_again(&self, seconds: u64) {
+        touch(&self.control_b, seconds);
+    }
+
+    /// The catalogue activations in the ledger.
+    pub(super) fn activations(&self) -> usize {
+        self.host
+            .query_persisted_events_for_test(EventQuery {
+                event_type: Some(EventType::CatalogActivated),
+                ..EventQuery::default()
+            })
+            .expect("the ledger's activations")
+            .len()
+    }
+
+    pub(super) fn close(self) {
+        assert!(self.host.fatal_error().expect("runtime health").is_none());
+        self.host.close().expect("close the composer-mode host");
+    }
+}
+
+/// SK1 (the ruling's assertion 1, and the release of its 2; [`TwoGames`]): after the first check
+/// (it activates the first catalogue) two pairs of game A's instance and one of game B's are set
+/// aside (seeded: one failure against each under a threshold of 1), as the case the ruling names
+/// left two tasks of one package on the broken instance; the next check, nothing changed, leaves
+/// them. Game B's package placed again: the check after releases game B's pair (no count in a row,
+/// no wait, not set aside; the failure against it kept) and leaves game A's two set aside as they
+/// were. Game A's placed again: the check after releases game A's two as well. No check activates
+/// a catalogue: the marks release the pairs.
+#[test]
+fn entry_sk1_another_games_placement_leaves_a_set_aside_pair_and_its_own_games_releases_it() {
+    let games = TwoGames::start();
+    games.check(0);
+    let of_a = [PLACED, PLACED_TWICE];
+    for task_id in of_a {
+        games
+            .host
+            .seed_entry_pair_for_test(
+                POLICY_INSTANCE_ALIAS,
+                task_id,
+                (1, POLICY_NOW_UNIX_MS, 0, true),
+            )
+            .expect("set game A's pair aside");
+    }
+    games
+        .host
+        .seed_entry_pair_for_test(
+            POLICY_INSTANCE_ALIAS_B,
+            PLACED_B,
+            (1, POLICY_NOW_UNIX_MS, 0, true),
+        )
+        .expect("set game B's pair aside");
+    let pair_of = |alias: &str, task_id: &str| {
+        games
+            .host
+            .entry_pair_for_test(alias, task_id)
+            .expect("the pair")
+    };
+    let aside = Some((1, 1, 0, true));
+    let released = Some((0, 1, 0, false));
+    games.check(1);
+    for task_id in of_a {
+        assert_eq!(
+            pair_of(POLICY_INSTANCE_ALIAS, task_id),
+            aside,
+            "{task_id}: nothing changed"
+        );
+    }
+    assert_eq!(
+        pair_of(POLICY_INSTANCE_ALIAS_B, PLACED_B),
+        aside,
+        "nothing changed"
+    );
+    let activated = games.activations();
+
+    games.place_b_again(10);
+    games.check(2);
+    for task_id in of_a {
+        assert_eq!(
+            pair_of(POLICY_INSTANCE_ALIAS, task_id),
+            aside,
+            "{task_id}: another game's placement leaves it set aside, as it was"
+        );
+    }
+    assert_eq!(
+        pair_of(POLICY_INSTANCE_ALIAS_B, PLACED_B),
+        released,
+        "its own game's placement releases it, the failure against it kept"
+    );
+
+    games.place_a_again(10);
+    games.check(3);
+    for task_id in of_a {
+        assert_eq!(
+            pair_of(POLICY_INSTANCE_ALIAS, task_id),
+            released,
+            "{task_id}: its own game's placement releases it, the failure against it kept"
+        );
+    }
+    assert_eq!(pair_of(POLICY_INSTANCE_ALIAS_B, PLACED_B), released);
+    assert_eq!(
+        games.activations(),
+        activated,
+        "no check activated a catalogue: the marks released the pairs"
+    );
+    games.close();
+}
+
+/// SETASIDE-KEEP (the settlement hook, [`two_tasks`] under a threshold of 1): `TASK` fails at its
+/// entry, blocking nothing (E1); `OTHER` is dispatched while it waits and succeeds, a scheduled run
+/// let in; `TASK`, its wait ended by that run, fails at its entry again, the first failure against
+/// it: set aside until its window's end, a person told once, the instance never blocked. That
+/// failure's execution record.
+fn set_aside_alone(
+    host: &RuntimeHost,
+    clock: &ManualRuntimeClock,
+) -> actingcommand_contract::PolicyExecutionEventData {
+    let (first, _) = admit(host, POLICY_NOW_UNIX_MS, 100, true);
+    assert_eq!(first.task_id, TASK);
+    let failed = settle_at_entry_after(host, clock, &first, ENTRY_RUN_MS);
+    let other = admit_at(
+        host,
+        clock,
+        failed.observed_at_unix_ms + LEASE_LAPSED_MS,
+        101,
+    );
+    assert_eq!(
+        other.task_id, OTHER,
+        "the healthy task runs while the pair waits"
+    );
+    let let_in = succeed(host, clock, &other);
+    let second = admit_at(
+        host,
+        clock,
+        let_in.observed_at_unix_ms + LEASE_LAPSED_MS,
+        102,
+    );
+    assert_eq!(second.task_id, TASK, "the run let in ended its wait");
+    let settled = settle_at_entry_after(host, clock, &second, ENTRY_RUN_MS);
+    assert_settled_at_entry(&failure_of(&settled));
+    assert_eq!(
+        pair(host, TASK),
+        Some((1, 1, settled.observed_at_unix_ms + FIRST_INTERVAL_MS, true)),
+        "set aside at its first failure against it"
+    );
+    assert_eq!(set_aside_reports(host).len(), 1, "a person told once");
+    assert_eq!(
+        host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the instance's block"),
+        None,
+        "never blocked"
+    );
+    settled
+}
+
+/// SK2 (the ruling's assertion 2 after the release; K3): `TASK` set aside ([`set_aside_alone`]),
+/// then released as a catalogue that binds it anew or a placement of its game releases it (the test
+/// seam that calls the release both share): no count in a row, no wait, not set aside, the failure
+/// against it kept. Dispatched at once, long before its wait's end, it fails at its entry with the
+/// same packages, nothing let in since: set aside again at once (the count against it at the
+/// threshold already), and a person is told again, the report naming that run.
+#[test]
+fn entry_sk2_released_the_same_packages_failing_again_set_the_pair_aside_again_at_once() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, clock) = start(&root, instance_id(), POLICY_NOW_UNIX_MS, None);
+    host.activate_policy_catalog(&two_tasks(1))
+        .expect("activate the catalog");
+    let set_aside = set_aside_alone(&host, &clock);
+    let window_end = failure_of(&set_aside)
+        .condition
+        .expect("a condition")
+        .expires_at_unix_ms;
+    host.release_entry_pairs_for_test(POLICY_INSTANCE_ALIAS)
+        .expect("release the instance's pairs");
+    assert_eq!(
+        pair(&host, TASK),
+        Some((0, 1, 0, false)),
+        "released, the failure against it kept"
+    );
+    let at = set_aside.observed_at_unix_ms + LEASE_LAPSED_MS;
+    assert!(at < set_aside.observed_at_unix_ms + FIRST_INTERVAL_MS && at < window_end);
+    let again = admit_at(&host, &clock, at, 103);
+    assert_eq!(again.task_id, TASK, "dispatched at once");
+    let settled = settle_at_entry_after(&host, &clock, &again, ENTRY_RUN_MS);
+    assert_settled_at_entry(&failure_of(&settled));
+    assert_eq!(
+        pair(&host, TASK),
+        Some((1, 1, settled.observed_at_unix_ms + FIRST_INTERVAL_MS, true)),
+        "set aside again at once, the count against it going on"
+    );
+    let reports = set_aside_reports(&host);
+    let [_, report] = reports.as_slice() else {
+        panic!("a person told again: {reports:#?}");
+    };
+    assert_eq!(report.value("task_id"), Some(&json!(TASK)));
+    assert_eq!(report.value("decision_id"), Some(&json!(again.decision_id)));
+    assert_eq!(report.value("count"), Some(&json!(1)));
+    assert_eq!(report.value("limit_count"), Some(&json!(1)));
+    assert_eq!(report.value("window_end_unix_ms"), Some(&json!(window_end)));
+    let later = settled.observed_at_unix_ms + HOUR_MS;
+    assert!(later < window_end);
+    advance_manual_clock_to(&clock, later);
+    let evaluation = evaluate(&host, later, 200);
+    assert!(!dispatched(&evaluation, TASK), "{evaluation:#?}");
+    assert!(
+        reason_of(&evaluation, TASK, HostCode::InstanceEntryTaskSetAside).is_some(),
+        "the task is set aside: {evaluation:#?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// SK3 (the ruling's assertion 3 after the release; K3): `TASK` set aside ([`set_aside_alone`])
+/// and released as SK2's; dispatched at once, it fails at its entry with its main package measured
+/// anew (another content hash, as a placement of a mended package gives it): its other packages
+/// count from one, nothing against it, not set aside, nobody told again.
+#[test]
+fn entry_sk3_released_its_next_failure_with_other_packages_counts_from_one() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, clock) = start(&root, instance_id(), POLICY_NOW_UNIX_MS, None);
+    host.activate_policy_catalog(&two_tasks(1))
+        .expect("activate the catalog");
+    let set_aside = set_aside_alone(&host, &clock);
+    host.release_entry_pairs_for_test(POLICY_INSTANCE_ALIAS)
+        .expect("release the instance's pairs");
+    let again = admit_at(
+        &host,
+        &clock,
+        set_aside.observed_at_unix_ms + LEASE_LAPSED_MS,
+        103,
+    );
+    assert_eq!(again.task_id, TASK, "dispatched at once");
+    clock.advance(ENTRY_RUN_MS);
+    host.settle_next_policy_run_at_entry_for_test()
+        .expect("arm the settlement");
+    let settled = host
+        .record_policy_dispatch_outcome(&again.decision_id, &at_entry_measured(&again, MENDED))
+        .expect("the settlement");
+    assert_settled_at_entry(&failure_of(&settled));
+    assert_eq!(
+        pair(&host, TASK),
+        Some((1, 0, settled.observed_at_unix_ms + FIRST_INTERVAL_MS, false)),
+        "other packages: its first in a row, nothing against it"
+    );
+    assert_eq!(set_aside_reports(&host).len(), 1, "nobody told again");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// SK4 (the ruling's assertion 4; entry M7 is its case of a task bound anew): `TASK` set aside
+/// ([`set_aside_alone`]). A catalogue that binds both tasks as before (version 2 of the same
+/// rules) keeps the pair as it was, still set aside: an hour later `TASK` waits
+/// `instance_entry_task_set_aside`. A catalogue that holds `TASK` no more (version 3, its id
+/// another) drops the pair.
+#[test]
+fn entry_sk4_a_catalogue_binding_the_task_as_before_keeps_it_set_aside_and_one_without_it_drops_it()
+{
+    let root = TempDir::new().expect("tempdir");
+    let (host, clock) = start(&root, instance_id(), POLICY_NOW_UNIX_MS, None);
+    host.activate_policy_catalog(&two_tasks(1))
+        .expect("activate the catalog");
+    let set_aside = set_aside_alone(&host, &clock);
+    let kept = pair(&host, TASK);
+    host.activate_policy_catalog(&two_tasks_at(2, 1))
+        .expect("activate the same bindings again");
+    assert_eq!(
+        pair(&host, TASK),
+        kept,
+        "the same binding keeps it as it was"
+    );
+    let later = set_aside.observed_at_unix_ms + HOUR_MS;
+    advance_manual_clock_to(&clock, later);
+    let evaluation = evaluate(&host, later, 200);
+    assert!(!dispatched(&evaluation, TASK), "{evaluation:#?}");
+    assert!(
+        reason_of(&evaluation, TASK, HostCode::InstanceEntryTaskSetAside).is_some(),
+        "still set aside: {evaluation:#?}"
+    );
+
+    let mut without = two_tasks_at(3, 1);
+    let mut tasks: Value = serde_json::from_slice(&without.tasks.bytes).expect("the task fixture");
+    tasks["tasks"][0]["id"] = json!("fixture.observe-renamed");
+    without.tasks.bytes = serde_json::to_vec_pretty(&tasks).expect("the task bytes");
+    host.activate_policy_catalog(&without)
+        .expect("activate a catalogue without the task");
+    assert_eq!(pair(&host, TASK), None, "its task is gone: the pair goes");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// SK5 (the ruling's assertion 5, the binding's half): under [`two_tasks`], which holds no
+/// `BROKEN`, a pair of `BROKEN` is set aside (seeded: one failure against it). A catalogue that
+/// holds `BROKEN` (version 2, [`three_tasks`]) is activated: what the task was bound to before
+/// cannot be told, so the pair is released, the failure against it kept.
+#[test]
+fn entry_sk5_a_pair_whose_binding_before_cannot_be_told_is_released_its_evidence_kept() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, _clock) = start(&root, instance_id(), POLICY_NOW_UNIX_MS, None);
+    host.activate_policy_catalog(&two_tasks(1))
+        .expect("activate the catalog");
+    host.seed_entry_pair_for_test(POLICY_INSTANCE_ALIAS, BROKEN, (1, 0, 0, true))
+        .expect("set the pair aside");
+    assert_eq!(pair(&host, BROKEN), Some((1, 1, 0, true)));
+    host.activate_policy_catalog(&three_tasks_at(2, 1))
+        .expect("activate the catalogue that holds the task");
+    assert_eq!(
+        pair(&host, BROKEN),
+        Some((0, 1, 0, false)),
+        "released, the failure against it kept"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// SK7 (the ruling's assertion 7, the case the study found untested; the settlement hook,
+/// [`two_tasks`] under a threshold of 2): `TASK` alone fails at its entry three times, each time
+/// blocking nothing (no other pair failed there), `OTHER` dispatched while it waits and succeeding
+/// before the second and the third. The second counts once against it, the third twice, which
+/// reaches the threshold: set aside until its window's end, a person told once (`count` 2,
+/// `limit_count` 2, the window's end). The instance is never blocked. An hour later `TASK` waits
+/// `instance_entry_task_set_aside` and `OTHER` is dispatched.
+#[test]
+fn entry_sk7_a_lone_pair_failing_while_healthy_runs_get_in_is_set_aside_at_its_threshold() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, clock) = start(&root, instance_id(), POLICY_NOW_UNIX_MS, None);
+    host.activate_policy_catalog(&two_tasks(2))
+        .expect("activate the catalog");
+    let (first, _) = admit(&host, POLICY_NOW_UNIX_MS, 100, true);
+    assert_eq!(first.task_id, TASK);
+    let mut settled = settle_at_entry_after(&host, &clock, &first, ENTRY_RUN_MS);
+    let window_end = failure_of(&settled)
+        .condition
+        .expect("a condition")
+        .expires_at_unix_ms;
+    for (against, seed) in [(1_u32, 101), (2, 103)] {
+        assert_eq!(
+            host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+                .expect("the instance's block"),
+            None,
+            "{against}: the lone pair's failure blocks nothing"
+        );
+        let other = admit_at(
+            &host,
+            &clock,
+            settled.observed_at_unix_ms + LEASE_LAPSED_MS,
+            seed,
+        );
+        assert_eq!(
+            other.task_id, OTHER,
+            "{against}: the healthy task runs while the pair waits"
+        );
+        let let_in = succeed(&host, &clock, &other);
+        let next = admit_at(
+            &host,
+            &clock,
+            let_in.observed_at_unix_ms + LEASE_LAPSED_MS,
+            seed + 1,
+        );
+        assert_eq!(
+            next.task_id, TASK,
+            "{against}: the run let in ended its wait"
+        );
+        settled = settle_at_entry_after(&host, &clock, &next, ENTRY_RUN_MS);
+        assert_settled_at_entry(&failure_of(&settled));
+        let (in_a_row, counted, _, set_aside) = pair(&host, TASK).expect("the pair");
+        assert_eq!(
+            (in_a_row, counted, set_aside),
+            (1, against, against == 2),
+            "{against}"
+        );
+    }
+    assert_eq!(
+        host.entry_block_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the instance's block"),
+        None,
+        "never blocked"
+    );
+    let reports = set_aside_reports(&host);
+    let [report] = reports.as_slice() else {
+        panic!("one person told: {reports:#?}");
+    };
+    assert_eq!(report.value("task_id"), Some(&json!(TASK)));
+    assert_eq!(report.value("count"), Some(&json!(2)));
+    assert_eq!(report.value("limit_count"), Some(&json!(2)));
+    assert_eq!(report.value("window_end_unix_ms"), Some(&json!(window_end)));
+    let later = settled.observed_at_unix_ms + HOUR_MS;
+    assert!(later < window_end);
+    advance_manual_clock_to(&clock, later);
+    let evaluation = evaluate(&host, later, 200);
+    assert!(!dispatched(&evaluation, TASK), "{evaluation:#?}");
+    assert!(dispatched(&evaluation, OTHER), "{evaluation:#?}");
+    assert!(
+        reason_of(&evaluation, TASK, HostCode::InstanceEntryTaskSetAside).is_some(),
+        "the task is set aside: {evaluation:#?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
 }

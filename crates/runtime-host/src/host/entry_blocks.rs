@@ -53,13 +53,21 @@
 //!   (`instance_entry_task_set_aside_reported`). Any other settlement of the pair's scheduled run,
 //!   another window, other packages and a restart start it from nothing; a store update task's
 //!   success starts every pair of its instance from nothing and is no run let in for them; a
-//!   catalogue that becomes active starts every pair from nothing. Nothing else follows: no pause,
-//!   no streak, nothing that outlives the window. Fix round 5 (ruling 3): past the longest interval
+//!   catalogue that holds its task no more drops it. Nothing else follows: no pause, no streak,
+//!   nothing that outlives the window. Fix round 5 (ruling 3): past the longest interval
 //!   each further failure in a row waits one first interval more (`pair_interval_ms`), and a
 //!   scheduled run let in on the instance (the event that raises `entered`) ends every pair's wait
 //!   there and its count in a row at once (`EntryBlocks::let_pairs_go`); a store update task's run
-//!   is no such run whatever its end (ruling 4), and a changed package frees every pair as an
-//!   activation does (ruling 5, the scheduler workbench's check). Fix round 7 (ruling 1, which
+//!   is no such run whatever its end (ruling 4). SETASIDE-KEEP (it replaces the clearing of every
+//!   pair that fix rounds 4 and 5 gave a catalogue's activation and a changed package): a
+//!   catalogue's activation releases a pair whose task it binds otherwise than the catalogue
+//!   before it, and the scheduler workbench's check releases each pair of an instance whose game's
+//!   packages it found changed, a pair either cannot tell apart released too
+//!   ([`EntryBlocks::change_pairs`], `EntryPair::release`): its wait, its being set aside, its
+//!   count in a row, its own recovery and its series end, and its evidence stays (its packages,
+//!   its window, the runs let in it saw and the failures against it), so its next failure with the
+//!   same packages in the same window counts on and, the count against it at the threshold
+//!   already, sets it aside again at once and tells a person again. Fix round 7 (ruling 1, which
 //!   replaces fix round 6's rule): at a block's end the pairs take turns in the order of their
 //!   latest failure at the entry, the one that failed longest ago first: the first waits one
 //!   first interval, the second two, and so on, a wait still running never shortened, a pair set
@@ -122,6 +130,7 @@ use super::*;
 use crate::codes::{EntryRecoveryEnd, HostCode, HostLocation};
 use crate::entry_block::{EntryBlockGate, EntryBlockGates, EntryPairGate};
 use crate::failure_identity::{FailureIdentity, identifier_text};
+use crate::failure_pacing::PairChange;
 use actingcommand_contract::outcome::{CodeStr, Outcome};
 use actingcommand_runtime_config::UnavailableProbeConfig;
 
@@ -220,6 +229,25 @@ struct EntryPair {
     series: EntrySeries,
 }
 
+impl EntryPair {
+    /// SETASIDE-KEEP: what may have changed under the pair (its task's binding, its game's
+    /// packages) releases it: its count in a row and its wait end, its wait for the ladder and its
+    /// being set aside too, so it may be dispatched at once; its own recovery is no longer kept for
+    /// a block (E2 (b)) and its series ends (E5; nor does it say anything of the instance for E2
+    /// (a) until it fails again), as when the pair was cleared. Its evidence stays: its packages,
+    /// its window, the scheduled runs let in it saw and the failures against it, so its next
+    /// failure with the same packages in the same window counts on ([`EntryBlocks::pair_failed`]).
+    fn release(&mut self) {
+        self.in_a_row = 0;
+        self.interval_ms = 0;
+        self.until_unix_ms = 0;
+        self.set_aside = false;
+        self.own = None;
+        self.ladder_until_unix_ms = 0;
+        self.series = EntrySeries::NONE;
+    }
+}
+
 /// The owner's ruling of 12-08 (E2 (b)): the own recovery of a pair's latest failure at the entry,
 /// which blocked nothing.
 #[derive(Debug, Clone, Copy)]
@@ -241,10 +269,20 @@ struct EntrySeries {
     /// The runs let in on the instance when the first one settled, so also when the latest did (a
     /// series goes on only while it is the same): E2 (a) reads it (`blocks_at_entry`).
     let_in: u64,
-    /// How many.
+    /// How many (`0`: none; SETASIDE-KEEP, a released pair's, whose next failure begins one).
     failures: u32,
     /// A person was told (`instance_entry_task_failing_awaiting_person`), once per series.
     told: bool,
+}
+
+impl EntrySeries {
+    /// SETASIDE-KEEP: no series (a released pair's).
+    const NONE: Self = Self {
+        since_unix_ms: 0,
+        let_in: 0,
+        failures: 0,
+        told: false,
+    };
 }
 
 /// What a failure at the entry brings to the block it sets or renews (`EntryBlocks::set_block`).
@@ -607,6 +645,23 @@ impl EntryBlocks {
         }
     }
 
+    /// SETASIDE-KEEP: a catalogue became active, or the scheduler workbench's check found a
+    /// game's packages changed: each pair as `change` says of it (its instance and task), kept as
+    /// it is, released with its evidence ([`EntryPair::release`]) or gone. Blocks and stretches
+    /// stay.
+    fn change_pairs(&mut self, change: &dyn Fn(InstanceId, &str) -> PairChange) {
+        self.pairs.retain(|(instance_id, task_id), pair| {
+            match change(*instance_id, task_id.as_str()) {
+                PairChange::Kept => true,
+                PairChange::Released => {
+                    pair.release();
+                    true
+                }
+                PairChange::Gone => false,
+            }
+        });
+    }
+
     /// Fix round 4 (rulings 2 and 3): the pair `key` failed at its entry, settled as `data`
     /// (`failure` its failure) in the activity window ending at `window_end`, under its rule's
     /// `threshold`. Its counts go on from its previous failure at the entry when that one named the
@@ -648,14 +703,16 @@ impl EntryBlocks {
         let set_aside = window_end > 0 && against >= u32::from(threshold);
         let interval_ms = pair_interval_ms(config, in_a_row);
         // The owner's ruling of 12-08 (E5): the series goes on while no run was let in on the
-        // instance since its first failure, whatever its packages and window; else this one
-        // begins one.
+        // instance since its first failure, whatever its packages and window; else (or after a
+        // release, SETASIDE-KEEP: none goes on) this one begins one.
         let let_in = count(&self.let_in, key.0);
         let series = match self.pairs.get(&key) {
-            Some(previous) if previous.series.let_in == let_in => EntrySeries {
-                failures: previous.series.failures.saturating_add(1),
-                ..previous.series
-            },
+            Some(previous) if previous.series.failures > 0 && previous.series.let_in == let_in => {
+                EntrySeries {
+                    failures: previous.series.failures.saturating_add(1),
+                    ..previous.series
+                }
+            }
             _ => EntrySeries {
                 since_unix_ms: data.observed_at_unix_ms,
                 let_in,
@@ -693,8 +750,9 @@ impl EntryBlocks {
     /// failure, `EntryPair::observed_at_unix_ms`) and no run was let in on the instance since that
     /// failure (any run, as the pair's series counts them: the series kept the instance's count of
     /// runs let in, `EntrySeries::let_in`, as it is now; the ruling's fix round 1, which replaces
-    /// the count of scheduled runs alone, kept for ever); (b) the run `run_id`'s own recovery ended
-    /// without recovering before this settlement.
+    /// the count of scheduled runs alone, kept for ever; SETASIDE-KEEP: not a released pair, whose
+    /// series ended, until it fails again); (b) the run `run_id`'s own recovery ended without
+    /// recovering before this settlement.
     fn blocks_at_entry(
         &self,
         instance_id: InstanceId,
@@ -708,6 +766,7 @@ impl EntryBlocks {
             || self.pairs.iter().any(|((pair_instance, pair_task), pair)| {
                 *pair_instance == instance_id
                     && pair_task != task_id
+                    && pair.series.failures > 0
                     && pair.series.let_in == let_in
                     && observed_at_unix_ms.saturating_sub(pair.observed_at_unix_ms)
                         <= attention_after_ms
@@ -1342,18 +1401,35 @@ impl HostShared {
         self.record_dropped_entry_recoveries(dropped)
     }
 
-    /// Fix round 4 (the coordinator's addition to rulings 2 and 3): a catalogue became active (an
-    /// activation or a rollback), which may bind other packages to the pairs' tasks. Comparing each
-    /// pair's packages there would mean measuring every task's packages at the switch, so every
-    /// pair of every instance (the host's one active catalogue serves them all) starts from
-    /// nothing: its count, its wait and its being set aside are cleared. Blocks and stretches stay.
-    /// Fix round 5 (ruling 5): so does the scheduler workbench's check that finds a package's
-    /// declaration files changed (a placement that activates no catalogue).
-    pub(super) fn clear_entry_pairs(&self) -> RuntimeHostResult<()> {
-        lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?
-            .pairs
-            .clear();
+    /// SETASIDE-KEEP (it replaces fix round 4's clearing of every pair, the coordinator's addition
+    /// to rulings 2 and 3, and fix round 5's, ruling 5): a catalogue became active (an activation
+    /// or a rollback), which may bind other packages to the pairs' tasks, or the scheduler
+    /// workbench's check found a game's packages changed (a placement that activates no
+    /// catalogue): each pair of every instance as `change` says of it (its instance and task),
+    /// kept, released with its evidence or gone. No package is measured here: the pair compares
+    /// its packages at its next failure ([`EntryBlocks::pair_failed`]). Blocks and stretches stay.
+    pub(super) fn change_entry_pairs(
+        &self,
+        change: &dyn Fn(InstanceId, &str) -> PairChange,
+    ) -> RuntimeHostResult<()> {
+        lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?.change_pairs(change);
         Ok(())
+    }
+
+    /// SETASIDE-KEEP, test only: every pair of `instance_id` is released, as a catalogue that
+    /// binds its task anew or a changed package of its game releases it.
+    #[cfg(test)]
+    pub(super) fn release_entry_pairs_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        self.change_entry_pairs(&|pair_instance: InstanceId, _: &str| {
+            if pair_instance == instance_id {
+                PairChange::Released
+            } else {
+                PairChange::Kept
+            }
+        })
     }
 
     /// A run on `instance_id` succeeded (a scheduled run, a store update task's, a client's or the

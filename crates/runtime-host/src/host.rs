@@ -5738,6 +5738,23 @@ impl RuntimeHost {
         shared.seed_entry_pair_for_test(instance_id, task_id, seeded)
     }
 
+    /// SETASIDE-KEEP: every pair of `instance_alias` whose latest scheduled run failed at its entry
+    /// is released, as a catalogue that binds its task anew or a changed package of its game
+    /// releases it: its wait and its being set aside end, its evidence stays.
+    #[cfg(test)]
+    pub(crate) fn release_entry_pairs_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryPairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.release_entry_pairs_for_test(instance_id)
+    }
+
     /// #503 PACE: the pair of `task_id` on `instance_alias`, if its latest scheduled runs failed:
     /// its failures in a row, those against it, the time before which it is not dispatched there
     /// and whether it is set aside.
@@ -5827,11 +5844,11 @@ impl RuntimeHost {
     }
 
     /// #503 LADDER-HOLD fix round 1, test only: every pair whose scheduled runs keep failing starts
-    /// from nothing, as a catalogue's activation starts them.
+    /// from nothing, as a catalogue that holds none of their tasks drops them (SETASIDE-KEEP).
     #[cfg(test)]
     pub(crate) fn clear_failure_pairs_for_test(&self) -> RuntimeHostResult<()> {
         self.shared_ref(crate::codes::test_spellings::TestLocation::FailurePairForTest)?
-            .clear_failure_pairs()
+            .change_failure_pairs(&|_: InstanceId, _: &str| crate::failure_pacing::PairChange::Gone)
     }
 
     /// #503 LADDER-HOLD: the end of the cool-down window the latest failure of `task_id`'s pair on

@@ -2214,3 +2214,11 @@ test = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2d_the_startup_
 ruling = "SWITCH-LONE fix round 1 (Runtime 0.12.146; the review's M1 and the coordinator's ruling on it, 12-08; contracts/device-group.md, step 3, \"The key's time\")"
 reason = "Renamed: the name said that a startup run with less than its own deadline left on the key takes what is left, while since SWITCH-LONE fix round 1 the key is renewed to the startup run's lease time before the startup run, which then has its whole own deadline; the test now pins that renewal and the second one after the startup run, and keeps its second half (a key with no more than the reserve left fails the switch at startup_package before any stop)."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2d_a_key_short_of_the_startup_run_is_renewed_for_it_and_too_little_fails_the_switch, in the same host.toml row (#437 MAPP-2d), with the same fixture, the same 570 000 ms and 600 000 ms reads and the same assertions on the run, the failed switch, the cooldown and the ladder."
+
+# host.toml, the row of #503 PACE (its test 8 (a); SETASIDE-KEEP).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_pace::pace_p8_a_an_activation_and_a_restart_clear_every_pair"
+ruling = "SETASIDE-KEEP (the coordinator's ruling of 12-10; contracts/policy-suspension.md, \"A pair whose runs keep failing\", *Released, its evidence kept*)"
+reason = "Renamed: the name said that a catalogue's activation clears every pair, while since SETASIDE-KEEP an activation keeps a pair whose task it binds as before, releases one whose task it binds otherwise (its failures in a row kept) and drops one whose task it holds no more; the test now pins those three, and keeps its second half (a restart starts with no pair)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_pace::pace_p8_a_an_activation_releases_only_a_pair_whose_task_it_binds_anew_and_a_restart_clears_every_pair, in the same host.toml row (#503 PACE), with the same fixture and the same restart half."
