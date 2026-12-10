@@ -493,28 +493,51 @@ a contained run's do now too, on the run's path (`host/contained_task.rs`):
   lease's code and its `operation` `read_task_lease_connection`, besides any breach the run told
   before. A run whose failure poisons and that ended at its deadline is not one run's: with its
   lease gone it ends with that failure, the lease's refusal joined to it, and tells nothing.
-- **A record the ledger's content check refuses** (REC-CONTENT). Every record of the run's path
-  (its steps' and recognitions' facts and records, its captures' records, its geometry, the entry
-  facts of its layers: navigation, shared interrupts, prerequisite gates) leaves through one exit
-  that drafts it and runs the ledger's content check on it once, under the fact write gate as
-  before, and hands the draft that passed to the write unchanged: a record that passes is written
-  as it was, in the same order and with the same sequence. A draft the check refuses for what the
-  record itself holds is a breach of the run, with the check's own code (`invalid_task_*`, ...)
-  and the record's operation; nothing of it is written. A draft refused for what is not the
-  record's content (`fingerprinter_failed`, `invalid_fingerprint`, the artifact store's issue and
+- **A record the ledger's content check refuses** (REC-CONTENT). These records of the run's path
+  leave through one exit: its steps' and recognitions' facts and records, its captures' records
+  (requested, completed, failed), its geometry, the entry facts of its layers (navigation, shared
+  interrupts, prerequisite gates). The exit drafts each and runs the ledger's content check on it
+  once, under the fact write gate as before, and hands the draft that passed to the write
+  unchanged: a record that passes is written as it was, in the same order and with the same
+  sequence. A draft the check refuses for what the record itself holds is a breach of the run,
+  with the check's own code (`invalid_task_*`, ...) and the record's operation (most often
+  `run_contained_task`); nothing of it is written. A draft refused for what is not the record's
+  content (`fingerprinter_failed`, `invalid_fingerprint`, the artifact store's issue and
   verification codes, a query's filter codes, `policy_runtime_budget_exceeded`, and
   `invalid_timestamp` of a clock that gave 0) stays the Runtime's. A pair whose first record was
   written and whose second was refused (a recognition's start or end, a step's end) keeps the
   first in the ledger, followed by the run's failed terminal, as for any run that failed on its
-  way; nothing compensates it. A capture failure that poisons, or that is its session's second
-  death, keeps its own end when its record is refused, without the record, and the breach is told.
-  A linear failure's detail, recorded after the run's terminal, that the check refuses is dropped:
-  the run keeps its failure and its terminal, and the refusal is told with the warning below. Still
-  the Runtime's: the run's terminal and capture summary (and the summary built again at the
-  terminal), the breach warning itself, an artifact's own record
-  (`artifact_event_sanitize_failed`), the ledger's own rules of a run (one `task.operation_capped`
-  per run, `task.effect_refused` after its `task.effect_completed`), which it answers as a failed
-  write, and the check of what the fact store writes after the record.
+  way; nothing compensates it. A scheduled run that breaches so after its entry check and before
+  its main package began fails at its entry ([policy-suspension.md](policy-suspension.md), "A
+  failure at the entry"), where only a code of class `pack_logic_mismatch` blocks the instance: a
+  content check's code (class `none`) is settled as before and blocks nothing.
+- **Refused, and the run keeps its own failure.** A record of a run that already fails is dropped
+  when the check refuses it, and the refusal is told once with the warning above; the run ends
+  with its own failure, its terminal's code and the recovery that failure starts unchanged: a
+  linear failure's detail, recorded after the run's terminal, and the geometry recheck after a
+  kernel's failure. The dropped detail's failure goes on without that detail and marked recorded
+  by the run's terminal, so a scheduled run's failure record, its settlement and a cleanup joined
+  to it do not meet the refused text again; a failure after the detail's record was written (the
+  fact store's synchronization) is the Runtime's, whatever its code. A capture failure that
+  poisons, or that is its session's second death, keeps its own end (the Runtime's, or its instance
+  fenced) without its record; the breach is only told, and the failure goes on without its device
+  text (its native detail). What else of the device such a failure holds (its outcome, its
+  diagnostic detail, its causes' own texts) can still be refused in a later record of it (its fence
+  record, a scheduled run's failure record), which stops the Runtime.
+- **Not through that exit, and why.** The input's intents (their values are the kernel's action
+  and the display map's, and the map's send checked the point against the device's frame first);
+  a package's refused resource declaration (`resource_declaration_rejected`, the package's
+  declaration, not the screen or the device); the lifecycle record of a run-ending select record
+  (its own check ran first). The capture backend's open observations and a capture failure's
+  observations, and the lifecycle records after a capture failure and after a failed geometry
+  read, carry the device's own text: a control character in it, or a word of a secret
+  (`authorization:`, `token:`, ...), has them refused, which stops the Runtime. That text is to be
+  replaced where it enters a record (the native detail's bound), in a later slice; from then on the
+  device's text no longer has these refused. Still the Runtime's: the run's terminal and capture
+  summary (and the summary built again at the terminal), the breach warning itself, an artifact's
+  own record (`artifact_event_sanitize_failed`), the ledger's own rules of a run (one
+  `task.operation_capped` per run, `task.effect_refused` after its `task.effect_completed`), which
+  it answers as a failed write, and the check of what the fact store writes after the record.
 - **A scheduling context that does not match its run** (CTX). The checks of a policy run's
   context against the run (`policy_run_request_invalid`, `policy_run_identity_mismatch`, among them
   the package path its procedure's binding locates, `policy_run_lease_instance_mismatch`,

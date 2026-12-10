@@ -3771,14 +3771,17 @@ impl RuntimeContainedTask<'_> {
             &result,
             None,
         ) {
-            // REC-CONTENT (C5): a recheck whose observation the content check refused is a breach
-            // of the run, met after its kernel returned: it is kept and told once, and the run ends
-            // failed with it, as any run that holds a breach does.
+            // REC-CONTENT (C5; the coordinator's revision of 12-10, W4): a recheck whose
+            // observation the content check refused, met after the run's kernel returned, is
+            // dropped and told once; it does not take the place of the run's own failure, which
+            // asked for the recheck: the run ends with that failure, its terminal's code and the
+            // recovery it starts unchanged, as a failure diagnostic of the run that could not be
+            // written is. A recheck follows a failure only, so no run that succeeded meets this. A
+            // warning the ledger refused is that refusal, the Runtime's (U3).
             if is_run_breach(&failure) {
-                *execution = Err(match self.keep_breach(&failure.error) {
-                    Ok(()) => ContainedTaskRunError::NonfatalOperation(failure),
-                    Err(warning) => ContainedTaskRunError::Boundary(warning),
-                });
+                if let Err(warning) = self.tell_breach(&failure.error) {
+                    *execution = Err(ContainedTaskRunError::Boundary(warning));
+                }
                 return;
             }
             let observation_context = failure.error.lifecycle.as_ref();
@@ -6372,6 +6375,15 @@ impl RuntimeContainedTask<'_> {
                         }
                         Err(refused) if is_run_breach(&refused) => {
                             self.tell_breach(&refused.error)?;
+                            // REC-CONTENT (the coordinator's revision of 12-10, W5): the failure
+                            // goes on without its device text (its native detail, which the
+                            // record carried as its foreign link), so its fence record, its
+                            // terminal and a scheduled run's failure record do not meet that text
+                            // again. What else of the device it holds (its outcome, its diagnostic
+                            // detail, its causes' own texts) stays, and a later record that
+                            // carries it can still be refused: left, with the device's text where
+                            // it enters a record, to a later slice.
+                            runtime_error = runtime_error.without_native_detail();
                             None
                         }
                         Err(failure) => return Err(failure),
@@ -11725,26 +11737,37 @@ impl HostShared {
                         .diagnostics()
                         .recorded_event()
                         .set(*event.event_id());
-                    Ok(())
+                    Ok(Ok(()))
                 };
-                // REC-CONTENT (the coordinator's ruling of 12-10, C6): the run's terminal is
-                // written already, so a detail record whose own content the ledger's check refuses
-                // (a control character, a word of a secret in the kernel's detail) is dropped: the
-                // run keeps its failure and its terminal, and the refusal is told once
-                // (`contained_task_breach_contained`, in the ledger and the daemon's log), as a
-                // failure diagnostic of the run that could not be written is. Any other failure of
-                // the record is the Runtime's, as before.
+                // REC-CONTENT (the coordinator's ruling of 12-10, C6; revision W1, W2): the run's
+                // terminal is written already, so a detail record whose own content the ledger's
+                // check refused (a control character, a word of a secret in the kernel's detail;
+                // `Ok(Err)`, apart by type from every failure after a write) is dropped, and the
+                // refusal is told once (`contained_task_breach_contained`, in the ledger and the
+                // daemon's log), as a failure diagnostic of the run that could not be written is.
+                // The run keeps its failure and its terminal: the failure goes on without the
+                // refused detail and marked recorded by its terminal, as a failure without a detail
+                // is above, so nothing that records it later (a scheduled run's failure record and
+                // its lifecycle record, its settlement, a cleanup joined to it) meets that text.
+                // Every other failure of the record (`Err`) is the Runtime's, as before.
                 let recorded = match recorded {
-                    Err(error) => match crate::events::record_content_refusal(&error) {
-                        Some(code) => warn_breach(
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(code)) => {
+                        failure.error =
+                            Box::new(failure.error.as_ref().clone().without_native_detail());
+                        let _ = failure
+                            .error
+                            .diagnostics()
+                            .recorded_event()
+                            .set(*event.event_id());
+                        warn_breach(
                             run_breach(code, HostLocation::AppendRuntimeLifecycleFailure)
                                 .error
                                 .as_ref(),
                         )
-                        .map_err(|warning| *warning.error),
-                        None => Err(error),
-                    },
-                    recorded => recorded,
+                        .map_err(|warning| *warning.error)
+                    }
+                    Err(error) => Err(error),
                 };
                 let failure = match post_admission_ocr_failure_diagnostic {
                     Ok(()) => failure,

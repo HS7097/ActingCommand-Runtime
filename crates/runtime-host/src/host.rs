@@ -2526,6 +2526,8 @@ impl RuntimeHost {
             #[cfg(test)]
             linear_detail_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
+            run_failure_detail_sync_failure_for_test: AtomicBool::new(false),
+            #[cfg(test)]
             held_package_windows_for_test: Mutex::new(None),
             #[cfg(test)]
             ppocr_seal_hook_for_test: Mutex::new(None),
@@ -6265,6 +6267,19 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// REC-CONTENT (the coordinator's revision of 12-10, W2), tests only: the fact store's
+    /// synchronization after the next run's linear failure detail was written fails with the
+    /// content check's own code and operation (`invalid_lifecycle_native_detail` at
+    /// `sanitize_runtime_event`, fatal), as a refusal of an invalidation the synchronization
+    /// drafts would answer, after that record is in the ledger.
+    #[cfg(test)]
+    pub(crate) fn fail_next_run_failure_detail_sync_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .run_failure_detail_sync_failure_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
     /// LEASE-GONE (the coordinator's ruling of 12-10, test 3), tests only: asks the run executing
     /// on `instance_id` to stop at its next checkpoint, as its client's cancel (`pause` false) or
     /// an instance pause's drain (`pause` true) asks it; `false` when no run executes there.
@@ -8137,6 +8152,10 @@ struct HostShared {
     // control character, which the ledger's content check refuses.
     #[cfg(test)]
     linear_detail_refusal_for_test: AtomicBool,
+    // REC-CONTENT (revision W2), test only: the fact store's synchronization after the next run's
+    // linear failure detail was written fails as a refusal of the content check would answer.
+    #[cfg(test)]
+    run_failure_detail_sync_failure_for_test: AtomicBool,
     // RUN-SCOPE fix round 1 (U1), test only: while `Some`, each host package run keeps the two
     // identifiers it issued for the test as it began and just before it executed.
     #[cfg(test)]

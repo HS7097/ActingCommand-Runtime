@@ -147,9 +147,18 @@ impl RuntimeEvents {
         payload: impl Into<EventPayloadDraft>,
     ) -> RuntimeHostResult<EventDraft> {
         let event_id = self.issuer.mint_event_id().map_err(|_| id_error())?;
+        let timestamp_unix_ms = self.timestamp_unix_ms()?;
+        // REC-CONTENT (the coordinator's revision of 12-10, W7), tests only: the one draft a test
+        // armed on this thread takes the time 0, as a clock that gave 0 would give it.
+        #[cfg(test)]
+        let timestamp_unix_ms = if ZERO_NEXT_DRAFT_TIME_FOR_TEST.with(|zero| zero.replace(false)) {
+            0
+        } else {
+            timestamp_unix_ms
+        };
         Ok(EventDraft::new(
             event_id,
-            self.timestamp_unix_ms()?,
+            timestamp_unix_ms,
             severity,
             EventOrigin::new(source, module, actor),
             links,
@@ -173,6 +182,22 @@ impl RuntimeEvents {
     fn timestamp_unix_ms(&self) -> RuntimeHostResult<u64> {
         self.clock.sample().map(|sample| sample.unix_ms)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// REC-CONTENT (the coordinator's revision of 12-10, W7), tests only: the next draft made on
+    /// this thread takes the time 0. Only that one draft, and only on the thread that armed it, so
+    /// no other thread's draft (the sweep's, a sampler's) meets the zero.
+    static ZERO_NEXT_DRAFT_TIME_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// REC-CONTENT (revision W7), tests only: the next draft made on the calling thread takes the time
+/// 0 ([`RuntimeEvents::draft`]).
+#[cfg(test)]
+pub(crate) fn zero_next_draft_time_on_this_thread_for_test() {
+    ZERO_NEXT_DRAFT_TIME_FOR_TEST.with(|zero| zero.set(true));
 }
 
 /// The operation every `RuntimeEvents::sanitize` failure carries.
@@ -206,6 +231,12 @@ pub(crate) fn is_sanitization_failure(error: &RuntimeHostError) -> bool {
 ///   run over its runtime budget;
 /// - `invalid_timestamp` (the shared family, which the check also answers with): the clock gave
 ///   the draft 0.
+///
+/// The check answers with codes of two families besides its own (revision W8): the shared one (the
+/// capture summary's checks among them) and the runtime contract's (an event query's bounds among
+/// them). Each of them but `invalid_timestamp` is taken for the record's content; the table's
+/// tripwire (`rec_content_9`) pins `SanitizationCode` alone, as no list of those other answers is
+/// at hand here.
 pub(crate) const NOT_RECORD_CONTENT: [Code; 11] = [
     SanitizationCode::FingerprinterFailed.code(),
     SanitizationCode::InvalidFingerprint.code(),
