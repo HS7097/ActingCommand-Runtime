@@ -78,10 +78,14 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The start options of the children (ruling 20 of 6775192250: a tunable is a start option with
 /// a default): how many live at once (`--children`) and how long one may stay idle
 /// (`--child-idle`).
+/// #517 LOOK: and the bound of a look's image (`--look-image-max-bytes`), which each child carries
+/// as `crate::look::IMAGE_MAX_BYTES_VARIABLE`, so that actinglab encodes an image over it once more
+/// at half its long edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Options {
     pub(crate) children: usize,
     pub(crate) idle: Duration,
+    pub(crate) look_image_max_bytes: u64,
 }
 
 impl Default for Options {
@@ -90,6 +94,7 @@ impl Default for Options {
         Self {
             children: crate::DEFAULT_CHILDREN,
             idle: Duration::from_secs(crate::DEFAULT_CHILD_IDLE_S),
+            look_image_max_bytes: crate::look::DEFAULT_IMAGE_MAX_BYTES,
         }
     }
 }
@@ -262,7 +267,8 @@ impl Pool {
                 }
             };
             let Some(mut worker) = idle else {
-                return Worker::start().inspect_err(|_| self.lost());
+                return Worker::start(self.options.look_image_max_bytes)
+                    .inspect_err(|_| self.lost());
             };
             if worker.running() {
                 return Ok(worker);
@@ -334,8 +340,9 @@ fn reap(pool: &Pool) {
 
 impl Worker {
     /// A new child (see the module's description). A program that cannot be started is
-    /// `lab_process_failed` caused by the OS failure, which names the program.
-    fn start() -> Result<Self, Outcome> {
+    /// `lab_process_failed` caused by the OS failure, which names the program. #517 LOOK: the child
+    /// carries the bound of a look's image, `look_image_max_bytes`.
+    fn start(look_image_max_bytes: u64) -> Result<Self, Outcome> {
         let failed =
             |cause: Outcome| Outcome::new(ActingctlCode::LabProcessFailed).caused_by(cause);
         let program = std::env::current_exe()
@@ -349,6 +356,10 @@ impl Worker {
         command
             .args(WORDS)
             .env_remove(initiator::ENVIRONMENT_VARIABLE)
+            .env(
+                crate::look::IMAGE_MAX_BYTES_VARIABLE,
+                look_image_max_bytes.to_string(),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

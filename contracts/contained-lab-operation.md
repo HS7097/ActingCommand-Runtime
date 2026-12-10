@@ -441,7 +441,11 @@ preview is a frame point after multiplying x and y by `scale`. Frames and
 previews are written into the Lab frame directory
 `%LOCALAPPDATA%\ActingCommand\actinglab\frames`, named by the SHA-256 of the
 frame's PNG (`<sha256>.png`, `<sha256>.preview.jpg`), through a partial file
-renamed into place. No image is ever put into an answer, only paths. A part that
+renamed into place. No image is ever put into an answer, only paths, but for a
+look (#517 LOOK, `lab-two-entries.md` §9.3, "A look"): `tap`, `swipe` and
+`long-tap` with `look` write a JPEG into the frame directory's `look` folder
+and answer its path, and the Lab's MCP server attaches that one image to the
+call's result beside the line, never inside it. A part that
 could not be written (the frame not read, the preview not encoded, a file not
 written) is `{failure: {code: "lab_frame_export_failed", path?, raw_text?}}` in
 its place, and the answer still succeeds: the action was performed. `--preview`

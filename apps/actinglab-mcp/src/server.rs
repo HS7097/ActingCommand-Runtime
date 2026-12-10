@@ -949,15 +949,22 @@ fn served_as_job(
         let tool = asked.tool.to_owned();
         let era = asked.era;
         move || {
+            // #517 LOOK: with the image of a look the call asked for, attached when the job's
+            // line is answered.
             let served = panic::catch_unwind(AssertUnwindSafe(|| match &members.cursor {
-                Some(cursor) => shared
+                Some(cursor) => (
+                    shared
+                        .service
+                        .taken_back(&operation, &arguments, cursor, era),
+                    None,
+                ),
+                None => shared
                     .service
-                    .taken_back(&operation, &arguments, cursor, era),
-                None => shared.service.line(&operation, &tool, &arguments, era),
+                    .line_and_image(&operation, &tool, &arguments, era),
             }));
-            calls::finished(
-                &served.unwrap_or_else(|_| cli_line::failure(&tool_panicked(&tool), None)),
-            )
+            let (exit, image) =
+                served.unwrap_or_else(|_| (cli_line::failure(&tool_panicked(&tool), None), None));
+            calls::finished_with(&exit, image)
         }
     };
     let job = match shared
@@ -1152,6 +1159,7 @@ fn run_answer(ended: &Finished, request_id: &str, era: Era) -> Finished {
     let shaped = |keep_ocr: bool| Finished {
         line: budget::run_line(&ended.line, request_id, keep_ocr),
         is_error: ended.is_error,
+        image: ended.image.clone(),
     };
     let whole = shaped(true);
     if calls::sent(&whole, era).is_ok() {

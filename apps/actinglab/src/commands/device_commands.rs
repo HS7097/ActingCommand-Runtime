@@ -550,18 +550,23 @@ pub(crate) enum DirectTouchCommand {
 /// arguments: #463 S1-1, `--record` (the press is a step of the instance's recording) and its wait
 /// before the screen after the press, `--after-ms <ms>`; #463 S1-2, how the screen after it is
 /// captured until it is still, `--interval-ms <ms>`, `--still-ms <ms>` and `--still-max-ms <ms>`
-/// (the four with `--record` only, `record_flag_gate`).
-pub(crate) const DIRECT_TOUCH_FLAGS: [&str; 5] = [
+/// (the four with `--record` only, `record_flag_gate`). #517 LOOK: `--look` (the screen after the
+/// plain press, taken until still and answered with a small JPEG, `crate::look`) and its image's
+/// long edge `--look-edge`; with `--look` the four take the screen after it too, never with
+/// `--record`.
+pub(crate) const DIRECT_TOUCH_FLAGS: [&str; 7] = [
     "--record",
     "--after-ms",
     "--interval-ms",
     "--still-ms",
     "--still-max-ms",
+    "--look",
+    "--look-edge",
 ];
 
 /// #463 S1-1: of [`DIRECT_TOUCH_FLAGS`], those that take no value, as the command line of `tap`,
-/// `swipe` and `long-tap` is parsed (`FlagArgs::parse_switches`).
-pub(crate) const DIRECT_TOUCH_SWITCHES: [&str; 1] = ["--record"];
+/// `swipe` and `long-tap` is parsed (`FlagArgs::parse_switches`). #517 LOOK: and `--look`.
+pub(crate) const DIRECT_TOUCH_SWITCHES: [&str; 2] = ["--record", "--look"];
 
 impl DirectTouchCommand {
     pub(crate) fn parse(command: &str, flags: &FlagArgs) -> CliOutcome<Self> {
@@ -736,7 +741,19 @@ pub(crate) fn run_direct_touch(
         ))
     })()
     .map_err(input_not_submitted)?;
+    // #517 LOOK: the look's flags, checked before anything is pressed (`--look` with `--record`
+    // is `record_flag_gate`'s refusal, before this).
+    let look = crate::look::LookRequest::of_press(&flags).map_err(input_not_submitted)?;
     if global.dry_run {
+        // #517 LOOK: a dry run sends no press, so there is no screen after it to take.
+        if look.is_some() {
+            return Err(input_not_submitted(
+                CliError::usage(
+                    "--look takes the screen after a press that was sent; a dry run sends none",
+                )
+                .with_details(json!({"argument": "look", "reason": "conflicting"})),
+            ));
+        }
         let instance = resolve_instance_id(global, &config).map_err(input_not_submitted)?;
         return Ok(crate::dry_run_gate::input_preview(
             &instance,
@@ -747,13 +764,28 @@ pub(crate) fn run_direct_touch(
     if flags.bool("--record") {
         return run_recorded_touch(global, &config, &flags, &command);
     }
-    send_direct_touch_command(
+    // #517 LOOK fix round 1 (G2): with `--look`, the pins of the frames the press is sent on.
+    let mut press_frames = Vec::new();
+    let pressed = send_direct_touch_command(
         global,
         &config,
         PlainPress::Touch(&command),
         "direct_trusted_manual",
         "not_required_for_manual_control",
-    )
+        look.is_some().then_some(&mut press_frames),
+    );
+    // #517 LOOK: the screen after a press that was sent; a press that was not is answered as it
+    // is, nothing captured. Fix round 1 (G2): the pins of the frames it was sent on are released
+    // either way, once it answered.
+    match look {
+        None => pressed,
+        Some(look) => {
+            let pins = crate::look::press_frame_pins(press_frames);
+            crate::look::after_press(pressed, pins, |pins| {
+                crate::look::look_after_press(global, &config, &look, pins)
+            })
+        }
+    }
 }
 
 /// Workflow #463 KB-1 (register §1.447; the coordinator's ruling 2 of 11-16): what
@@ -814,13 +846,17 @@ impl PlainPress<'_> {
 /// captured (the Nemu input's back key), the status read, one capture, the key sent on that frame,
 /// the one retry and the warnings, as a press's; for a key no input sends on a frame, and on every
 /// other instance, nothing is captured and the key is sent as before; the Runtime's refusal of the
-/// key carries its hint ([`PlainPress::refused`]).
+/// key carries its hint ([`PlainPress::refused`]). #517 LOOK fix round 1 (G2): a press with
+/// `--look` passes `press_frames`, into which each capture it takes puts its frame's Lab pin, for
+/// its caller to release once the press answered; every other passes `None`, its captures as
+/// before.
 fn send_direct_touch_command(
     global: &GlobalOptions,
     config: &UserConfig,
     command: PlainPress<'_>,
     control_mode: &str,
     safety_gate: &str,
+    mut press_frames: Option<&mut Vec<runtime_capture_backend::LabPinTarget>>,
 ) -> CliOutcome<Value> {
     let instance_alias = resolve_instance_id(global, config).map_err(input_not_submitted)?;
     let state_root = runtime_state_root().map_err(input_not_submitted)?;
@@ -841,7 +877,7 @@ fn send_direct_touch_command(
         state_root.clone(),
     );
     let mut frame = if needs_frame {
-        Some(press_frame(&endpoint).map_err(input_not_submitted)?)
+        Some(press_frame(&endpoint, press_frames.as_deref_mut()).map_err(input_not_submitted)?)
     } else {
         None
     };
@@ -856,7 +892,7 @@ fn send_direct_touch_command(
     let mut operation = proxy.input_with_frame(command.action(), frame);
     let mut captured_twice = false;
     if frame.is_some() && operation.as_ref().is_err_and(input_frame_unavailable) {
-        match press_frame(&endpoint) {
+        match press_frame(&endpoint, press_frames) {
             Ok(again) => {
                 frame = Some(again);
                 captured_twice = true;
@@ -947,11 +983,24 @@ fn press_needs_frame(
 /// frame before it), answered with the reference of the frame the Runtime committed for it (fix
 /// round 1: the reference alone, the frame neither read back nor verified, since the press names
 /// it and plans nothing on its pixels). A capture that fails, or that names no frame, is the
-/// command's failure, nothing pressed.
+/// command's failure, nothing pressed. #517 LOOK fix round 1 (G2): with `press_frames` (a press
+/// with `--look`), the same capture, and the Lab pin of the frame it committed put into it
+/// (`runtime_capture_backend::observe_runtime_frame_reference_pinned`), a capture that fails
+/// after the Runtime committed its frame too.
 fn press_frame(
     endpoint: &runtime_capture_backend::RuntimeCaptureEndpoint,
+    press_frames: Option<&mut Vec<runtime_capture_backend::LabPinTarget>>,
 ) -> CliOutcome<InputFrameReference> {
-    runtime_capture_backend::observe_runtime_frame_reference(endpoint)
+    let reference = match press_frames {
+        None => runtime_capture_backend::observe_runtime_frame_reference(endpoint),
+        Some(press_frames) => {
+            let pressed_on =
+                runtime_capture_backend::observe_runtime_frame_reference_pinned(endpoint);
+            press_frames.extend(pressed_on.pin);
+            pressed_on.reference
+        }
+    };
+    reference
         .map_err(|error| CliError::device(error.to_string()))?
         .ok_or_else(|| {
             CliError::device(
@@ -1533,6 +1582,7 @@ pub(crate) fn run_direct_input(
             PlainPress::Key(&command),
             "direct_trusted_manual",
             "not_required_for_manual_control",
+            None,
         );
     }
     let (mut backend, instance_alias) =

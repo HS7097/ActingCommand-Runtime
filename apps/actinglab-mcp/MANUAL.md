@@ -255,6 +255,46 @@ naming this file.
 - Every other row that takes a place on disk (an `out`, a `dir`, a `state_dir`) uses the place the
   caller gives, as an absolute path (section 7).
 
+### 6.1 A look: the screen after a press, as an image (#517 LOOK)
+
+- `ac_tap`, `ac_swipe` and `ac_long_tap` with `look` true press as without it and, once the press
+  was sent, take the screen after it until it is still (`after_ms` 100, `interval_ms` 200,
+  `still_ms` 300, `still_max_ms` 3000 by default, the ranges `record` has). `look` never goes with
+  `record` (refused `conflicting`). A press that was not sent answers as without `look`, with no
+  image.
+- The answer is the tool's own with `look`: `path` (the JPEG, in the `look` folder of the Lab frame
+  directory `%LOCALAPPDATA%\ActingCommand\actinglab\frames`, which keeps its newest 200), `bytes`,
+  `width` and `height` (the image's; its long edge `look_edge`, 320 to 1280, default 960),
+  `device_width` and `device_height`, `scale` (device pixels per image pixel: multiply a point read
+  on the image by it to tap it), `halved`, `still`, `waited_ms`, `captures`, the four timings,
+  `frames_released` and `warnings` (`after_not_still` at the bound, `look_frame_pin_kept` when a
+  frame's Lab pin could not be released, with `pins_kept`; `look_files_not_pruned` when old files
+  of the `look` folder could not be removed, with `prune_error`). A look that could not be taken
+  after a press that was sent is `look.failure`, the press standing, beside `frames_released` and
+  `warnings`.
+- The image itself is attached to the result beside the line: one content block of type `image`
+  (`image/jpeg`, base64 `data`) after the text. It is never inside the line, so never in
+  `structuredContent`, in a summary text or in an answer written to the export directory, and it
+  does not count against the 24 KiB budget. Its own bound is the start option
+  `--look-image-max-bytes <bytes>` (16384 to 16777216, default 204800): the server's children
+  encode an image over it once more at half its long edge (`halved`). The server reads only a file
+  of the look: an absolute path that lies, links followed, directly in that `look` folder, with the
+  look's own name (`look-<13 digits>-<16 hex digits>.jpg`). One still over the bound, one that
+  cannot be read, or any other path is not attached, and the line carries the warning
+  `mcp_look_image_not_attached` (`path`, `limit_bytes`; `actual_bytes`, a cause, or `argument`
+  `look.path` with its `argument_problem`) with `look.path` kept. A press's answer over the budget
+  is written whole to the export directory as a child's is (section 5), keeping its `look` inline
+  while it fits; the image is attached all the same, and the file holds only its path.
+- Every capture of a look is one read-only observation and one frame like any Lab capture; the
+  frame's Lab pin is released at once, so its frames take the ordinary retention of frames. So is
+  the pin of the frame a press is sent on where the instance's input presses only on one.
+- The image is the screen, the account's details on it: it goes only to this server's caller
+  (the protocol on standard output) and to the file on this machine, never into the ledger or a
+  public projection; the client action the server records after a capture holds only ids.
+- A press holds its instance only while it is sent. Between your calls the scheduler may dispatch
+  a task to the instance, and a look then shows that task's screen: pause the instance
+  (`ac_pause`) before you play it by hand, and resume it when you are done.
+
 ## 7 What is listed and what is refused
 
 - **Listed.** `--list <module>[,<module>...]` names the modules whose tools `tools/list` lists:

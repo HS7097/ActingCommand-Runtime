@@ -3394,30 +3394,49 @@ fn take_after_capture(
     Ok((arrival, digest))
 }
 
-/// Whole milliseconds of `duration`.
-fn whole_ms(duration: Duration) -> u64 {
+/// Whole milliseconds of `duration`. #517 LOOK: the look's wait is counted so too (`crate::look`).
+pub(crate) fn whole_ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// #463 S1-2: the timing of an after loop, its defaults filled in: from the start of one capture
 /// to the start of the next (`interval_ms`), how long the screen must not change (`still_ms`), the
 /// bound after the first capture (`still_max_ms`), and (fix round 3) the most captures the loop
-/// takes, `1 + still_max_ms / interval_ms`, whatever the caller's clock says.
-struct AfterTiming {
-    interval: Duration,
-    still_for: Duration,
-    bound: Duration,
-    most: u32,
+/// takes, `1 + still_max_ms / interval_ms`, whatever the caller's clock says. #517 LOOK: the look
+/// after a press (`crate::look`) takes its loop with the same timing.
+pub(crate) struct AfterTiming {
+    pub(crate) interval: Duration,
+    pub(crate) still_for: Duration,
+    pub(crate) bound: Duration,
+    pub(crate) most: u32,
 }
 
-/// #463 S1-2: what an after loop has taken so far: when its first capture started, the start,
-/// step and frame of the last, how many, and the start and frame-change digest of each (when the
-/// loop tests stillness), oldest first.
-struct AfterLoop {
-    first_start: Duration,
-    last: (Duration, u32, RecordedFrame),
-    captures: u32,
-    digests: Vec<(Duration, ColorDigest)>,
+impl AfterTiming {
+    /// #517 LOOK: the timing of `after`, its interval and stillness defaults filled in, as the
+    /// recording's after loop and the look both take it: its `interval_ms`, its `still_ms` and the
+    /// timing.
+    pub(crate) fn of(after: &AfterCapture) -> (u64, u64, Self) {
+        let interval_ms = after.interval_ms.unwrap_or(AFTER_INTERVAL_MS);
+        let still_ms = after.still_ms.unwrap_or(AFTER_STILL_MS);
+        let timing = Self {
+            interval: Duration::from_millis(interval_ms),
+            still_for: Duration::from_millis(still_ms),
+            bound: Duration::from_millis(after.still_max_ms),
+            most: u32::try_from(1 + after.still_max_ms / interval_ms).unwrap_or(u32::MAX),
+        };
+        (interval_ms, still_ms, timing)
+    }
+}
+
+/// #463 S1-2: what an after loop has taken so far: when its first capture started, the start and
+/// the item of the last (the recording's: its step and frame), how many, and the start and
+/// frame-change digest of each (when the loop tests stillness), oldest first. #517 LOOK: the look's
+/// item is the capture's PNG (`crate::look`).
+pub(crate) struct AfterLoop<T> {
+    pub(crate) first_start: Duration,
+    pub(crate) last: (Duration, T),
+    pub(crate) captures: u32,
+    pub(crate) digests: Vec<(Duration, ColorDigest)>,
 }
 
 /// #463 S1-2: the captures after the first, until the screen is still (`true`) or the bound is
@@ -3426,12 +3445,15 @@ struct AfterLoop {
 /// ([`unchanged_for`]), when the next capture would start more than `bound` after the first, or
 /// (fix round 3) when `most` were taken, so that a caller's clock that does not advance never holds
 /// it. A capture that cannot be taken or compared answers its error, and `taken` keeps every
-/// capture that arrived before it.
-fn capture_until_still(
-    session: &mut Session,
-    ports: &mut impl RecordFramePorts,
+/// capture that arrived before it. #517 LOOK: one loop, bound to no recording lock and no session:
+/// `capture` takes one capture through `ports` and answers its item and its frame-change digest;
+/// the recording's after loop gives it the capture that arrives on its session
+/// ([`capture_after`]), the look the capture alone (`crate::look::look_after`).
+pub(crate) fn capture_until_still<P: RecordFramePorts, T>(
+    ports: &mut P,
     timing: &AfterTiming,
-    taken: &mut AfterLoop,
+    taken: &mut AfterLoop<T>,
+    mut capture: impl FnMut(&mut P) -> LabResult<(T, Option<ColorDigest>)>,
 ) -> LabResult<bool> {
     loop {
         let now = ports.elapsed();
@@ -3443,9 +3465,9 @@ fn capture_until_still(
             ports.wait(next - now);
         }
         let start = ports.elapsed();
-        let (arrival, digest) = take_after_capture(session, ports, true)?;
+        let (item, digest) = capture(&mut *ports)?;
         taken.captures += 1;
-        taken.last = (start, arrival.step, arrival.frame);
+        taken.last = (start, item);
         taken.digests.extend(digest.map(|digest| (start, digest)));
         if unchanged_for(&taken.digests, timing.still_for)? {
             return Ok(true);
@@ -3537,14 +3559,7 @@ fn capture_after(
     effect: AfterEffect,
 ) -> LabResult<AfterTaken> {
     record_after_capture_check(after)?;
-    let interval_ms = after.interval_ms.unwrap_or(AFTER_INTERVAL_MS);
-    let still_ms = after.still_ms.unwrap_or(AFTER_STILL_MS);
-    let timing = AfterTiming {
-        interval: Duration::from_millis(interval_ms),
-        still_for: Duration::from_millis(still_ms),
-        bound: Duration::from_millis(after.still_max_ms),
-        most: u32::try_from(1 + after.still_max_ms / interval_ms).unwrap_or(u32::MAX),
-    };
+    let (interval_ms, still_ms, timing) = AfterTiming::of(after);
     let pressed_at = ports.elapsed();
     ports.wait(Duration::from_millis(after.after_ms));
     let mut session = open_session(lock)?;
@@ -3565,7 +3580,7 @@ fn capture_after(
     let (opened, closed_step) = (first.opened, first.closed_step);
     let mut taken = AfterLoop {
         first_start,
-        last: (first_start, first.step, first.frame),
+        last: (first_start, (first.step, first.frame)),
         captures: 1,
         digests: first_digest
             .map(|digest| (first_start, digest))
@@ -3575,13 +3590,18 @@ fn capture_after(
     let (still, stopped_by) = if still_ms == 0 {
         (None, None)
     } else {
-        match capture_until_still(&mut session, ports, &timing, &mut taken) {
+        // #517 LOOK: the one loop, each capture arriving on the recording's session.
+        let looped = capture_until_still(ports, &timing, &mut taken, |ports| {
+            let (arrival, digest) = take_after_capture(&mut session, ports, true)?;
+            Ok(((arrival.step, arrival.frame), digest))
+        });
+        match looped {
             Ok(still) => (Some(still), None),
             Err(error) => (None, Some(error)),
         }
     };
     let AfterLoop {
-        last: (last_start, step, frame),
+        last: (last_start, (step, frame)),
         captures,
         ..
     } = taken;
