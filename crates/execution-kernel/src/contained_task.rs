@@ -7483,12 +7483,12 @@ impl PreparedContainedTask {
         )
     }
 
-    /// [`Self::expect_identity`], each poll's frame recognized against `destination`, the
-    /// ordered candidates a linear wait evaluates, where it is given (LINEAR-IDENTITY,
+    /// [`Self::expect_identity`], each poll's frame recognized against `candidates`, the
+    /// ordered candidates a linear wait evaluates, where they are given (LINEAR-IDENTITY,
     /// `contracts/linear-steps.md`, "Select steps": a select step's own `expect_identity` after
-    /// its arrival, `destination` its one destination page), and against the whole page graph
-    /// where it is not. The reading, the comparison, the code, the states and the order are the
-    /// same either way.
+    /// its arrival, `candidates` its one destination page), and against the whole page graph
+    /// where they are not. The reading, the comparison, the code, the states and the order are
+    /// the same either way.
     fn expect_identity_on<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -7496,7 +7496,7 @@ impl PreparedContainedTask {
         (step_index, operation_label): (u32, &str),
         observation: &mut Option<PageObservation>,
         chosen: &BTreeMap<String, String>,
-        (timing, destination): (ContainedTaskTimingContext, Option<&[&str]>),
+        (timing, candidates): (ContainedTaskTimingContext, Option<&[&str]>),
     ) -> Result<(), ContainedTaskRunError<R::Error>> {
         let Some(expect) = operation
             .expect_after
@@ -7597,7 +7597,7 @@ impl PreparedContainedTask {
                 None,
                 None,
                 timing,
-                destination.map(PageCandidates::Ordered),
+                candidates.map(PageCandidates::Ordered),
                 None,
             )?;
         }
