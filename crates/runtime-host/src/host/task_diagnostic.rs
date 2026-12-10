@@ -1044,6 +1044,18 @@ impl RuntimeContainedTask<'_> {
         self.diagnostic_phase_row("loop", outcome)
     }
 
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a round of a step plan's
+    /// `again` that did not take (`contained_task_again_round_not_taken`, info), written on the
+    /// frame the run captured last, the one the block's page passed on, as a recognition error row
+    /// of the phase `again`, as a loop's rows are of the phase `loop`: no new row shape, no ledger
+    /// record.
+    pub(super) fn diagnostic_again_round(
+        &mut self,
+        outcome: Outcome,
+    ) -> Result<(), RequestFailure> {
+        self.diagnostic_phase_row("again", outcome)
+    }
+
     /// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
     /// dictionary"): what a select step that declares `others: pass_over` passed over
     /// (`selection_passed_over`, info: how many cells and which, no text read), written once its

@@ -346,6 +346,14 @@ actingcommand_contract::outcome_codes! {
         // found).
         /// Error. A maximum press in a run whose spending something may bound.
         ContainedTaskSpendUnboundedRefused => "contained_task_spend_unbounded_refused": error / declaration_error,
+        // LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a round of a step plan's
+        // `again` that came back to its page, a task diagnostic row of the phase `again`, and the
+        // run's end once every round came back (keys `pack_operation_id`, the step after which the
+        // page passed, `page_id`, `count`, `limit_count`).
+        /// Info. A round of `again` came back to its page and the run goes again from its first.
+        ContainedTaskAgainRoundNotTaken => "contained_task_again_round_not_taken": info / none,
+        /// Warning. Every round of `again` came back to its page; the run ends there.
+        ContainedTaskAgainRoundsExhausted => "contained_task_again_rounds_exhausted": warning / none,
     }
 }
 

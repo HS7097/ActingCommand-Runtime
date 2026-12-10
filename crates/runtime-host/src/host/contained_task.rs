@@ -5540,6 +5540,12 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         self.within_run(|run| run.diagnostic_loop_round(outcome))
     }
 
+    /// LINEAR-AGAIN: a round of `again` that did not take, a row of the task diagnostic on the
+    /// frame captured last, the one the block's page passed on.
+    fn record_again_round(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
+        self.within_run(|run| run.diagnostic_again_round(outcome))
+    }
+
     /// Workflow #482 K1-S1: what a select step that passes over passed over, a row of the task
     /// diagnostic on the frame captured last, written once its decision is recorded.
     fn record_select_passed_over(&mut self, outcome: Outcome) -> Result<(), Self::Error> {

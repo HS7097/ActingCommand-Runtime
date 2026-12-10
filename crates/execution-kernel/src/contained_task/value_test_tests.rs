@@ -454,6 +454,7 @@ fn a_guard_check_on_a_value_test_that_does_not_hold_refuses_the_input() {
             .expect("task operation"),
         ],
         linear_loop: None,
+        again: None,
     };
     let task = PreparedContainedTask {
         control,
@@ -541,6 +542,7 @@ fn k2_a_guard_whose_value_test_does_not_hold_names_its_reason_as_failure_code() 
             .expect("task operation"),
         ],
         linear_loop: None,
+        again: None,
     };
     let task = PreparedContainedTask {
         control,

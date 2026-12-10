@@ -101,6 +101,12 @@ mod declared_operation;
 mod linear;
 // Workflow #506 S1: a bounded loop of a linear step plan, each round decided on its own frame.
 mod linear_loop;
+// LINEAR-AGAIN: a block of a linear step plan gone through again from its start when it comes
+// back to its first page, at most a declared number of rounds.
+mod linear_again;
+// LINEAR-AGAIN: the kernel's gates of `again`.
+#[cfg(test)]
+mod gate_linear_again;
 // Workflow #428 S168-4: a list read from a page, written whole as a record-list fact.
 mod list_reading;
 // Workflow #428 S168-4: the list reading's named tests, the kernel's halves.
@@ -3413,6 +3419,15 @@ pub trait ContainedTaskRuntime {
         Ok(())
     }
 
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a round of a step plan's
+    /// `again` came back to its page (`contained_task_again_round_not_taken`, `outcome`), on the
+    /// frame the run captured last, the one that page passed on, and the run goes through the
+    /// block again. A runtime writes it into the run's diagnostics as it writes a loop's end
+    /// ([`Self::record_loop_exit`]); the default records nothing.
+    fn record_again_round(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
     /// dictionary"): what a select step that declares `others: pass_over` passed over
     /// (`selection_passed_over`, `outcome`), once its decision is recorded, on the frame the run
@@ -4069,6 +4084,9 @@ impl PreparedContainedTask {
         } else if self.program.linear_loop.is_some() {
             // Workflow #506 S1: a reader only navigates and reads; a loop buys round after round.
             Some(ReaderProblem::LinearLoop)
+        } else if self.program.again.is_some() {
+            // LINEAR-AGAIN: nor does it go through a block of its steps again.
+            Some(ReaderProblem::LinearAgain)
         } else {
             None
         }
@@ -4108,6 +4126,9 @@ impl PreparedContainedTask {
         } else if self.program.linear_loop.is_some() {
             // Workflow #506 S1: a host-scheduled run buys nothing.
             Some(linear_loop::LINEAR_LOOP)
+        } else if self.program.again.is_some() {
+            // LINEAR-AGAIN: nor does it go through a block of its steps again.
+            Some(linear_again::LINEAR_AGAIN)
         } else if self.presses_maximum() {
             // Workflow #506 S4, fix round 1: nor does it press a dialog's maximum. It is no policy
             // dispatch, so its rounds' source would read `requested` and the press would be made.
@@ -4260,6 +4281,8 @@ impl PreparedContainedTask {
         self.scheduling_outcome_incompatibility().is_none()
             // Workflow #506 S1: nor is a package with a loop.
             && self.program.linear_loop.is_none()
+            // LINEAR-AGAIN: nor one with `again`.
+            && self.program.again.is_none()
             // Workflow #506 S4, fix round 1: nor one that presses a dialog's maximum.
             && !self.presses_maximum()
             && self.control.stability_termination.is_none()
@@ -4454,6 +4477,9 @@ impl PreparedContainedTask {
             // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a loop buys round
             // after round; a layer runs to its dependent package's entry and nothing more.
             Some(linear_loop::LINEAR_LOOP)
+        } else if self.program.again.is_some() {
+            // LINEAR-AGAIN: nor does a layer go through a block of its steps again.
+            Some(linear_again::LINEAR_AGAIN)
         } else if self.presses_maximum() {
             // Workflow #506 S4, fix round 1 (`contracts/linear-steps.md`, "The maximum"): a layer
             // runs to its dependent package's entry and spends nothing; the refusal before the
@@ -4555,11 +4581,20 @@ impl PreparedContainedTask {
             // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a step plan with a
             // loop dispatches its body again in each round after the first, at most the bound its
             // admission held to 1000; every other package its declared `max_steps`.
+            // LINEAR-AGAIN: and a step plan with `again` its block again in each round after the
+            // first, at most the bound its admission held to 1000 too (admission refuses a plan
+            // that declares both).
             let declared = self.control.max_steps.unwrap_or(DEFAULT_MAX_STEPS);
             self.program
                 .linear_loop
                 .as_ref()
                 .and_then(|linear_loop| linear_loop.step_bound(&self.program.operations))
+                .or_else(|| {
+                    self.program
+                        .again
+                        .as_ref()
+                        .and_then(|again| again.step_bound(&self.program.operations))
+                })
                 .and_then(|bound| u32::try_from(bound).ok())
                 .unwrap_or(declared)
         }
@@ -10245,6 +10280,11 @@ struct TaskProgram {
     /// `linear_steps` task's operations; linear admission reads it (`TaskProgram::validate_linear`).
     #[serde(default, rename = "loop")]
     linear_loop: Option<linear_loop::TaskLoop>,
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a block of a `linear_steps`
+    /// task's operations gone through again from its start when the screen comes back to the
+    /// block's first page; linear admission reads it (`TaskProgram::validate_linear`).
+    #[serde(default)]
+    again: Option<linear_again::TaskAgain>,
 }
 
 impl TaskProgram {
@@ -10383,6 +10423,17 @@ impl TaskProgram {
                 format!(
                     "{} requires {}",
                     linear_loop::LOOP_MEMBER,
+                    linear::LINEAR_STEPS
+                ),
+            ));
+        }
+        // LINEAR-AGAIN: so is `again`.
+        if self.again.is_some() {
+            return Err(ContainedTaskError::with_detail(
+                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+                format!(
+                    "{} requires {}",
+                    linear_again::AGAIN_MEMBER,
                     linear::LINEAR_STEPS
                 ),
             ));
@@ -17666,6 +17717,7 @@ mod retry_wiring_tests {
             defaults: TaskOperationDefaults::default(),
             operations: vec![task_operation],
             linear_loop: None,
+            again: None,
         };
         let pack: RecognitionPack = serde_json::from_value(json!({
             "schema_version": "0.3",

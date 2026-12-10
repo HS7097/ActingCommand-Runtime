@@ -59,6 +59,18 @@ immediate as here, but a pair that has just failed again, its second failure in 
 waits a growing interval before its rerun, and one that keeps failing while other runs succeed on
 its instance is set aside for its window ("A pair whose runs keep failing" below).
 
+LINEAR-AGAIN (since 0.12.154; the coordinator's ruling A4): a pair whose latest failure is
+`contained_task_again_rounds_exhausted` (a step plan's `again` block whose every round came back to
+its page, [linear-steps.md](linear-steps.md), "Going again") is never rerun at once: the run has just
+tried its rounds, and another at once would meet the same screen. Its execution record is written
+as any failure's (scheduled for a retry where `retry_limit` allows, its backoff and identity as
+before, so a replay rebuilds it unchanged); only the evaluation does not offer the pair as
+`failure_retry_immediate`, nor does the admission admit it so. The pair comes back by its own
+trigger and cooldown, past its retry backoff, and is paced as every failure that repeats ("A pair
+whose runs keep failing"); a pair whose rule or task pauses at a first failure (a sensitive task,
+`escalation_threshold` 1, `retry_limit` 0 with `pause`) is paused by the first such failure
+instead, as by any failure that is rerun only.
+
 `PolicyControlState` owns the round. An admitted normal trigger opens it using the original
 `PolicyActivitySample` and budget receipt. An admission whose reason is
 `failure_retry_immediate` retains that origin; consecutive failures and new failure identities
@@ -274,7 +286,13 @@ the start not on the first step, `contained_task_linear_application_unconfirmed`
 backend errors, operator pause, cancellation and deadline, the task timeout and recognition
 errors. Since 0.12.106 (Workflow #506 S1) it covers `contained_task_loop_condition_unresolved`
 too, a loop's round whose condition its frame did not decide ([linear-steps.md](linear-steps.md),
-"A bounded loop"): a reading that failed on one frame says nothing of the package. Since 0.12.77 (Workflow #490 ENTRY-A) such a failure at the run's entry whose code's
+"A bounded loop"): a reading that failed on one frame says nothing of the package. Since 0.12.154
+(LINEAR-AGAIN) it covers `contained_task_again_rounds_exhausted` too, a step plan's `again` block
+whose every round came back to its page ([linear-steps.md](linear-steps.md), "Going again"): the
+entry is not available for now, which says nothing of the package; it is never rerun at once
+either ("Immediate rerun (R22)"). As every failure that is rerun only, it still pauses at the first
+one a task marked sensitive, a rule whose `escalation_threshold` is 1 and one whose `retry_limit` is
+0 with `action` `pause` (below and "Catalog"). Since 0.12.77 (Workflow #490 ENTRY-A) such a failure at the run's entry whose code's
 class is `pack_logic_mismatch` (raised by the entry's own layers, whatever `exclude_codes` says of
 its code) and that its instance's block has a recovery for is not rerun either: it settles as a
 condition of the instance ("A failure at the entry" below), always (fix round 4: it never
@@ -1061,7 +1079,7 @@ window:
 
 | Failure in a row | What the Runtime does | Counts against the pair | Record after its execution record |
 |---|---|---|---|
-| 1st | reruns it as before: at once once its backoff has passed (`retry_limit` 1 or more), else as a candidate at the next evaluation by its trigger; but not before the cool-down window's end when its failure started a ladder or had it suppressed (#503 LADDER-HOLD) | no | none; `instance_task_failure_waiting` when it waits for the window |
+| 1st | reruns it as before: at once once its backoff has passed (`retry_limit` 1 or more), else as a candidate at the next evaluation by its trigger; but not before the cool-down window's end when its failure started a ladder or had it suppressed (#503 LADDER-HOLD); (LINEAR-AGAIN) `contained_task_again_rounds_exhausted` never at once, by its trigger and cooldown once its backoff has passed ("Immediate rerun (R22)") | no | none; `instance_task_failure_waiting` when it waits for the window |
 | 2nd | not before 1 minute after its settlement, then tries again | no | `instance_task_failure_waiting` |
 | 3rd | not before 2 minutes after | no | `instance_task_failure_waiting` |
 | 4th | not before 4 minutes after | no | `instance_task_failure_waiting` |

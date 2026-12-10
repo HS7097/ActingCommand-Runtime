@@ -195,6 +195,11 @@ const WHEN_MEMBERS: &[&str] = &["present", "absent"];
 const LOOP_MEMBERS: &[&str] = &["first", "last", "rounds", "round_ms", "continue", "reads"];
 /// Workflow #506 S2: how many reading marks a loop's `reads` names, at most (and at least one).
 const MAX_LOOP_READS: usize = 16;
+/// LINEAR-AGAIN: the members of a task's `again`, every one required.
+const AGAIN_MEMBERS: &[&str] = &["first", "last", "at_most", "settle_ms"];
+/// LINEAR-AGAIN: the rounds an `again` may ask for, and its longest settle.
+const AGAIN_ROUNDS: std::ops::RangeInclusive<u64> = 2..=10;
+const MAX_AGAIN_SETTLE_MS: u64 = 60_000;
 /// Workflow #390 EXEC-1: the one value of an operation's `on_guard_refused`.
 const GUARD_REFUSAL_NEXT_CANDIDATE: &str = "next_candidate";
 /// Workflow #407 LOAD-2: the value of `expect_after.loading` that takes no loading page.
@@ -1296,6 +1301,40 @@ impl Declaration<'_> {
             self.strings(reads, &reads_pointer)?;
             if !(1..=MAX_LOOP_READS).contains(&self.array(reads, &reads_pointer)?.len()) {
                 return Err(invalid(&reads_pointer));
+            }
+        }
+        Ok(())
+    }
+
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a task's `again` at `pointer`,
+    /// task schema `0.9` only (`UnconsumedField` before it): an object of `first` and `last`
+    /// (strings, the ids of operations), `at_most` (a whole number from 2 to 10) and `settle_ms`
+    /// (a whole number from 0 to 60000), each required; `UnknownField`, `MissingField` and
+    /// `InvalidType` at their members, a number out of its range `InvalidValue` at it. Runtime
+    /// admission holds the mode, the ids, the pages, the steps and the step bound.
+    fn task_again(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
+        if self.schema_before(TaskSchema::V0_9) {
+            return Err(self.error(pointer, ResourceDeclarationReason::UnconsumedField));
+        }
+        let object = self.object(value, pointer, AGAIN_MEMBERS)?;
+        for field in ["first", "last"] {
+            self.string(
+                self.required(object, pointer, field)?,
+                &child(pointer, field),
+            )?;
+        }
+        for (field, range) in [
+            ("at_most", AGAIN_ROUNDS),
+            ("settle_ms", 0..=MAX_AGAIN_SETTLE_MS),
+        ] {
+            let field_pointer = child(pointer, field);
+            let number = self.required(object, pointer, field)?;
+            self.unsigned(number, &field_pointer)?;
+            if !number
+                .as_u64()
+                .is_some_and(|number| range.contains(&number))
+            {
+                return Err(self.error(&field_pointer, ResourceDeclarationReason::InvalidValue));
             }
         }
         Ok(())
@@ -5492,6 +5531,8 @@ impl Declaration<'_> {
                 "page_rules",
                 // Workflow #506 S1 (package revision 33).
                 "loop",
+                // LINEAR-AGAIN (package revision 45).
+                "again",
             ],
         )?;
         for field in ["schema_version", "task_id", "game"] {
@@ -5642,6 +5683,7 @@ impl Declaration<'_> {
                     }
                 }
                 "loop" if !value.is_null() => self.task_loop(value, &pointer)?,
+                "again" if !value.is_null() => self.task_again(value, &pointer)?,
                 _ => {}
             }
         }

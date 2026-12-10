@@ -4139,6 +4139,9 @@
         },
         "linear_loop": {
           "description": "The bound package's step plan declares a loop, whose rounds a reader's run has no use for (Workflow #506 S1, contracts/linear-steps.md \"A bounded loop\", since 0.12.106)."
+        },
+        "linear_again": {
+          "description": "The bound package's step plan declares again, a block it goes through again when the screen comes back to the block's first page, whose rounds a reader's run has no use for (LINEAR-AGAIN, contracts/linear-steps.md \"Going again\", since 0.12.154)."
         }
       }
     },
