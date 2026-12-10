@@ -700,8 +700,9 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // in a root's `applications.json` and a shared interrupt's result `person_required`, and the
     // drag within a sought page and OCR-BAND 42, a seek's `within_page` and a band of one line of a
     // shared read's lines, LINEAR-IDENTITY 43, a `linear_steps` select step's own
-    // `expect_identity`, and MAINT-HOLD 44, a shared interrupt's result `maintenance`.
-    assert_eq!(own, [3, KEY_REVISION + 27]);
+    // `expect_identity`, MAINT-HOLD 44, a shared interrupt's result `maintenance`, and LINEAR-AGAIN
+    // 45, a `linear_steps` task's block gone through again.
+    assert_eq!(own, [3, KEY_REVISION + 28]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));
     assert!(package_edge_holds(own, without_key));

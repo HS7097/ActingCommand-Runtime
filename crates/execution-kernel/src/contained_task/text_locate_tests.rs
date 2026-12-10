@@ -237,6 +237,7 @@ fn task(
         defaults: TaskOperationDefaults::default(),
         operations: vec![serde_json::from_value(operation).expect("task operation")],
         linear_loop: None,
+        again: None,
     };
     (
         PreparedContainedTask {
@@ -687,6 +688,7 @@ fn n6_14_two_interrupt_pages_on_one_located_read_call_the_provider_once() {
         defaults: TaskOperationDefaults::default(),
         operations: Vec::new(),
         linear_loop: None,
+        again: None,
     };
     let features = PreparedContainedTask {
         control,
@@ -804,6 +806,7 @@ fn n5_13_a_full_match_reads_each_request_once_within_the_admitted_budget() {
         defaults: TaskOperationDefaults::default(),
         operations: Vec::new(),
         linear_loop: None,
+        again: None,
     };
     let features = PreparedContainedTask {
         control,

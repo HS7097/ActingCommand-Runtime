@@ -32,6 +32,12 @@ const MILLIS_PER_DAY: i128 = 24 * 60 * MILLIS_PER_MINUTE;
 /// (Workflow #463 U1), which pauses its pair at the first failure.
 const LINEAR_UNRECORDED_SCREEN: Code =
     actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLinearUnrecordedScreen.code();
+/// LINEAR-AGAIN (`contracts/policy-suspension.md`, "Immediate rerun (R22)"): the kernel's code of
+/// a step plan whose every round of `again` came back to its block's page. Its pair is never rerun
+/// at once: the run has just tried its rounds, so the pair waits for its own trigger and cooldown
+/// (its retry backoff and the pacing of its failures as for any failure).
+const AGAIN_ROUNDS_EXHAUSTED: Code =
+    actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskAgainRoundsExhausted.code();
 
 /// Workflow #361 M6, review P5: whether a paused failure is the first interrupted settlement
 /// of its pair in a row (`policy_settlement_interrupted`, recorded by the startup
@@ -2244,6 +2250,8 @@ impl PolicyControlState {
 
     /// R22 eligibility is bounded by the original normal admission, including after replay.
     /// Backoff and all remaining admission gates are checked by the ordinary predicate.
+    /// LINEAR-AGAIN: a pair whose latest failure is `contained_task_again_rounds_exhausted` is
+    /// none, whatever its record schedules; the record and its replay are unchanged.
     pub(crate) fn immediate_retry_pairs(
         &self,
         catalog: &CompiledCatalog,
@@ -2252,6 +2260,7 @@ impl PolicyControlState {
         let mut pairs = BTreeSet::new();
         for (pair, failure) in &self.failure_streaks {
             if failure.disposition != PolicyFailureDisposition::RetryScheduled
+                || failure.failure_code == AGAIN_ROUNDS_EXHAUSTED
                 || failure
                     .failure_identity
                     .as_deref()

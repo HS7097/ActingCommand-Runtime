@@ -451,6 +451,10 @@ mod gate_ocr_band;
 // 43, in a `linear_steps` pack, and nothing else so.
 #[path = "gate_linear_identity.rs"]
 mod gate_linear_identity;
+// LINEAR-AGAIN: the revision table counts a task's `again` as `package` 45, in a `linear_steps`
+// pack, and nothing else so.
+#[path = "gate_linear_again.rs"]
+mod gate_linear_again;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

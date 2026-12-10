@@ -126,6 +126,9 @@
 //!   graph's `expect_identity` that no row of [`ROWS`] can tell apart, so read on its own
 //!   ([`select_reads_its_own_identity`]); one on any other step, and a page-graph pack's, keep
 //!   their revision.
+//! - **A `linear_steps` task's block gone through again**, 45 (LINEAR-AGAIN): the member `again`
+//!   of a task file, whatever it holds, in a `linear_steps` pack, read where the kernel's admission
+//!   reads it, a row of [`ROWS`].
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -270,6 +273,9 @@ const LINE_BAND_REVISION: u64 = 42;
 /// Revision 44: an `interrupts.json` entry whose `result` is `maintenance` (MAINT-HOLD), a row of
 /// [`ROWS`].
 const MAINTENANCE_REVISION: u64 = 44;
+/// Revision 45: a `linear_steps` task's block gone through again when its round did not take
+/// (LINEAR-AGAIN), the member `again` of a task file (a row of [`ROWS`]).
+const AGAIN_REVISION: u64 = 45;
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
 /// and the members it reads: an operation's `expect_after`, its `expect_identity` and that one's
 /// `choice_of` (beside [`OPERATIONS`], [`SELECT`] and [`OPERATION_ID`]).
@@ -413,11 +419,11 @@ const fn when(
 /// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33, (Workflow #506 S2) 34 and
 /// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
 /// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and (the
-/// drag within a sought page, and OCR-BAND) 42, and the register sections they
-/// cite, and the B train's sections, put into a revision: each with its file, its place, what it
-/// holds, its condition and its revision (`contracts/resource-verify.md`, "The `package` revision",
-/// lists them with their sources).
-const ROWS: [Row; 74] = [
+/// drag within a sought page, and OCR-BAND) 42, and (MAINT-HOLD) 44, and (LINEAR-AGAIN) 45, and
+/// the register sections they cite, and the B train's sections, put into a revision: each with
+/// its file, its place, what it holds, its condition and its revision
+/// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
+const ROWS: [Row; 75] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -884,6 +890,18 @@ const ROWS: [Row; 74] = [
         "band_height",
         Place::Under("lines"),
         LINE_BAND_REVISION,
+    ),
+    // 45, LINEAR-AGAIN (contracts/linear-steps.md, "Going again"): a task's `again`, the member of
+    // the task file itself, whatever it holds, in a pack whose control's `execution_mode` is
+    // `linear_steps`: every Runtime before it refuses the member's name at its declaration gate
+    // (`UnknownField` at `/again`), whatever it holds, in every pack. A page-graph task's `again`
+    // is refused by this build too (`again requires linear_steps`), so it needs nothing here.
+    when(
+        TASK,
+        "again",
+        Place::Top,
+        Condition::LinearSteps,
+        AGAIN_REVISION,
     ),
 ];
 

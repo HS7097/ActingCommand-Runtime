@@ -15,7 +15,9 @@ on its page may press a number of times there, the number a constant or a fact t
 such as the scheduler's run cap
 (Workflow #477 LR-1, "Pressing on one page" below). Besides its target page, a task may name
 pages its path ends on after its last press, its ending pages, each a normal end (Workflow #463 K2,
-"Endings" below). Packages that do not declare the mode keep their page-graph execution unchanged.
+"Endings" below). A block of steps whose round can come back to the block's first page having done
+nothing may be gone through again from its start (LINEAR-AGAIN, "Going again" below). Packages
+that do not declare the mode keep their page-graph execution unchanged.
 No game-specific values are part of this contract.
 
 A Lab recording generates such packages (`record stop`, [Lab recording](lab-recording.md)).
@@ -106,6 +108,7 @@ one operation is at fault; an existing check keeps its existing code.
 | the list-reading rules of "List reading steps" below (Workflow #428 S168-LK, since 0.12.78) | `read_list_before_optional`, `read_list_last`, `any_requires_application`, `when` |
 | the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry`; (Workflow #482 LOOP-EMPTY, since 0.12.112) `loop_select_on_empty` is no rule any more: a select `first` that declares `on_empty` is held to the select steps' rules | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
 | (Workflow #506 S4, since 0.12.108) a press of the maximum is written `{"maximum": true}`, where the step's operation is admitted ("The maximum" below; the declaration gate refuses `false` first) | `presses_maximum` |
+| (LINEAR-AGAIN, since 0.12.154) the rules of `again` ("Going again" below): once every operation and the runs of optional steps are admitted and after the loop's rules, before the rules that read the whole plan | `again_bounds`, `again_page`, `again_last`, `again_member`, `again_optional`, `again_retry`, `again_transition`, `again_loading`, `again_spend`, `again_loop`, `again_rounds`, `again_settle` |
 
 Every operation still passes the existing operation checks (guard or trusted coordinate, click
 shape, retry fields, `post_delay_ms`); operation ids are unique (`contained_task_program_invalid`).
@@ -253,6 +256,9 @@ pages before the target page, "Endings" below).
     the closing decision below classifies that end first; the retry decision itself names no
     other code).
 - With no attempt left, `StepFinished` names `<unrecognized>` and the task fails.
+- LINEAR-AGAIN: a step of an `again` block that leaves the block's page declares no retry, and its
+  failed arrival is followed by one again decision instead, made as the retry decision is but at
+  once ("Going again" below): its own page passing there ends the round, not another attempt.
 - Workflow #463 U1 (fix rounds 1 and 2, the coordinator's rulings on board #463): wherever a
   failed wait ends the task with `page_confirmation_failed` (the last attempt's arrival, whether
   the operation declares a retry or not; the next step's page after a seen intermediate page; a
@@ -1283,6 +1289,103 @@ the dispatch's values. Workflow #482 LOOP-EMPTY: so is a loop whose `first` decl
 one that declares it needs `package` revision 40 ([component-interfaces.md](component-interfaces.md)),
 since every Runtime before it refuses it at admission (`loop_select_on_empty`).
 
+## Going again
+
+LINEAR-AGAIN (since 0.12.154; the coordinator's rulings A1 to A7, not the owner's words). On some
+lists the entry a path chose may have lapsed since the list was drawn: the press that opens it does
+nothing and the list stays (a notice that fades by itself may show over it), or the next page opens
+and a later press there sends the screen back to the list. Neither spends anything, and the path
+could take if it began again from the list. A step plan may declare that block of its steps:
+
+```json
+"again": {"first": "step_02_refresh", "last": "step_04_confirm", "at_most": 3, "settle_ms": 3000}
+```
+
+**What it is for** (ruling A6). `again` is only for a round in which nothing happened: reaching
+the block's page in a round means that no step of that round took effect. A path that comes back to
+its first page after it did something (a purchase that returns to the list) is a loop's ("A bounded
+loop"), never this.
+
+**The member** (ruling A1). The entry task of a `linear_steps` package may declare one top-level
+`again`. `first` and `last` are operation ids, the block the operations from `first` to `last` in
+plan order; the block's page P is `first`'s `from`, written nowhere else. `at_most` is a whole number
+from 2 to 10, the rounds a run may make of the block; `settle_ms` a whole number of milliseconds
+from 0 to 60000. All four are required. The recorded chain is unchanged: a Lab recording shows one
+round that took, and this member is added to the stopped recording's package by hand until the
+Lab records it (ruling A7).
+
+**The declaration gate** (`resource_declaration_invalid`, each at its pointer, task schema `0.9`
+only, `UnconsumedField` before it; `again: null` is none): an object of `first`, `last`, `at_most`
+and `settle_ms` (`UnknownField`, `MissingField`, no object `InvalidType`); `first` and `last`
+strings (`InvalidType`); `at_most` from 2 to 10 and `settle_ms` from 0 to 60000 (`InvalidValue`;
+no unsigned integer `InvalidType`). An `again` in a task of any other mode is
+`contained_task_program_invalid`, detail `again requires linear_steps`.
+
+**Admission** (ruling A5; `contained_task_linear_invalid`, `reason=<reason>`, with `operation=<id>`
+when one operation is at fault), in this order:
+
+| Rule | `reason` |
+|---|---|
+| `first` and `last` name operations of the task, `first` not after `last` | `again_bounds` |
+| P, `first`'s resolved `from`, is no `any` and not the target page (operation `first`) | `again_page` |
+| `last`'s resolved destination is not P (operation `last`) | `again_last` |
+| the block holds no application step, no list reading and no select step that declares `on_empty` | `again_member` |
+| no step of the block is optional, and neither is the step right after `last` (this version) | `again_optional` |
+| a step of the block that leaves P declares no retry (`retryable`, `max_attempts`, `retry_interval_ms`): P passing after its press has one meaning | `again_retry` |
+| a step of the block that leaves another page declares no `page` transition (its wait would await the intermediate page alone and miss P) | `again_transition` |
+| nor does it name P among its confirmation's loading pages (`expect_after.loading.add`) | `again_loading` |
+| no resource adjustment names a step of the block but `last`: a round that does not take spends nothing only where no step before `last` commits anything | `again_spend` |
+| the task declares no `loop` beside it (this version) | `again_loop` |
+| the operations' count plus (`at_most` − 1) times the block's length at most 1000, as a loop's step bound | `again_rounds` |
+| `settle_ms` at most 60000 (the declaration gate refuses more first) | `again_settle` |
+
+A package with `again` is no prerequisite, return-home, entry recovery or startup package, and no
+recognition package (the incompatibility word `linear_again`; for a reader the `reader_problem`
+`linear_again`). Its most executed steps are the operations' count plus the block's length again for
+every round after the first.
+
+**A round that did not take** (ruling A2). A round starts where the cursor reaches `first`.
+
+- A step of the block that leaves another page awaits P as one more candidate of its arrival, after
+  its own candidates, judged as its arrival is (on its consensus frames where the package declares
+  consensus): P passing ends the round.
+- A step of the block that leaves P (the screen is on P anyway once it pressed) awaits its own
+  candidates alone. Where they do not pass, one again decision follows at once in the place of the
+  closing decision: it waits `step_timeout_ms` for its gate (its candidates, or its intermediate
+  page where that was not seen) first and P after it, as a retry decision waits for its gate and its
+  own page. P passing ends the round; a gate passing goes on as after a late gate; neither passing
+  goes on to the closing decision and its end, as after a retry decision that saw neither page. A
+  press step on P has P for its own page and makes none.
+- Once `last`'s destination passed the round took; the run goes on, and no step after it awaits
+  P.
+
+**After a round that did not take** (ruling A3). The step that saw P is counted and finishes on P;
+the frame P passed on is handed to recognition as an arrival's frame is, and confirms no resource
+adjustment. With rounds left, the run writes one row of its task diagnostic stream (phase `again`,
+the recognition error row without a target, on that frame; no ledger record):
+`contained_task_again_round_not_taken`, info, class `none`, with `pack_operation_id` (the step after
+which P passed), `page_id` (P), `count` (the round's number, from 1) and `limit_count` (`at_most`).
+It then waits `settle_ms` (as a retry's interval is waited, the task's deadline included), takes a
+fresh frame on which only P is evaluated (P not passing there ends the run with
+`contained_task_page_unknown`, as a step gap's fresh frame does) and goes on at `first`, whose guard
+judges that frame. The rounds are `at_most` for every run, a policy dispatch's too: a loop's rounds
+in effect do not apply.
+
+**No round took** (ruling A4). When round `at_most` does not take either, the run fails with
+`contained_task_again_rounds_exhausted` (warning, class `none`), detail `operation=<id>`, values
+`pack_operation_id`, `page_id`, `count` and `limit_count` (`at_most` both). It is a failure, not an
+ending: nothing changed on the screen, so the readings stand as they were and none is published.
+Its class starts no recovery ladder; it does not accumulate toward a pause, is paced as every
+failure that repeats and is never rerun at once ([policy-suspension.md](policy-suspension.md),
+"Which failures accumulate", "Immediate rerun (R22)").
+
+**What the records show.** Each step of each round is dispatched as any step is, with its own
+`step_index`; `executed_steps` counts every one. A step of the block that leaves another page and
+fails awaited P too, so the detail of its `page_confirmation_failed` ends with `awaited=`, P last.
+A task without `again` is admitted, run and recorded byte for byte as before; one with it needs
+`package` revision 45 ([component-interfaces.md](component-interfaces.md)), since every Runtime
+before it refuses the member at its declaration gate.
+
 ## The maximum
 
 Workflow #506 S4 (since 0.12.108, [v012-register.md](v012-register.md) §1.572; the coordinator's
@@ -1910,6 +2013,8 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #506 S1: a round's `continue` that its frame did not decide ("A bounded loop", "A round") | `contained_task_loop_condition_unresolved` (class `none`), detail `operation=<first>`, values `pack_operation_id`, `page_id`, `count`, `limit_count`, `rounds_source` and, where known, `failure_code`, before the round's first input | none |
 | Workflow #506 S4 (since 0.12.108): a press of a dialog's maximum in a run whose rounds' source is neither `unbounded` nor `requested` ("The maximum") | `contained_task_spend_unbounded_refused` (class `declaration_error`), detail `operation=<step>`, values `pack_operation_id` (the package's first such step) and `rounds_source` (the source found), after the run's start is recorded and before any capture, input or effect intent | none |
 | Workflow #506 S4: a policy dispatch's `run_cap` or `spend_bounded` held in the snapshot and unreadable, in a package with a press of the maximum ("The maximum") | `contained_task_designated_effect_cap_unresolved`, `pack_operation_id` the step that presses the maximum, at the same place | none |
+| LINEAR-AGAIN (since 0.12.154): every round of `again`'s block came back to the block's page ("Going again") | `contained_task_again_rounds_exhausted` (warning, class `none`), detail `operation=<id>`, values `pack_operation_id` (the step after which the page passed in the last round), `page_id`, `count` and `limit_count` (`at_most` both) | none |
+| LINEAR-AGAIN: the fresh frame taken after a round that did not take shows no block's page ("Going again") | `contained_task_page_unknown`, before the block's first step | none |
 | The adb command of an application effect fails | `application_backend_operation_failed` | none |
 | A guard refusal | `contained_task_guard_refused`, its outcome naming `page_id` (the page of the frame the guard judged on) and `artifact_id` (that frame, the run's `GuardRejection` pin) on the terminal and the receipt (#411 A30), and (Workflow #469 K2) why, `guard_problem` `page_mismatch` or `target_not_passed` with the target's reason as `failure_code` (above) | none |
 | A select step's attempt fails (Workflow #463 K1, "Select steps") | the select step's codes ([selection-graph.md](selection-graph.md), "Execution", "Record per path"), with their own ladder classes | as there |

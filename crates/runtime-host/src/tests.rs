@@ -1068,6 +1068,10 @@ mod gate_503_factr;
 // #506 S1 (0.12.106; register §1.564): a linear package's loop buys round after round through the
 // host, each round confirmed and read, and its end is a row of the run's diagnostic.
 mod gate_506_loop;
+// LINEAR-AGAIN: a scheduled run whose block of `again` never takes fails with its own code, starts
+// no ladder, never pauses its pair, is never rerun at once and is paced as every failure that
+// repeats; each round that did not take is a row of the run's diagnostic.
+mod gate_linear_again;
 // #506 S5 fix round 1 (0.12.108; register §1.571): a run writes a reading mark's check as a
 // target row of the post-admission phase and publishes the number the check stands for.
 mod gate_506_s5;

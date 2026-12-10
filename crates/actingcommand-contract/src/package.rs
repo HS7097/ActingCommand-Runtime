@@ -270,6 +270,9 @@ crate::outcome_vocabulary! {
         /// Workflow #506 S1 (since 0.12.106): the bound package's step plan declares a `loop`,
         /// whose rounds a reader's run has no use for.
         LinearLoop => "linear_loop",
+        /// LINEAR-AGAIN: the bound package's step plan declares `again`, whose rounds a reader's
+        /// run has no use for either.
+        LinearAgain => "linear_again",
     }
 }
 

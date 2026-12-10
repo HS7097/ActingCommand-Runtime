@@ -4514,6 +4514,54 @@
       "description": "Workflow #506 S4: the result: a run of a linear_steps package whose press step presses a dialog's maximum (presses {\"maximum\": true}; pack_operation_id, the package's first such step) ended after its start was recorded and before any capture, input or effect intent, nothing of the package run, the steps before the press included; the operation: the run's judgement of what it was told of the bound of its spending, the rounds' source of a loop (rounds_source, the source found), which lets the maximum be pressed only where it is unbounded (a policy dispatch told spend_bounded false) or requested (a run without a dispatch: the Lab's run start, a standard pack's trial). It is run_cap for a dispatch told run_cap, and one_run for one told spend_bounded true or neither (a task that does not opt in to the schedule values of its dispatch is never told spend_bounded). The Runtime asks it before anything touches the device, before a handset's start gate and before an entry gate's first capture; the kernel asks it again before its own first capture. No record of the run calls an effect indeterminate. A scheduled run that ends with this code is rerun only: it does not accumulate toward a pause and starts no recovery ladder (contracts/policy-suspension.md, \"Which failures accumulate\"), so the task is dispatched and refused again, paced as every failure that repeats, until the package or its rule changes; only a task whose own failure policy pauses at a first failure (a task marked sensitive) is paused, as for any failure.",
       "common_causes": "A package that presses a dialog's maximum is scheduled by a rule that does not opt in to the schedule values of its dispatch (dispatch_parameters), or something the evaluation knows bounds what the task may spend (a reserve, a valued pool's lines, a goal, a spend line): the maximum would spend through that bound. actinglab standard-pack check warns of the first case (standard_pack_rule_maximum_not_opted_in).",
       "handling": "Where nothing should bound the spending, let the rule opt in (dispatch_parameters true) and remove what bounds it; where something does, record the quantity as presses that read run_cap (\"Pressing on one page\" in contracts/linear-steps.md) instead of the maximum. A person may still run the package directly, which presses the maximum."
+    },
+    "contained_task_again_round_not_taken": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "limit_count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.154",
+      "description": "LINEAR-AGAIN: the result: a round of a linear_steps task's again block did not take, the screen being back on the block's page (page_id, the page its first step leaves) after the step pack_operation_id, round count of limit_count (the block's at_most); the operation: the run waits the block's settle_ms, takes a fresh frame of that page and goes through the block again from its first step, whose guard judges that frame. The round confirmed no resource adjustment. Written as a recognition error row of the task diagnostic, phase again, without a target, on the frame the page passed on; no ledger record.",
+      "common_causes": "The step's tap was swallowed on the block's page, or the game sent the screen back to that page after a later step of the block (an entry that expired since the list was drawn).",
+      "handling": "Nothing for one occurrence: the block goes again by itself. Rows on most runs mean the block's first step needs something before it (a refresh of the page) or a longer settle_ms."
+    },
+    "contained_task_again_rounds_exhausted": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "limit_count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.154",
+      "description": "LINEAR-AGAIN: the result: every round of a linear_steps task's again block came back to the block's page (page_id), the last after the step pack_operation_id, count rounds of limit_count (the block's at_most), so the run failed there; nothing the block does took effect, so nothing was spent; the operation: the failure starts no recovery ladder (class none) and does not accumulate toward a pause; a scheduled run that ends with it is paced as every failure that repeats and is never rerun at once (contracts/policy-suspension.md, \"Immediate rerun (R22)\"), its pair dispatched again by its own trigger and cooldown.",
+      "common_causes": "The entry the block opens is not available for now (every round's tap swallowed, or every round sent back to the list).",
+      "handling": "Nothing for an occasional run: the next one tries again. A pair that keeps ending so waits longer between its runs, as the pacing of failures says, and is set aside for its window when other runs succeed on its instance meanwhile; read the rows of its rounds (phase again) to see after which step the page came back."
     }
   },
   "locations": {

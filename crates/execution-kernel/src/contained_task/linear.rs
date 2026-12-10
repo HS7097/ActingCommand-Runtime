@@ -131,6 +131,17 @@
 //! run ends before its first capture with `contained_task_spend_unbounded_refused`
 //! ([`PreparedContainedTask::refuse_maximum_press`]). A task without the form is admitted and
 //! run as before.
+//!
+//! LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"; [`super::linear_again`]): a task may
+//! declare `again`, a block of its plan from `first` to `last` whose round did not take when the
+//! screen is back on the block's page P, `first`'s page. A step of the block that leaves another
+//! page awaits P after its own candidates ([`LinearCandidates`], `AgainWatch::Arrival`); one that
+//! leaves P makes one again decision after a missed arrival, its gate first and P after it, in the
+//! place of the retry decision it does not declare (`AgainWatch::Decision`). A round that did not
+//! take ends its step on P ([`LinearStepEnd::Again`]), and the run goes through the block again
+//! from `first` on a fresh frame, at most `at_most` rounds
+//! ([`PreparedContainedTask::linear_go_again`]).
+//! A task without `again` is admitted, run and recorded as before.
 
 use super::designated_effects::CapFacts;
 use super::loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame, LoadingLimit};
@@ -170,6 +181,8 @@ mod gate_469_k1;
 // Workflow #506 S1: a bounded loop of the step plan, each round decided on its own frame.
 // Workflow #506 S2: and the selects of its body by the round's own readings.
 use super::linear_loop::{LinearLoop, RoundGate, RoundReadings, RoundReads, RoundStep, loop_end};
+// LINEAR-AGAIN: a block of the step plan gone through again when its round did not take.
+use super::linear_again::{LinearAgain, again_values, rounds_exhausted};
 
 /// The control `execution_mode` of a linear task.
 pub(super) const LINEAR_STEPS: &str = "linear_steps";
@@ -280,6 +293,8 @@ pub(super) struct LinearPlan {
     endings: Vec<String>,
     /// Workflow #506 S1: the plan's admitted loop; `None` for a task without one.
     linear_loop: Option<LinearLoop>,
+    /// LINEAR-AGAIN: the plan's admitted `again`; `None` for a task without one.
+    again: Option<LinearAgain>,
 }
 
 /// One operation of the path: its own page, the next step's page, its effect and its
@@ -301,6 +316,19 @@ pub(super) struct LinearStep {
     /// Workflow #477 LR-1: how often a press step presses on its page; `None` for every other
     /// step.
     pub(super) presses: Option<LinearPresses>,
+}
+
+impl LinearStep {
+    /// LINEAR-AGAIN: whether the step declares an intermediate page (a `page` transition), which
+    /// `again`'s admission reads.
+    pub(super) fn declares_page_transition(&self) -> bool {
+        matches!(self.transition, Some(LinearTransition::Page { .. }))
+    }
+
+    /// LINEAR-AGAIN: whether the step's confirmation adds `page` as a loading page.
+    pub(super) fn adds_loading_page(&self, page: &str) -> bool {
+        self.loading_added.iter().any(|added| added == page)
+    }
 }
 
 /// Workflow #477 LR-1: an admitted press step's count: a constant, or the value read under
@@ -385,9 +413,42 @@ struct LinearCandidates<'p> {
     /// one page, or the endings and the target page of a last operation outside a run, is awaited
     /// by one `linear_wait`, its first passing page winning.
     run_set: bool,
+    /// LINEAR-AGAIN: how a step of the block of the plan's `again` watches for the block's page.
+    again: AgainWatch<'p>,
+}
+
+/// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"; ruling A2): how a step's arrival
+/// watches for the page of the block of the plan's `again`, P.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AgainWatch<'p> {
+    /// The step is no step of the block (or a press step on P, or one that arrives on P itself):
+    /// nothing is watched.
+    None,
+    /// A step of the block that leaves another page: P is its last candidate, after its own, and
+    /// passing it ends the round.
+    Arrival(&'p str),
+    /// A step of the block that leaves P: where its own candidates do not pass, one again
+    /// decision awaits its gate first and P after it.
+    Decision,
 }
 
 impl LinearCandidates<'_> {
+    /// LINEAR-AGAIN: whether `page`, a candidate that passed, is the block's page watched after
+    /// the step's own candidates, so that the round did not take.
+    fn again_arrived(&self, page: &str) -> bool {
+        matches!(self.again, AgainWatch::Arrival(watched) if watched == page)
+    }
+
+    /// LINEAR-AGAIN: whether a missed arrival of the step is followed by the again decision.
+    fn again_decision(&self) -> bool {
+        self.again == AgainWatch::Decision
+    }
+
+    /// LINEAR-AGAIN: how many of the candidates are the step's own, the block's page left out.
+    fn own_count(&self) -> usize {
+        self.pages.len() - usize::from(matches!(self.again, AgainWatch::Arrival(_)))
+    }
+
     /// Whether `page` is the skip target of candidates that still watch for an optional page.
     fn settles_on(&self, page: &str) -> bool {
         self.pages.len() > 1 && !self.settle.is_zero() && self.pages.last() == Some(&page)
@@ -486,6 +547,22 @@ impl LinearPlan {
                     operation_id,
                 )?;
             }
+            // LINEAR-AGAIN: the again decision of a step of the block that leaves the block's
+            // page awaits, within the step timeout, its gate (its candidates, or its intermediate
+            // page) and that page, as a retry decision awaits its gate and its own page.
+            if let (LinearFrom::Page(own), true) = (&step.from, candidates.again_decision()) {
+                let mut again_pages = candidates.pages.clone();
+                if let Some(LinearTransition::Page { page: passed, .. }) = &step.transition {
+                    again_pages.push(passed.as_str());
+                }
+                again_pages.push(own.as_str());
+                check(
+                    &again_pages,
+                    control.step_timeout().milliseconds,
+                    "again",
+                    operation_id,
+                )?;
+            }
             if let LinearFrom::Page(page) = &step.from
                 && matches!(step.effect, LinearEffect::Click)
                 && operation
@@ -532,12 +609,17 @@ impl LinearPlan {
     /// segmented and always runs whole. Workflow #477 LR-1: a press step on the entry page does not
     /// leave it, so it ends no segment: its presses belong to the segment of the steps after it, and
     /// after the path's last return it is in none and always runs. Workflow #506 S1: a path with a
-    /// loop is not segmented either; its cursor goes back to the loop's first operation.
+    /// loop is not segmented either; its cursor goes back to the loop's first operation; nor
+    /// (LINEAR-AGAIN) one with `again`, whose cursor goes back to its block's first operation.
     fn reading_segments(&self) -> Vec<std::ops::Range<usize>> {
         let Some(LinearFrom::Page(entry)) = self.steps.first().map(|step| &step.from) else {
             return Vec::new();
         };
-        if !self.runs.is_empty() || self.target != *entry || self.linear_loop.is_some() {
+        if !self.runs.is_empty()
+            || self.target != *entry
+            || self.linear_loop.is_some()
+            || self.again.is_some()
+        {
             return Vec::new();
         }
         let mut segments = Vec::new();
@@ -578,6 +660,9 @@ impl LinearPlan {
 
     /// The candidates of operation `index` once the members `handled` of its run have run.
     /// Workflow #463 K2: where the target page ends the path, the ending pages before it.
+    /// LINEAR-AGAIN: a step of the block of `again` that leaves another page awaits the block's
+    /// page last ([`Self::again_watch`]); `again`'s admission keeps every run of optional
+    /// operations out of the block and away from `last`, so no step of a run watches it.
     fn candidates(&self, index: usize, handled: &BTreeSet<usize>) -> LinearCandidates<'_> {
         let step = &self.steps[index];
         let endings = self.endings.iter().map(String::as_str);
@@ -587,10 +672,15 @@ impl LinearPlan {
                 pages.extend(endings);
             }
             pages.push(step.to.as_str());
+            let again = self.again_watch(index);
+            if let AgainWatch::Arrival(page) = again {
+                pages.push(page);
+            }
             return LinearCandidates {
                 pages,
                 settle: Duration::ZERO,
                 run_set: false,
+                again,
             };
         };
         let mut pages = Vec::with_capacity(run.members.len() + self.endings.len() + 1);
@@ -614,12 +704,36 @@ impl LinearPlan {
             pages,
             settle,
             run_set,
+            again: AgainWatch::None,
         }
     }
 
     /// Workflow #463 K2: whether `page`, a candidate that passed, is an ending page.
     fn is_ending(&self, page: &str) -> bool {
         self.endings.iter().any(|ending| ending == page)
+    }
+
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"; ruling A2): how operation
+    /// `index` watches for the page of the block of `again`: not at all outside the block; a step
+    /// of it that leaves that page makes the again decision after a missed arrival (a press step,
+    /// whose own page is that page, none); any other step of it awaits that page after its own
+    /// candidates, unless it arrives there itself.
+    fn again_watch(&self, index: usize) -> AgainWatch<'_> {
+        let Some(again) = self.again.as_ref().filter(|again| again.holds(index)) else {
+            return AgainWatch::None;
+        };
+        let step = &self.steps[index];
+        match &step.from {
+            LinearFrom::Page(from) if *from == again.page => {
+                if step.presses.is_none() {
+                    AgainWatch::Decision
+                } else {
+                    AgainWatch::None
+                }
+            }
+            _ if step.to == again.page => AgainWatch::None,
+            _ => AgainWatch::Arrival(again.page.as_str()),
+        }
     }
 }
 
@@ -667,6 +781,9 @@ enum LinearStepEnd {
     /// on this frame and does not hold: no input was made, the step finished on its page, and the
     /// loop ends here.
     NotMet(Box<PageObservation>),
+    /// LINEAR-AGAIN: a step of the block of `again` finished on the block's page, which passed on
+    /// this frame: the round did not take.
+    Again(Box<PageObservation>),
 }
 
 /// How the decision of a step's input ended (Workflow #506 S1).
@@ -1513,6 +1630,23 @@ impl TaskProgram {
                 invalid,
             )?),
         };
+        // LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"; ruling A5): `again`, once every
+        // step and its runs of optional operations are admitted and after the loop, before the
+        // rules that read the whole plan; its refusals are this admission's own, built by
+        // `invalid`.
+        let again = match &self.again {
+            None => None,
+            Some(declared) => Some(declared.admit(
+                &self.operations,
+                (steps.as_slice(), runs.as_slice()),
+                (
+                    self.resource_adjustments.as_deref().unwrap_or_default(),
+                    self.linear_loop.is_some(),
+                ),
+                &target,
+                invalid,
+            )?),
+        };
         // Workflow #463 K2: the endings are added once the scheduling outcome is checked below, so
         // the loading pages are held to the candidates they held before.
         let mut plan = LinearPlan {
@@ -1521,6 +1655,7 @@ impl TaskProgram {
             runs,
             endings: Vec::new(),
             linear_loop,
+            again,
         };
         // Workflow #407 LOAD-4b (register §1.265): nor any other page the step's waits await, an
         // optional page of its run (Workflow #339) or the run's skip target, in the largest
@@ -1669,7 +1804,9 @@ impl TaskProgram {
                     Some(&self.operations[index]),
                 ));
             }
-            if plan.candidates(index, &none_handled).pages.len() != 1 {
+            // LINEAR-AGAIN: a step of `again`'s block may await the block's page beside its
+            // destination; passing there, it reads no identity (`run_linear_step`).
+            if plan.candidates(index, &none_handled).own_count() != 1 {
                 return Err(invalid(
                     "expect_identity_ending",
                     Some(&self.operations[index]),
@@ -1942,6 +2079,9 @@ impl PreparedContainedTask {
         // Workflow #506 S2: the round's readings of a loop that declares `reads`, in the run's
         // memory only: none when a round starts, judged by the select that opens it.
         let mut round_readings: Option<RoundReadings> = None;
+        // LINEAR-AGAIN: the rounds of `again`'s block that did not take so far, in the run's memory
+        // only.
+        let mut rounds_not_taken = 0_u32;
         loop {
             if let Some(after) = unread_segments.get(&current) {
                 if *after >= plan.steps.len() {
@@ -2030,6 +2170,16 @@ impl PreparedContainedTask {
                     RoundStep { gate: round, reads },
                 )?,
             };
+            // LINEAR-AGAIN (ruling A2): a step of `again`'s block that leaves another page arrived
+            // on the block's page, which it awaits after its own candidates: the round did not take.
+            let ended = match ended {
+                LinearStepEnd::Reached(reached)
+                    if candidates.again_arrived(&reached.page_label) =>
+                {
+                    LinearStepEnd::Again(reached)
+                }
+                ended => ended,
+            };
             let reached = match ended {
                 LinearStepEnd::Reached(reached) => *reached,
                 // Workflow #463 K1 (`contracts/linear-steps.md`, "Select steps"): the run ends
@@ -2067,6 +2217,33 @@ impl PreparedContainedTask {
                         .map_err(ContainedTaskRunError::Boundary)?;
                     observation = Some(*frame);
                     current = body.last + 1;
+                    continue;
+                }
+                // LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"; rulings A3 and A4): the
+                // round did not take. The step is counted and finished on the block's page; the
+                // frame that page passed on goes to recognition as an arrival's does, and confirms
+                // no adjustment. With rounds left the run goes through the block again from its
+                // first operation on a fresh frame; with none it ends there.
+                LinearStepEnd::Again(frame) => {
+                    let again = plan.again.as_ref().ok_or_else(state_invalid)?;
+                    dispatched = dispatched.checked_add(1).ok_or_else(state_invalid)?;
+                    rounds_not_taken = rounds_not_taken.checked_add(1).ok_or_else(state_invalid)?;
+                    self.hand_off_reading_frame(
+                        runtime,
+                        ocr_collector,
+                        &frame.page_label,
+                        &frame.scene,
+                        frame.captured_at,
+                        RememberedOcrObservations::default(),
+                        run.timing.pace(),
+                    )?;
+                    observation = Some(self.linear_go_again(
+                        runtime,
+                        run,
+                        (again, rounds_not_taken),
+                        (operation, &*frame),
+                    )?);
+                    current = again.first;
                     continue;
                 }
             };
@@ -2391,14 +2568,17 @@ impl PreparedContainedTask {
                     // LINEAR-IDENTITY (`contracts/linear-steps.md`, "Select steps"): a select
                     // step's own `expect_identity` reads its destination page once its arrival
                     // passed and before the step finishes; a mismatch ends the run there.
+                    // LINEAR-AGAIN: not where the block's page passed, the round not taken.
                     let reached = match step.effect {
-                        LinearEffect::Select => self.linear_expect_identity(
-                            runtime,
-                            run,
-                            (step_index, operation, step),
-                            reached,
-                            chosen.take(),
-                        )?,
+                        LinearEffect::Select if !candidates.again_arrived(&reached.page_label) => {
+                            self.linear_expect_identity(
+                                runtime,
+                                run,
+                                (step_index, operation, step),
+                                reached,
+                                chosen.take(),
+                            )?
+                        }
                         _ => reached,
                     };
                     Self::linear_step_finished(
@@ -2419,11 +2599,19 @@ impl PreparedContainedTask {
                     application_unconfirmed(operation, step, action, miss, &awaited).into(),
                 );
             }
+            // LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"; ruling A2): a step of
+            // `again`'s block that leaves the block's page declares no retry (admission holds it),
+            // and its missed arrival, whatever its kind, is followed by the again decision below in
+            // the place of the closing decision: the decision's gate first, then the block's page,
+            // which is the step's own page; that page passing ends the round. The closing decision
+            // is made only where the again decision saw neither.
+            let again = candidates.again_decision();
             // Workflow #339 §3.5: a seen skip target shows the input took effect; another input
             // would not help, as after a seen intermediate page.
-            if miss.kind == LinearMissKind::AfterIntermediate
-                || miss.skip_target_seen
-                || attempt >= max_attempts
+            if !again
+                && (miss.kind == LinearMissKind::AfterIntermediate
+                    || miss.skip_target_seen
+                    || attempt >= max_attempts)
             {
                 // Workflow #463 U1 (fix round 2, rule 4): the closing decision classifies the end
                 // first ([`Self::linear_attempt_failed`]).
@@ -2447,10 +2635,19 @@ impl PreparedContainedTask {
                 })
                 .into());
             };
-            self.linear_retry_delay(runtime, run, retry_interval)?;
+            // LINEAR-AGAIN: the again decision observes at once, as the closing decision does; it
+            // has no declared interval to wait.
+            if !again {
+                self.linear_retry_delay(runtime, run, retry_interval)?;
+            }
             let decision_started = budget_now(runtime, pace);
-            let mut decision_pages = match &step.transition {
-                Some(LinearTransition::Page { page, .. }) => vec![page.as_str()],
+            // A retry decision follows a missed intermediate page alone where the step declares
+            // one (a seen one ends the attempt above); LINEAR-AGAIN: the again decision after a
+            // seen one awaits the step's candidates.
+            let mut decision_pages = match (&step.transition, miss.kind) {
+                (Some(LinearTransition::Page { page, .. }), LinearMissKind::Intermediate) => {
+                    vec![page.as_str()]
+                }
                 _ => candidates.pages.clone(),
             };
             decision_pages.push(own_page.as_str());
@@ -2468,15 +2665,19 @@ impl PreparedContainedTask {
             match decided {
                 Ok(frame) if frame.page_label != *own_page => {
                     // The input took effect late: this attempt goes on, without another input.
+                    // LINEAR-AGAIN: an again decision's gate may be a candidate after a seen
+                    // intermediate page, which is the arrival itself.
                     let continued = match &step.transition {
-                        Some(LinearTransition::Page { .. }) => self.linear_arrival(
-                            runtime,
-                            (run, &mut loading),
-                            candidates,
-                            arrival.budget,
-                            arrival.interval,
-                            LinearMissKind::AfterIntermediate,
-                        )?,
+                        Some(LinearTransition::Page { page, .. }) if frame.page_label == *page => {
+                            self.linear_arrival(
+                                runtime,
+                                (run, &mut loading),
+                                candidates,
+                                arrival.budget,
+                                arrival.interval,
+                                LinearMissKind::AfterIntermediate,
+                            )?
+                        }
                         // Workflow #339: the skip target is watched from this frame on.
                         _ if candidates.settles_on(&frame.page_label) => {
                             let seen = if frame.sampling.is_some() {
@@ -2552,6 +2753,11 @@ impl PreparedContainedTask {
                 Ok(frame) => {
                     // This step's own page: the input was swallowed; input again on this frame.
                     Self::linear_step_finished(runtime, step_index, operation, &frame.page_label)?;
+                    // LINEAR-AGAIN: for a step of `again`'s block, the block's page: the round
+                    // did not take, and the run goes through the block again.
+                    if again {
+                        return Ok(LinearStepEnd::Again(Box::new(frame)));
+                    }
                     attempt += 1;
                     observation = Some(frame);
                 }
@@ -2579,7 +2785,14 @@ impl PreparedContainedTask {
                                 operation,
                                 UNRECOGNIZED_PAGE,
                             )?;
-                            (elapsed, LinearClosing { problem, pages })
+                            // LINEAR-AGAIN: an again decision after a seen intermediate page saw
+                            // another page since the input (Workflow #469 K1 fix round 2); a
+                            // retry decision never comes after one.
+                            let seen = miss.kind == LinearMissKind::AfterIntermediate;
+                            (
+                                elapsed,
+                                LinearClosing { problem, pages }.with_page_seen_since_input(seen),
+                            )
                         }
                         // Workflow #469 K1: with no closing decision, what the program knows of
                         // the screen here is that this decision saw neither page, whichever
@@ -2610,7 +2823,7 @@ impl PreparedContainedTask {
                     return Err(closing_end(
                         operation,
                         step,
-                        (attempt, false),
+                        (attempt, miss.kind == LinearMissKind::AfterIntermediate),
                         (candidates.awaited(false).as_str(), run.unrecorded_end),
                         closing,
                         (elapsed, run.step_timeout),
@@ -2620,6 +2833,44 @@ impl PreparedContainedTask {
                 }
             }
         }
+    }
+
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"; rulings A3 and A4): round `round`
+    /// (from 1) of `again`'s block did not take: after `operation`, the block's page passed on
+    /// `frame`. Where `round` is `at_most`, every round did, and the run ends with
+    /// `contained_task_again_rounds_exhausted`. Otherwise the run writes the round's row of its
+    /// diagnostics (`contained_task_again_round_not_taken`, [`again_values`]), waits `settle_ms`
+    /// as a retry's interval is waited (none for 0), and takes a fresh frame of the block's page,
+    /// on which only that page is evaluated and must pass (else `contained_task_page_unknown`, as
+    /// a step gap's fresh frame): the frame the block's first operation decides on, its guard
+    /// judged on it.
+    fn linear_go_again<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        run: LinearRun,
+        (again, round): (&LinearAgain, u32),
+        (operation, frame): (&TaskOperation, &PageObservation),
+    ) -> Result<PageObservation, ContainedTaskRunError<R::Error>> {
+        if round >= again.at_most {
+            return Err(rounds_exhausted(operation, &frame.page_label, again.at_most).into());
+        }
+        runtime
+            .record_again_round(again_values(
+                ExecutionKernelCode::ContainedTaskAgainRoundNotTaken.code(),
+                operation,
+                &frame.page_label,
+                round,
+                again.at_most,
+            ))
+            .map_err(ContainedTaskRunError::Boundary)?;
+        if !again.settle.is_zero() {
+            self.linear_retry_delay(runtime, run, again.settle)?;
+        }
+        let mut retries =
+            SampleRetries::new(run.pacing, ExecutionKernelLocation::ObservationBeforeInput);
+        let (fresh, _) =
+            self.linear_observe_before_input(runtime, run, &again.page, &mut retries)?;
+        Ok(fresh)
     }
 
     /// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"; the coordinator's
