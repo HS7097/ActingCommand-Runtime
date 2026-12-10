@@ -2087,13 +2087,14 @@ impl RuntimeContainedTask<'_> {
 
     /// MAINT-HOLD (beside #479 PERSON's [`Self::end_by_person_required`]): the failure that ends
     /// the run a page of a game closed for maintenance (`page`) ended. First the instance's
-    /// `health.application.maintenance` one higher (H3), then the instance's application stopped
-    /// on the run's own key (H4), then `contained_task_maintenance` with `page_id` (warning, ladder
-    /// class `planned_stop`; H2). `handler_failure`, the page's handler's own failure short of
-    /// fatal, and the stop's own failure short of fatal ride along as `related` links: a stop that
-    /// failed changes nothing of the run's end, the next run that meets the page stops it again. A
-    /// refusal of the store fails the run with the refusal (Fail Loud); a fatal failure of the write
-    /// or of the stop poisons it.
+    /// `health.application.maintenance` one higher (H3), then the application of an instance that
+    /// declares a startup package stopped on the run's own key (H4; fix round 1: one that declares
+    /// none keeps it), then `contained_task_maintenance` with `page_id` (warning, ladder class
+    /// `planned_stop`; H2). `handler_failure`, the page's handler's own failure short of fatal, and
+    /// the stop's own failure short of fatal, at any of its steps, ride along as `related` links: a
+    /// stop that failed changes nothing of the run's end, the next run that meets the page stops it
+    /// again. A refusal of the store fails the run with the refusal (Fail Loud); a fatal failure of
+    /// the write or of the stop poisons it, and only a fatal one.
     fn end_by_maintenance(
         &self,
         page: &str,
@@ -2113,13 +2114,18 @@ impl RuntimeContainedTask<'_> {
             self.token,
             self.connection_id,
             self.instance_alias,
+            self.links(),
         ) {
             Ok(stop_failure) => stop_failure,
-            Err(error) => {
+            Err(error) if error.is_fatal() => {
                 return ContainedTaskRunError::Boundary(RequestFailure::poison_without_terminal(
-                    error.into_fatal(),
+                    error,
                 ));
             }
+            // Fix round 1: a failure short of fatal is the stop's failure all the same (one its
+            // own record could not take, say): linked, and the run ends with its code. A single
+            // instance's trouble never stops the Runtime.
+            Err(error) => Some(error),
         };
         interrupt_failure(
             RuntimeHostError::request(

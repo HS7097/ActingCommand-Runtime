@@ -1109,9 +1109,10 @@ bound (`crates/runtime-host/src/fact_store.rs`), contract constants, not setting
 | list readings | `inventory.list.<name>` | *L_i*: the distinct list keys of the packages bound to the instance, a list reading's or a field list's, one each whatever its rows ("List reading facts" above) | #428 S168-4, #450 FL-1 |
 | a client's own keys | any key a client publishes under the instance | *C_i* | — |
 
-The fixed rows of an instance bound to a device come to 16 (3 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 1 +
-4; Workflow #455 RR2 added the goal records' 1); *O_i* + *R_i* + *F_i* + *L_i* + *C_i* may take the
-other 208.
+The fixed rows of an instance bound to a device come to 18 at most (3 + 1 + 1 + 1 + 1 + 2 + 1 + 1 +
+1 + 1 + 1 + 4; Workflow #455 RR2 added the goal records' 1, #479 PERSON the person required's 1 and
+MAINT-HOLD the maintenance count's 1); *O_i* + *R_i* + *F_i* + *L_i* + *C_i* may take the other
+206.
 
 **A server's or a game's facts** (server *s* or game *g*, each against 16):
 

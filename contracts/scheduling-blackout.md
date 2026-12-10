@@ -319,12 +319,15 @@ of the instance; such a candidate's reason names the time, its decision none); t
 deferral names the code as its `gate_code`. The time is computed from the fact at each
 evaluation, so a restart keeps it and a changed interval takes effect at once; nothing else ends
 it, and nothing acts when it ends: the next candidate dispatched starts the game cold (the
-instance's application was stopped at the page) and is the try. Other instances, the other members
-of its device among them, are not held. The look ahead behind a hold lets a candidate through at
-that time; the idle plan counts a decision it holds due at that time, as one a blackout or a
-closed activity window holds back, so the idle check may act meanwhile and a wake comes at that
-time less the action's lead. For the clock-slot records it is a waiting gate; it is no held
-record's code (it ends by itself);
+instance's application was stopped at the page) and is the try. An instance that declares no
+startup package keeps its application at the page (nothing would start it again), so the candidate
+dispatched then sees what was left on screen and is the try all the same
+([package-reference.md](package-reference.md), `interrupts.json` `result`). Other instances, the
+other members of its device among them, are not held. The look ahead behind a hold lets a
+candidate through at that time; the idle plan counts a decision it holds due at that time, as one a
+blackout or a closed activity window holds back, so the idle check may act meanwhile and a wake
+comes at that time less the action's lead. For the clock-slot records it is a waiting gate; it is
+no held record's code (it ends by itself);
 
 **4a.** the instance waits for its game's client update (`application_update_pending`, values
 `instance_id` and `fact_key`; UPD-1, since 0.12.30, design `rd-1029/design-upd1.md` §4): its

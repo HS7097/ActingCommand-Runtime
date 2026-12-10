@@ -22,7 +22,8 @@
 //!   with the same reason ([`hold`]). The time is computed from the fact at each evaluation and
 //!   kept nowhere, so a restart keeps it and a changed interval takes effect at once. Nothing but
 //!   that time ends it: the candidate dispatched once it has passed meets the game cold (the
-//!   instance's application was stopped) and is the try.
+//!   application of an instance that declares a startup package was stopped) and is the try; on an
+//!   instance that declares none it meets what was left on screen.
 //!
 //! The Runtime names no game, application or page here.
 

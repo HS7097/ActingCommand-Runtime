@@ -1059,12 +1059,17 @@ data files beside its package directories, one directory per game below the conf
     handlers or without; a handler that fails short of fatal still ends the run so, as UPD-1's.
     The run ends with `contained_task_maintenance` (warning, ladder class `planned_stop`,
     `page_id`); first the instance fact `health.application.maintenance` is recorded one higher
-    ([instance-fact-store.md](instance-fact-store.md), "Maintenance facts") and the instance's
-    application is stopped, so the next run starts the game cold. Every task of the instance then
-    waits for a time that grows with the count ([scheduling-blackout.md](scheduling-blackout.md),
-    "Order of the deferrals"); the run dispatched after it is the next try. Write no handler that
-    presses the notice away: a notice left on screen, or pressed away, is not shown again by the
-    game, and the Runtime presses nothing either. Leave the page out of every startup, return-home
+    ([instance-fact-store.md](instance-fact-store.md), "Maintenance facts") and, on an instance
+    that declares a startup package, the application is stopped, so the next run starts the game
+    cold. Every task of the instance then waits for a time that grows with the count
+    ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"); the run
+    dispatched after it is the next try. An instance that declares no startup package keeps its
+    application, since nothing would start it again by itself: the run dispatched after the wait
+    sees what was left on screen, the notice included, and meets the page again; such an instance
+    comes back only through a handler of this entry that closes the notice, or a startup package
+    configured for it. Otherwise write no handler that presses the notice away: a notice left on
+    screen, or pressed away, is not shown again by the game, and the Runtime presses nothing either.
+    Leave the page out of every startup, return-home
     and ladder package, which would otherwise shadow it and "succeed" on it. A file that names the
     word joins `package` revision 44: a Runtime before 0.12.153 refuses the word (`malformed`).
 - **`navigation.json`** (Workflow #373 NAV-5, M-373 §3.5). `{schema_version, game, edges,
@@ -1357,7 +1362,8 @@ data files beside its package directories, one directory per game below the conf
   `"person_required"`, the instance's `health.application.person_required` recorded first, as
   UPD-1's, and so too when that entry's handler fails short of fatal; MAINT-HOLD: with
   `contained_task_maintenance` when its `result` is `"maintenance"`, the instance's
-  `health.application.maintenance` recorded one higher and its application stopped first); an
+  `health.application.maintenance` recorded one higher and its application stopped first where it
+  declares a startup package); an
   `interrupt_handled`
   record follows each handled page. A page whose
   entry names no handler (INT-1) is not handled: nothing is pressed, no layer runs and no

@@ -1233,8 +1233,8 @@ with `contained_task_maintenance` (a shared interrupt page whose entry declares 
 "maintenance"`) stops the ladder there in the same way, by its code: the rung is recorded `failed`
 with `recovery_ladder_interrupted` caused by that code, and the ladder ends `exhausted` at Warning,
 climbing no further, since no restart opens a game before its maintenance ends. The rung's run
-already stopped the instance's application and counted the instance's
-`health.application.maintenance` one higher. Unlike the two above, the instance's entry block, if
+already counted the instance's `health.application.maintenance` one higher and, where the instance
+declares a startup package, stopped its application. Unlike the two above, the instance's entry block, if
 one stands, ends there and its held recovery is dropped with its record, and the stretch stays open
 to later climbs: once the maintenance deferral's time has passed
 ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals") a candidate is

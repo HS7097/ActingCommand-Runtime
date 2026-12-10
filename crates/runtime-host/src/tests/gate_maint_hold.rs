@@ -5,9 +5,10 @@
 //! "Order of the deferrals"; `contracts/policy-suspension.md`, "A game closed for maintenance";
 //! `contracts/emulator-control.md`, "A game closed for maintenance"): a shared interrupt page whose
 //! entry says `result: maintenance` ends its run with `contained_task_maintenance`, counts the
-//! instance's `health.application.maintenance` one higher and stops its application; every task of
-//! the instance waits for `scheduling.unavailable_probe`'s interval for the count, and the run
-//! dispatched after it starts the game cold and is the try, which costs its task nothing.
+//! instance's `health.application.maintenance` one higher and stops its application (fix round 1:
+//! only where it declares a startup package); every task of the instance waits for
+//! `scheduling.unavailable_probe`'s interval for the count, and the run dispatched after it starts
+//! the game cold and is the try, which costs its task nothing.
 //!
 //! The fixture of each test, by its shape:
 //!
@@ -16,6 +17,8 @@
 //!   maintenance page with no handler, the catalog's one task due at every evaluation, a manual
 //!   Runtime clock. The fake's foreground is the instance's application unless the last command
 //!   the device took stopped it.
+//! - 10 (fix round 1): the same, its instance declaring no startup package (so its scheduled runs
+//!   take no switch).
 //! - 3: `gate_mapp2b`'s device group of several (A, B and D on one device), with B's fact counted.
 //! - 4: two instances alone on their devices capturing through the Nemu IPC, as
 //!   `gate_458_close_isolates`'s, so each closes its session at every lease end; a direct run.
@@ -336,7 +339,8 @@ fn direct_run(host: &RuntimeHost, alias: &str, path: &Path, connection: u64) -> 
     )
 }
 
-/// Tests 1 and 2: the policy instance alone on its device, its startup package `startup`.
+/// Tests 1, 2 and 10: the policy instance alone on its device, its startup package `startup` (test
+/// 10: none).
 struct Lone {
     host: RuntimeHost,
     state: Arc<FakeState>,
@@ -348,6 +352,12 @@ struct Lone {
 
 impl Lone {
     fn start(startup_package: &[u8]) -> Self {
+        Self::start_with(Some(startup_package))
+    }
+
+    /// The fixture, the instance declaring `startup_package` as its startup package when one is
+    /// given (written to `startup`), and none otherwise.
+    fn start_with(startup_package: Option<&[u8]>) -> Self {
         let temp = TempDir::new().expect("tempdir");
         let root = maintenance_root(temp.path());
         let package = home_to_away();
@@ -356,25 +366,28 @@ impl Lone {
         let request = ContainedTaskRequest::new(package_path.to_string_lossy().into_owned())
             .expect("the scheduled request");
         let startup = temp.path().join("startup.zip");
-        fs::write(&startup, startup_package).expect("write the startup package");
-        let startup_request = ContainedTaskRequest::new(startup.to_string_lossy().into_owned())
-            .expect("the startup package's request");
         let state = Arc::new(FakeState::default());
         state.physical_task_geometry.store(true, Ordering::Release);
         front_unless_stopped(&state);
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+        let mut host_config = config(&temp)
+            .with_runtime_clock(clock.clone())
+            .with_procedure_manifest(procedure_manifest_with_primary(
+                &package,
+                vec!["after_observation".to_owned()],
+            ))
+            .with_standard_packs_root(Some(root.root.clone()));
+        if let Some(startup_package) = startup_package {
+            fs::write(&startup, startup_package).expect("write the startup package");
+            let startup_request = ContainedTaskRequest::new(startup.to_string_lossy().into_owned())
+                .expect("the startup package's request");
+            host_config = host_config.with_startup_packages(BTreeMap::from([(
+                POLICY_INSTANCE_ALIAS.to_owned(),
+                startup_request,
+            )]));
+        }
         let host = RuntimeHost::start(
-            config(&temp)
-                .with_runtime_clock(clock.clone())
-                .with_procedure_manifest(procedure_manifest_with_primary(
-                    &package,
-                    vec!["after_observation".to_owned()],
-                ))
-                .with_standard_packs_root(Some(root.root.clone()))
-                .with_startup_packages(BTreeMap::from([(
-                    POLICY_INSTANCE_ALIAS.to_owned(),
-                    startup_request,
-                )])),
+            host_config,
             Arc::new(FakeProvider::one(
                 POLICY_INSTANCE_ALIAS,
                 instance_id(),
@@ -541,37 +554,44 @@ fn maint_hold_1_a_lone_instance_meets_the_page_six_times_and_its_task_spends_not
 
 // ---- Test 2.
 
-/// Test 2 (H9): after a run met the page (count 1), a person's direct run of the instance's own
-/// startup package succeeds and sets nothing back. At the deferral's end the scheduled try's switch
-/// runs the startup package, which restarts the application and reaches its home (a success that
-/// sets nothing back either), and the task's run succeeds: its terminal sets the count back to 0
-/// from that run.
+/// Test 2 (H9): after a run met the page (count 1, the application stopped), a person's direct run
+/// of the instance's own startup package restarts the application and reaches its home, a success
+/// that sets nothing back; then a person stops the application again. At the deferral's end the
+/// scheduled try's switch finds no application in front and runs the startup package (scheduled
+/// under the try's request), which restarts the application, the second restart, and reaches its
+/// home, so the run renews its lease after it (the switch `started`; a success that sets nothing
+/// back either), and the task's run succeeds: its terminal sets the count back to 0 from that run.
 #[test]
 fn maint_hold_2_a_try_that_passes_sets_the_count_back_and_a_startup_run_alone_does_not() {
     let lone = Lone::start(&restart_to_home());
     let phase = Arc::new(AtomicUsize::new(0));
     let marks = Arc::new(std::sync::Mutex::new((0_usize, 0_usize)));
     let device = Arc::downgrade(&lone.state);
-    let (shown, at_try) = (Arc::clone(&phase), Arc::clone(&marks));
-    // 0: the maintenance page. 1: `home`. 2, the try: `away` until the startup package's restart,
+    let (shown, at_mark) = (Arc::clone(&phase), Arc::clone(&marks));
+    // 0: the maintenance page. Each later phase counts from its marks, the device's inputs and
+    // application commands when it began. 1, the person's run of the startup package: a screen no
+    // package knows until a restart, then `home`. 2, the try: `away` until the switch's restart,
     // then `home` until the task's tap, then `away`.
     script(&lone.state, move |_, inputs| {
+        let commands = device
+            .upgrade()
+            .map_or(0, |state| state.application_count.load(Ordering::Acquire));
+        let (inputs_before, commands_before) = *at_mark.lock().expect("the phase's marks");
+        let restarted = commands > commands_before;
         match shown.load(Ordering::Acquire) {
             0 => frame(RED, Some(Overlay::Notice)),
-            1 => frame(BLUE, None),
-            _ => {
-                let commands = device
-                    .upgrade()
-                    .map_or(0, |state| state.application_count.load(Ordering::Acquire));
-                let (inputs_before, commands_before) = *at_try.lock().expect("the try's marks");
-                if commands > commands_before && inputs == inputs_before {
-                    frame(BLUE, None)
-                } else {
-                    frame(RED, None)
-                }
-            }
+            1 if restarted => frame(BLUE, None),
+            1 => frame(BLACK, None),
+            _ if restarted && inputs == inputs_before => frame(BLUE, None),
+            _ => frame(RED, None),
         }
     });
+    let mark = || {
+        *marks.lock().expect("the phase's marks") = (
+            lone.state.input_count.load(Ordering::Acquire),
+            lone.state.application_count.load(Ordering::Acquire),
+        );
+    };
 
     let (_, error) = b43_failed_scheduled_run(
         &lone.host,
@@ -583,7 +603,9 @@ fn maint_hold_2_a_try_that_passes_sets_the_count_back_and_a_startup_run_alone_do
     assert_eq!(error.code(), MAINTENANCE, "{error:?}");
     let (count, observed, _) = lone.count();
     assert_eq!(count, 1);
+    assert_eq!(lone.actions(), [ApplicationLifecycleAction::Stop]);
 
+    mark();
     phase.store(1, Ordering::Release);
     let receipt = direct_run(&lone.host, POLICY_INSTANCE_ALIAS, &lone.startup, 9201);
     assert_eq!(
@@ -596,12 +618,38 @@ fn maint_hold_2_a_try_that_passes_sets_the_count_back_and_a_startup_run_alone_do
         1,
         "a run of the instance's own startup package sets nothing back"
     );
-
-    *marks.lock().expect("the try's marks") = (
-        lone.state.input_count.load(Ordering::Acquire),
-        lone.state.application_count.load(Ordering::Acquire),
+    assert_eq!(
+        lone.actions(),
+        [
+            ApplicationLifecycleAction::Stop,
+            ApplicationLifecycleAction::Restart
+        ],
+        "the person's run of the startup package restarted the application"
     );
+    // A person stops the application again, so that the try's switch finds none in front.
+    let stopped = send(
+        &lone.host,
+        RuntimeOperation::application_lifecycle(
+            POLICY_INSTANCE_ALIAS,
+            IdentifierIssuer::new()
+                .expect("identifier issuer")
+                .mint_holder_id()
+                .expect("holder"),
+            ApplicationLifecycleAction::Stop,
+        ),
+        9202,
+    );
+    assert_eq!(
+        stopped.state(),
+        RuntimeReceiptState::Completed,
+        "{stopped:?}"
+    );
+
+    mark();
     phase.store(2, Ordering::Release);
+    let head = all_events(&lone.host)
+        .last()
+        .map_or(0, PersistedEvent::sequence);
     let at = (observed.expect("the record's observation") + interval_ms(1))
         .max(clock_now(&lone.clock))
         + 1;
@@ -643,11 +691,143 @@ fn maint_hold_2_a_try_that_passes_sets_the_count_back_and_a_startup_run_alone_do
         )),
         "written by the task's own run"
     );
+    // The switch started the application: its startup package scheduled under the try's request,
+    // and, that run having reached its home, the run's lease renewed after it and before the run's
+    // own records.
+    let events = all_events(&lone.host)
+        .into_iter()
+        .filter(|event| event.sequence() > head)
+        .collect::<Vec<_>>();
+    let requested = lone
+        .host
+        .query_persisted_events_for_test(EventQuery {
+            run_id: Some(context.run_id()),
+            ..EventQuery::default()
+        })
+        .expect("the try's records")
+        .into_iter()
+        .find(|event| event.event_type() == EventType::TaskRequested)
+        .expect("the try is requested");
+    let scheduled = phases(&events)
+        .into_iter()
+        .filter(|(_, phase)| matches!(phase, RuntimeLifecyclePhase::StartupPackageScheduled { .. }))
+        .map(|(event, _)| event)
+        .collect::<Vec<_>>();
+    let [scheduled] = scheduled.as_slice() else {
+        panic!(
+            "one startup package scheduled by the try's switch, not {}",
+            scheduled.len()
+        );
+    };
+    assert_eq!(
+        scheduled.links().request_id(),
+        requested.links().request_id(),
+        "under the try's request"
+    );
     assert!(
+        events.iter().any(|event| {
+            event.event_type() == EventType::LeaseRenewed
+                && scheduled.sequence() < event.sequence()
+                && event.sequence() < requested.sequence()
+        }),
+        "the switch started the application, so the run renewed its lease after it"
+    );
+    let actions = lone.actions();
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|action| matches!(action, ApplicationLifecycleAction::Restart))
+            .count(),
+        2,
+        "the person's run and the try's switch each restarted the application: {actions:?}"
+    );
+    assert_eq!(
+        actions,
+        [
+            ApplicationLifecycleAction::Stop,
+            ApplicationLifecycleAction::Restart,
+            ApplicationLifecycleAction::Stop,
+            ApplicationLifecycleAction::Restart
+        ],
+        "the task's run sent no command"
+    );
+    lone.close();
+}
+
+// ---- Test 10 (fix round 1).
+
+/// Test 10 (H4, fix round 1; tests 1 and 2's fixture, the instance declaring no startup package, so
+/// its scheduled runs take no switch): a scheduled run meets the page at its entry and ends with
+/// the code by the condition; the count is 1 and no command reaches the device, the application
+/// staying as it was, since nothing would start it again. Before the deferral's end the task waits
+/// with `maintenance_pending`, that end its wake. Dispatched at the end, the run takes no switch,
+/// finds the page left on screen and meets it again: the run's own code (no
+/// `application_switch_failed`), the same condition, the count 2, and still no command.
+#[test]
+fn maint_hold_10_an_instance_without_a_startup_package_keeps_its_application() {
+    let lone = Lone::start_with(None);
+    script(&lone.state, |_, _| frame(RED, Some(Overlay::Notice)));
+    assert!(
+        !lone
+            .host
+            .switches_before_run_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the predicate"),
+        "an instance alone that declares no startup package takes no switch"
+    );
+
+    let (context, error) = b43_failed_scheduled_run(
+        &lone.host,
+        &lone.clock,
+        &lone.request,
+        POLICY_NOW_UNIX_MS,
+        7,
+    );
+    assert_eq!(error.code(), MAINTENANCE, "{error:?}");
+    assert_eq!(error.outcome().value("page_id"), Some(&json!("notice")));
+    let (count, observed, _) = lone.count();
+    assert_eq!(count, 1);
+    let observed = observed.expect("the record's observation");
+    assert!(
+        lone.actions().is_empty(),
+        "nothing stopped the application: {:?}",
         lone.actions()
-            .contains(&ApplicationLifecycleAction::Restart),
-        "the switch's startup package started the application: {:?}",
+    );
+    assert_condition(
+        &b43_recorded_failure(&lone.host, context.run_id()),
+        1,
+        "at the entry",
+    );
+
+    let until = observed + interval_ms(1);
+    let held = evaluate_at(&lone.host, &lone.clock, observed + 1_000, 8);
+    assert!(held.dispatch_intents.is_empty(), "{held:#?}");
+    let (pending, wakes) = pending_in(&held, TASK, POLICY_INSTANCE_ALIAS);
+    assert!(wakes, "the deferral's end is the wake: {held:#?}");
+    assert_eq!(
+        (
+            pending.value("count"),
+            pending.value("next_eligible_unix_ms")
+        ),
+        (Some(&json!(1)), Some(&json!(until)))
+    );
+
+    let (context, error) =
+        b43_failed_scheduled_run(&lone.host, &lone.clock, &lone.request, until + 1, 9);
+    assert_eq!(
+        error.code(),
+        MAINTENANCE,
+        "no switch: the run itself met the page again: {error:?}"
+    );
+    assert_eq!(lone.count().0, 2);
+    assert!(
+        lone.actions().is_empty(),
+        "still nothing stopped: {:?}",
         lone.actions()
+    );
+    assert_condition(
+        &b43_recorded_failure(&lone.host, context.run_id()),
+        1,
+        "the try",
     );
     lone.close();
 }
@@ -733,13 +913,18 @@ fn maint_hold_3_another_member_runs_and_the_waiting_member_tries_through_its_swi
 // ---- Test 4.
 
 /// Test 4 (H4; `gate_458_close_isolates`'s shape: two instances alone on their devices on the Nemu
-/// IPC, each closing its session at every lease end): a direct run on X meets the page. The stop
-/// reaches X's device inside the run, before the lease end's confirmed close of X's session; Y's
-/// device takes nothing, the count is 1 and the Runtime stays healthy.
+/// IPC, each closing its session at every lease end; X declares a startup package, which a direct
+/// run does not take, so that the page stops its application): a direct run on X meets the page.
+/// The stop reaches X's device inside the run, before the lease end's confirmed close of X's
+/// session; Y's device takes nothing, the count is 1 and the Runtime stays healthy.
 #[test]
 fn maint_hold_4_the_stop_reaches_a_device_whose_session_closes_at_every_lease_end() {
     let temp = TempDir::new().expect("tempdir");
     let root = maintenance_root(temp.path());
+    let startup = temp.path().join("startup.zip");
+    fs::write(&startup, away_to_home()).expect("write X's startup package");
+    let startup = ContainedTaskRequest::new(startup.to_string_lossy().into_owned())
+        .expect("X's startup package");
     let (x_id, y_id) = (instance_id(), instance_id());
     let (x_state, y_state) = (
         Arc::new(FakeState::default()),
@@ -770,7 +955,8 @@ fn maint_hold_4_the_stop_reaches_a_device_whose_session_closes_at_every_lease_en
     let host = RuntimeHost::start(
         config(&temp)
             .with_runtime_clock(clock)
-            .with_standard_packs_root(Some(root.root.clone())),
+            .with_standard_packs_root(Some(root.root.clone()))
+            .with_startup_packages(BTreeMap::from([(NEMU_X.to_owned(), startup)])),
         Arc::new(provider),
     )
     .expect("runtime host");

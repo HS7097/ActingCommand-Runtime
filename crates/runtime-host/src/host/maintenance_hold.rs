@@ -16,18 +16,21 @@
 //! - 0, before the successful terminal of a run of the instance that the host did not start itself
 //!   (no startup package's, no ladder rung's, no rest's) and that is no run of the instance's own
 //!   startup package, only while the active record is above 0
-//!   ([`HostShared::clear_maintenance_before_terminal`]);
+//!   ([`HostShared::clear_maintenance_before_terminal`]; fix round 1: that record is read first
+//!   outside the gate, and a count of 0 takes neither the gate nor a store synchronization);
 //! - 0 at the start, for each configured instance that has no record yet, observed at the
 //!   earliest valid time; a record already there is kept.
 //!
 //! The stop ([`HostShared::stop_application_at_maintenance`]): right after the run's write, the
-//! instance's application is stopped on the run's own key by a host-minted
-//! `ApplicationLifecycle { stop }`, the stop the idle action's `close_app` and the switch's stop of
-//! another member send (`command.received`, `command.validated`, then the application command's own
-//! records); the key stays with the run whatever the stop's result, so a host whose leases close
-//! their session at every end sends it inside the run. A stop that fails short of fatal is recorded
-//! as those stops record theirs, and the run still ends with its own code. Nothing presses the
-//! page.
+//! application of an instance that declares a startup package is stopped on the run's own key by a
+//! host-minted `ApplicationLifecycle { stop }`, the stop the idle action's `close_app` and the
+//! switch's stop of another member send (`command.received`, `command.validated`, then the
+//! application command's own records); the key stays with the run whatever the stop's result, so a
+//! host whose leases close their session at every end sends it inside the run. Fix round 1: an
+//! instance that declares none keeps its application, since nothing would start it again by itself;
+//! the run dispatched after the wait then finds what was left on screen. A stop that fails short of
+//! fatal, at any of its steps, is recorded as those stops record theirs and linked to the run's end,
+//! and the run still ends with its own code; only a fatal one poisons. Nothing presses the page.
 
 use super::contained_task::ContainedTaskTerminalDraft;
 use super::facts::FactPublicationPurpose;
@@ -174,6 +177,11 @@ impl HostShared {
     /// the game is still closed (its package declaring the page itself) would end the deferral for
     /// nothing. A store refusal fails the run instead (its terminal carries the refusal; the fact
     /// stays as it was); a fatal failure poisons it. Every other terminal writes nothing.
+    ///
+    /// Fix round 1: the active record is read first without the fact write gate; a count of 0 (no
+    /// record, or one that holds no count above 0) ends here, taking neither the gate nor a store
+    /// synchronization, so a successful run's end gains no way to fail by this step. Only a count
+    /// above 0 takes the gate, where the write reads the record again.
     pub(super) fn clear_maintenance_before_terminal(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -202,6 +210,15 @@ impl HostShared {
         let Some(alias) = alias else {
             return Ok(None);
         };
+        let scope = FactScope::Instance {
+            instance_id: alias.clone(),
+        };
+        let held = lock(&self.facts, HostLocation::AppendContainedTaskTerminal)?
+            .active_revision(&scope, MAINTENANCE_FACT_KEY)
+            .map_or(0, |(record, _, _)| held_count(&record.content));
+        if held == 0 {
+            return Ok(None);
+        }
         let cleared = self.write_maintenance_count(
             &alias,
             |held| (held > 0).then_some(0),
@@ -227,15 +244,49 @@ impl HostShared {
     }
 
     /// H4: stops the application of the instance `alias`, whose run holds `token` on
-    /// `connection_id`, as a host-minted `ApplicationLifecycle { stop }` under a fresh causation
-    /// id: `command.received`, `command.validated`, then the application command's own records
-    /// (`scheduler.admitted`, `application.intent`, `application.completed` or `application.failed`)
-    /// under the stop's links. The key stays with the run whatever the result
-    /// ([`ApplicationKey::Ladder`]), and the instance leaves its device with none in front. A
-    /// failure short of fatal is recorded as the idle action's stop records its own (an unconfirmed
-    /// close fences the instance first) and returned for the run's end to link; a fatal one is the
-    /// error.
+    /// `connection_id` ([`Self::send_maintenance_stop`]), when the instance declares a startup
+    /// package. Fix round 1: an instance that declares none keeps its application, nothing sent
+    /// (`Ok(None)`): once stopped, no automatic path would start it again. A failure short of fatal
+    /// is returned for the run's end to link, whichever step it came from: the stop's own command
+    /// recorded it under the stop's links, and one before the command went out (the instance table,
+    /// an instance the stop cannot resolve) is recorded here as such a stop's, under `run_links`, the
+    /// run's own. Only a fatal failure is the error, so one instance's trouble never stops the
+    /// Runtime.
     pub(super) fn stop_application_at_maintenance(
+        &self,
+        token: &LeaseToken,
+        connection_id: ConnectionId,
+        alias: &str,
+        run_links: EventLinksDraft,
+    ) -> RuntimeHostResult<Option<RuntimeHostError>> {
+        let stopped = match self.has_startup_package(token.instance_id()) {
+            Ok(false) => return Ok(None),
+            Ok(true) => self.send_maintenance_stop(token, connection_id, alias),
+            Err(error) => Err(error),
+        };
+        match stopped {
+            Err(error) if !error.is_fatal() => {
+                self.append_lifecycle_failure(
+                    RuntimeLifecycleFailureStage::OperationCleanup,
+                    RuntimeLifecycleFailure::Host(&error),
+                    run_links,
+                    None,
+                )?;
+                Ok(Some(error))
+            }
+            stopped => stopped,
+        }
+    }
+
+    /// [`Self::stop_application_at_maintenance`]'s stop, as a host-minted
+    /// `ApplicationLifecycle { stop }` under a fresh causation id: `command.received`,
+    /// `command.validated`, then the application command's own records (`scheduler.admitted`,
+    /// `application.intent`, `application.completed` or `application.failed`) under the stop's
+    /// links. The key stays with the run whatever the result ([`ApplicationKey::Ladder`]), and the
+    /// instance leaves its device with none in front. A failure of the command short of fatal is
+    /// recorded as the idle action's stop records its own (an unconfirmed close fences the
+    /// instance first) and returned (`Ok(Some)`); any other failure is the error.
+    fn send_maintenance_stop(
         &self,
         token: &LeaseToken,
         connection_id: ConnectionId,

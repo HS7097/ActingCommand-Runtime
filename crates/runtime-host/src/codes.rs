@@ -3998,8 +3998,9 @@ actingcommand_contract::outcome_codes! {
         /// Warning. A shared interrupt page whose `interrupts.json` entry declares `result`
         /// `maintenance` ended the run (`then: end_run`), after its handler where it names one or at
         /// once where it names none: the game is closed for maintenance. The instance fact
-        /// `health.application.maintenance` is one higher and the instance's application is
-        /// stopped before the run's terminal. A scheduled run ends by a condition (the default
+        /// `health.application.maintenance` is one higher and the application of an instance that
+        /// declares a startup package is stopped before the run's terminal (one that declares none
+        /// keeps it). A scheduled run ends by a condition (the default
         /// `scheduling.rerun.condition_codes`) that no `max_per_occurrence` counts; no ladder by
         /// default, and a ladder rung's run that ends with it stops the ladder. Keys `page_id`. Of
         /// the ladder class `planned_stop`: the data declares the page and the run stops on
