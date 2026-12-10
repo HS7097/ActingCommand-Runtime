@@ -51,8 +51,12 @@ moved, it keeps its v0.11 shape.
   only the values whose type is `code`, `location`, `vocab:*` or a list of them. One exception:
   a denied or failed receipt keeps its top's `host_halted` in every detail mode, because the
   client's own fatal handling runs on it (Workflow #378 A4, coordinator ruling A-M1).
-- **Foreign text** goes only into `raw_text` on a `foreign_*` or `panic_caught` link, verbatim.
-  A child process's foreign code carries `exit_code` when the process exited.
+- **Foreign text** goes only into `raw_text` on a `foreign_*` or `panic_caught` link, verbatim,
+  except a native detail's (`LifecycleNativeDetail`), which is cleaned where it is made (since
+  NATIVE-DETAIL): a control character other than `\n` `\r` `\t` becomes U+FFFD, from a word of a
+  secret on (one split by control characters too) the text is dropped for `[redacted]`, and it
+  keeps at most 1 KiB; no other foreign text is cleaned. A child process's foreign code carries
+  `exit_code` when the process exited.
 
 ## Categories and exit codes
 
@@ -523,7 +527,9 @@ a contained run's do now too, on the run's path (`host/contained_task.rs`):
   fenced) without its record; the breach is only told, and the failure goes on without its device
   text (its native detail). What else of the device such a failure holds (its outcome, its
   diagnostic detail, its causes' own texts) can still be refused in a later record of it (its fence
-  record, a scheduled run's failure record), which stops the Runtime.
+  record, a scheduled run's failure record), which stops the Runtime. A cause's native detail among
+  them is cleaned where it is made (since NATIVE-DETAIL), so it is no longer refused for a control
+  character or a word of a secret, only for what else the check refuses.
 - **Not through that exit, and why.** The input's intents (their values are the kernel's action
   and the display map's, and the map's send checked the point against the device's frame first);
   a package's refused resource declaration (`resource_declaration_rejected`, the package's

@@ -522,10 +522,12 @@ impl HostShared {
     /// [`Self::record_required_failure_with_severity`] of a run's linear failure, whose record
     /// carries the kernel's detail after the run's terminal was written. Two outcomes, apart by
     /// type: `Ok(Err(code))` when the ledger's content check refused the record's draft for what it
-    /// holds (a control character, a word of a secret in the detail;
-    /// `crate::events::record_content_refusal`, `code` its own), nothing of it written, so the run
-    /// can drop it; `Err` for every other failure, the Runtime's as before, a failure after the
-    /// record was written (the fact store's synchronization) among them, whatever its code.
+    /// holds (`crate::events::record_content_refusal`, `code` its own; the detail is cleaned where
+    /// it is made since NATIVE-DETAIL, so a control character or a word of a secret in it has the
+    /// draft refused no more: what is left to is a detail read back and an empty one), nothing of
+    /// it written, so the run can drop it; `Err` for every other failure, the Runtime's as before,
+    /// a failure after the record was written (the fact store's synchronization) among them,
+    /// whatever its code.
     pub(super) fn record_run_failure_detail(
         &self,
         error: &RuntimeHostError,

@@ -11677,9 +11677,10 @@ impl HostShared {
                     // kernel's detail.
                     task_error = task_error.with_native_detail(detail.to_owned());
                 }
-                // REC-CONTENT (test 6), tests only: the detail ends with a control character, as a
-                // detail that carried a screen's text could. NATIVE-DETAIL (N7): a constructor
-                // cleans that character, so the detail is one read back as a record holds it.
+                // REC-CONTENT (test 6), tests only: the detail ends with a control character. A
+                // detail made here is cleaned of it (NATIVE-DETAIL), so the detail is one read back
+                // as a record holds it: such a value and an empty detail are what is left to have
+                // the record refused.
                 #[cfg(test)]
                 if detailed
                     && self
@@ -11749,8 +11750,10 @@ impl HostShared {
                 };
                 // REC-CONTENT (the coordinator's ruling of 12-10, C6; revision W1, W2): the run's
                 // terminal is written already, so a detail record whose own content the ledger's
-                // check refused (a control character, a word of a secret in the kernel's detail;
-                // `Ok(Err)`, apart by type from every failure after a write) is dropped, and the
+                // check refused (`Ok(Err)`, apart by type from every failure after a write; the
+                // kernel's detail is cleaned where it is made since NATIVE-DETAIL, so a control
+                // character or a word of a secret in it has it refused no more, and what is left
+                // to come here is a detail read back and an empty one) is dropped, and the
                 // refusal is told once (`contained_task_breach_contained`, in the ledger and the
                 // daemon's log), as a failure diagnostic of the run that could not be written is.
                 // The run keeps its failure and its terminal: the failure goes on without the

@@ -14,6 +14,12 @@
 // 5. `new` holds a long text to 1 KiB; `bounded("")` is none and `new("")` stays empty.
 // 6. Dirty device text makes a backend open report and a lifecycle failure that pass.
 // 7. Tripwire: the check refuses each word of the table, read back alone.
+// The coordinator's revision of 12-10 (F1, F2):
+// 8. A word that control characters split (a NUL inside it, UTF-16 read as UTF-8, a CSI sequence
+//    inside it, a coloured word) is found in the text's skeleton: the text goes from where the
+//    word's first letter stood, the part before it kept with its controls as U+FFFD.
+// 9. Control characters with no word in the skeleton: replaced, nothing dropped.
+// 10. The word first in the text, not the one first in the table, is where the text goes.
 
 use super::*;
 
@@ -52,6 +58,11 @@ fn raw_texts(outcome: &Outcome, texts: &mut Vec<String>) {
     for link in outcome.causes() {
         raw_texts(link.outcome(), texts);
     }
+}
+
+/// `text`, ASCII, as its UTF-16LE bytes read as UTF-8: a NUL after each letter.
+fn utf16_read_as_utf8(text: &str) -> String {
+    text.chars().flat_map(|letter| [letter, '\u{0}']).collect()
 }
 
 /// `marker` with every other letter upper case (`ToKeN=`).
@@ -315,5 +326,88 @@ fn nd_7_the_check_refuses_each_word_of_the_table_the_cleaning_reads() {
             LifecycleNativeDetail::new(marker, false).text(),
             PLACEHOLDER
         );
+    }
+}
+
+#[test]
+fn nd_8_a_word_split_by_control_characters_drops_the_text_from_its_first_letter() {
+    // Each text and what stood before the word's first letter, cleaned: the value is that and the
+    // placeholder, so nothing from the word on is kept.
+    let cases = [
+        // A NUL inside the word.
+        ("to\u{0}ken:abc".to_owned(), String::new()),
+        // UTF-16 read as UTF-8: a NUL after each letter, with and without a part before the word.
+        (utf16_read_as_utf8("token: abc"), String::new()),
+        (
+            utf16_read_as_utf8("error token: abc"),
+            utf16_read_as_utf8("error ").replace('\u{0}', "\u{fffd}"),
+        ),
+        // A CSI sequence inside the word.
+        ("tok\u{1b}[1men: abc".to_owned(), String::new()),
+        // A coloured word: the part before it stays, its ESC as U+FFFD.
+        (
+            "\u{1b}[31mtoken\u{1b}[0m: abc".to_owned(),
+            "\u{fffd}[31m".to_owned(),
+        ),
+        // A sequence whose final byte is the word's first letter: the word still stands in the
+        // text itself, where it is found as the check finds it.
+        ("\u{1b}[token: abc".to_owned(), "\u{fffd}[".to_owned()),
+    ];
+    for (text, before) in cases {
+        let detail = LifecycleNativeDetail::new(text.as_str(), false);
+        assert_eq!(refusal(&detail), None, "{text:?}");
+        assert_eq!(detail.text(), format!("{before}{PLACEHOLDER}"), "{text:?}");
+        assert!(detail.truncated(), "{text:?}");
+    }
+}
+
+#[test]
+fn nd_9_control_characters_with_no_word_in_the_skeleton_drop_nothing() {
+    let cases = [
+        (
+            "tok\u{1b}[1men expired".to_owned(),
+            "tok\u{fffd}[1men expired".to_owned(),
+        ),
+        (
+            "\u{1b}[31mtokens\u{1b}[0m: none".to_owned(),
+            "\u{fffd}[31mtokens\u{fffd}[0m: none".to_owned(),
+        ),
+        (
+            "bear\u{0}er\u{7}".to_owned(),
+            "bear\u{fffd}er\u{fffd}".to_owned(),
+        ),
+        (
+            utf16_read_as_utf8("password reset"),
+            utf16_read_as_utf8("password reset").replace('\u{0}', "\u{fffd}"),
+        ),
+    ];
+    for (text, cleaned) in cases {
+        for truncated in [false, true] {
+            let detail = LifecycleNativeDetail::new(text.as_str(), truncated);
+            assert_eq!(refusal(&detail), None, "{text:?}");
+            assert_eq!(detail.text(), cleaned, "{text:?}");
+            assert_eq!(detail.truncated(), truncated, "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn nd_10_the_text_goes_from_the_word_first_in_it_not_the_one_first_in_the_table() {
+    let rank = |word: &str| {
+        NATIVE_DETAIL_SECRET_MARKERS
+            .iter()
+            .position(|&marker| marker == word)
+            .expect("a word of the table")
+    };
+    assert!(rank("bearer ") > rank("authorization:"));
+    for text in [
+        "x bearer A then authorization: B",
+        // The earlier word split by a NUL: found in the skeleton only, it is still the earlier.
+        "x bea\u{0}rer A then authorization: B",
+    ] {
+        let detail = LifecycleNativeDetail::new(text, false);
+        assert_eq!(refusal(&detail), None, "{text:?}");
+        assert_eq!(detail.text(), format!("x {PLACEHOLDER}"), "{text:?}");
+        assert!(detail.truncated(), "{text:?}");
     }
 }
