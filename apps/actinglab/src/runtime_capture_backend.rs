@@ -486,6 +486,7 @@ const fn channel_order_contract(backend: CaptureBackendName) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::{LOOK_READS, LookRequest, RuntimeLook, look_once};
     use actingcommand_contract::{IdentifierIssuer, InstanceId};
     use actingcommand_device::{
         AdbConfig, CaptureBackendConfig, DeviceTarget, InputBackend, PixelFormat,
@@ -493,6 +494,7 @@ mod tests {
     use actingcommand_runtime_host::{
         ExecutionBackendProvider, ResolvedExecutionInstance, RuntimeHost, RuntimeHostConfig,
     };
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use tempfile::TempDir;
 
@@ -763,6 +765,116 @@ mod tests {
         let released = records(EventType::ArtifactPinReleased);
         assert_eq!(pinned.len(), 4, "one Lab pin per capture: {pinned:?}");
         assert_eq!(released.len(), 4, "every pin released: {released:?}");
+        drop(reader);
+        host.close().expect("close Runtime host");
+    }
+
+    /// #517 LOOK-2 (test 1 of its ruling): `look` without `--still-ms`, through a sealed Runtime
+    /// host: one capture at once (`RuntimeLook`, `look_once`), answered as the look's block of a
+    /// press without `after_ms`: the image (2x1, the frame's size), `still` null and `still_ms` 0
+    /// (untested), one capture, `frames_released` 1, no warning and nothing kept; its JPEG in the
+    /// look folder given, the folder's one file; and in the ledger one `artifact.pin_recorded` and
+    /// one `artifact.pin_released`.
+    #[test]
+    fn look2_517_one_frame_at_once_is_answered_and_its_pin_released() {
+        let root = TempDir::new().expect("tempdir");
+        let instance_id = *IdentifierIssuer::new()
+            .expect("identifier issuer")
+            .mint_instance_id()
+            .expect("instance id")
+            .transport();
+        let host = RuntimeHost::start(
+            RuntimeHostConfig::new(root.path(), b"actinglab-runtime-look2-test"),
+            Arc::new(SealedProvider { instance_id }),
+        )
+        .expect("Runtime host");
+        let endpoint =
+            RuntimeCaptureEndpoint::new("fixture-game-a.s1".to_string(), root.path().to_path_buf());
+        let flags = crate::FlagArgs::parse_reading(&[], &LOOK_READS).expect("no flag");
+        let request = LookRequest::of_look(&flags).expect("the defaults of look");
+        let folder = TempDir::new().expect("tempdir");
+        let directory = folder.path().join("look");
+
+        let mut source = RuntimeLook::new(&endpoint);
+        let look = look_once(&mut source, &request, || Ok(directory.clone())).expect("the look");
+
+        let members = look
+            .as_object()
+            .expect("the look's block")
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            members,
+            BTreeSet::from([
+                "path",
+                "bytes",
+                "width",
+                "height",
+                "device_width",
+                "device_height",
+                "scale",
+                "halved",
+                "still",
+                "waited_ms",
+                "captures",
+                "interval_ms",
+                "still_ms",
+                "still_max_ms",
+                "frames_released",
+                "warnings",
+            ]),
+            "{look}"
+        );
+        assert!(look["still"].is_null(), "untested: {look}");
+        assert_eq!(look["still_ms"], 0, "{look}");
+        assert_eq!(look["captures"], 1, "{look}");
+        assert_eq!(look["frames_released"], 1, "its pin released: {look}");
+        assert_eq!(look["warnings"], serde_json::json!([]), "{look}");
+        assert_eq!(look["width"], 2, "the frame's size: {look}");
+        assert_eq!(look["height"], 1, "{look}");
+        assert_eq!(look["device_width"], 2, "{look}");
+        assert_eq!(look["device_height"], 1, "{look}");
+        assert_eq!(look["scale"], 1.0, "{look}");
+        assert_eq!(look["halved"], false, "{look}");
+        let path = PathBuf::from(look["path"].as_str().expect("the image's path"));
+        assert_eq!(path.parent(), Some(directory.as_path()), "{look}");
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("its name");
+        assert!(
+            name.starts_with("look-") && name.ends_with(".jpg"),
+            "the look's name: {name}"
+        );
+        let image = std::fs::read(path).expect("the image");
+        assert!(image.starts_with(&[0xff, 0xd8]), "a JPEG");
+        assert_eq!(look["bytes"], image.len(), "{look}");
+        assert_eq!(
+            std::fs::read_dir(directory)
+                .expect("the look folder")
+                .count(),
+            1,
+            "the folder's one file"
+        );
+
+        let reader =
+            RuntimeClient::connect(crate::lab_client_config(root.path())).expect("connect reader");
+        let records = |event_type: EventType| {
+            reader
+                .query_events(
+                    EventQuery {
+                        event_type: Some(event_type),
+                        ..EventQuery::default()
+                    },
+                    ProjectionProfile::Forensic,
+                )
+                .expect("ledger records")
+        };
+        let pinned = records(EventType::ArtifactPinRecorded);
+        let released = records(EventType::ArtifactPinReleased);
+        assert_eq!(pinned.len(), 1, "the capture's Lab pin: {pinned:?}");
+        assert_eq!(released.len(), 1, "released: {released:?}");
         drop(reader);
         host.close().expect("close Runtime host");
     }

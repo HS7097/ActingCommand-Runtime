@@ -380,7 +380,8 @@ fn own_command_line(arguments: &[String]) -> bool {
 /// `ratchet/actinglab_commands.json`, which the architecture guard keeps equal to [`execute`]).
 /// Workflow #434 LAB-2b: `status` is the core row's (open point 10), not actinglab's own.
 /// Workflow #434 CLI-COMP: `completion` and `__complete`, the completion scripts' callback.
-const OWN_COMMANDS: [&str; 34] = [
+/// #517 LOOK-2: `look`, the row `look`'s command under its own name.
+const OWN_COMMANDS: [&str; 35] = [
     "help",
     "version",
     "paths",
@@ -392,6 +393,7 @@ const OWN_COMMANDS: [&str; 34] = [
     "tap",
     "swipe",
     "long-tap",
+    "look",
     "key",
     "text",
     "capture",
@@ -581,6 +583,8 @@ fn execute(invocation: &Invocation) -> CliOutcome<Value> {
         [cmd] if cmd == "tap" => run_direct_touch(&invocation.global, cmd, &invocation.args),
         [cmd] if cmd == "swipe" => run_direct_touch(&invocation.global, cmd, &invocation.args),
         [cmd] if cmd == "long-tap" => run_direct_touch(&invocation.global, cmd, &invocation.args),
+        // #517 LOOK-2: one frame of an instance, now or until still, with a small JPEG of it.
+        [cmd] if cmd == "look" => look::run_look(&invocation.global, &invocation.args),
         [cmd] if cmd == "key" => run_direct_input(&invocation.global, cmd, &invocation.args),
         [cmd] if cmd == "text" => run_direct_input(&invocation.global, cmd, &invocation.args),
         [cmd] if cmd == "capture" => run_capture(&invocation.global, &invocation.args),
@@ -727,6 +731,12 @@ const PRESS_COMMANDS: [&str; 3] = ["tap", "swipe", "long-tap"];
 /// `session app` takes too: refused without `--record`, the refusal names the command that takes
 /// them. FlagArgs accepts unknown flags, so without this gate they would be silently ignored.
 fn record_flag_gate(invocation: &Invocation) -> CliOutcome<()> {
+    // #517 LOOK-2: `look` parses its command line by its own read list (`look::LOOK_READS`), which
+    // takes `--interval-ms`, `--still-ms` and `--still-max-ms` as its own and refuses every other
+    // flag, `--record` and `--after-ms` among them.
+    if matches!(invocation.command.as_slice(), [cmd] if cmd == look::LOOK_COMMAND) {
+        return Ok(());
+    }
     let args = &invocation.args;
     // #517 LOOK: `tap`, `swipe` and `long-tap` take the four with `--look` too, for the screen
     // after a plain press; `--look` and `--record` together are refused, before anything else.

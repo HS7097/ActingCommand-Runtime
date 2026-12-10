@@ -272,6 +272,15 @@ naming this file.
   of the `look` folder could not be removed, with `prune_error`). A look that could not be taken
   after a press that was sent is `look.failure`, the press standing, beside `frames_released` and
   `warnings`.
+- `ac_look` (#517 LOOK-2) takes the same look of an instance without pressing anything: by
+  default one frame at once, untested (`look.still` null, `look.still_ms` 0); with `still_ms` the
+  screen until it is still (`interval_ms` 200 and `still_max_ms` 3000 by default, given only
+  beside `still_ms`). It answers `instance` and `look` as above but `after_ms`, its image attached
+  the same way. A first capture that cannot be taken is the call's failure, with the capture's own
+  code and what became of the frames' pins in `details.look`; a refusal of the Runtime's (another
+  member of a device group holding the device) comes back as it is and is not retried. Use it for
+  a first look at a screen, or to see it again after an animation, instead of `ac_frame` and a
+  read of its whole file.
 - The image itself is attached to the result beside the line: one content block of type `image`
   (`image/jpeg`, base64 `data`) after the text. It is never inside the line, so never in
   `structuredContent`, in a summary text or in an answer written to the export directory, and it
@@ -291,9 +300,10 @@ naming this file.
 - The image is the screen, the account's details on it: it goes only to this server's caller
   (the protocol on standard output) and to the file on this machine, never into the ledger or a
   public projection; the client action the server records after a capture holds only ids.
-- A press holds its instance only while it is sent. Between your calls the scheduler may dispatch
-  a task to the instance, and a look then shows that task's screen: pause the instance
-  (`ac_pause`) before you play it by hand, and resume it when you are done.
+- A press holds its instance only while it is sent, and `ac_look` does not hold it at all.
+  Between your calls the scheduler may dispatch a task to the instance, and a look then shows
+  that task's screen: pause the instance (`ac_pause`) before you play it by hand, and resume it
+  when you are done.
 
 ## 7 What is listed and what is refused
 

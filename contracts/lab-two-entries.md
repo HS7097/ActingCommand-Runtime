@@ -1381,6 +1381,17 @@ sentence fails that test.
   ranges. A press that was not sent answers as without `look`: nothing is captured, no image is
   made. A press that was sent always answers it; a look that could not be taken is
   `look.failure`, beside `frames_released` and `warnings`.
+- **Without a press** (#517 LOOK-2). The row `look` (`look --instance <x>` on the command line,
+  `ac_look` through MCP; the debugging module's, writing, as it releases pins and writes its
+  image) takes the same look of an instance now, nothing pressed and no lease taken: one capture
+  at once, untested (`still` null and `still_ms` 0, as a recorded screen that was not tested says
+  it), or with `still_ms` the screen until it is still (`interval_ms` 200 and `still_max_ms` 3000
+  by default, each only beside `still_ms`, else `validation_failed` with reason `still_only`). It
+  answers `{instance, look}`, the block below but `after_ms`. A first capture that cannot be
+  taken is its failure, the capture's own code, with `details.look` (`frames_released`, and
+  `pins_kept` with a pin kept) when the call took a frame; a refusal of the Runtime's, such as
+  another member of a device group holding the device, is answered as it is, neither retried nor
+  queued. It has no dry run (`dry_run_unsupported`); `frame` stays the read-only frame.
 - **The answer.** The command's own, with `look {path, bytes, width, height, device_width,
   device_height, scale, halved, still, waited_ms, captures, after_ms, interval_ms, still_ms,
   still_max_ms, frames_released, warnings}`: the image is a JPEG (quality 75) whose long edge is
@@ -1408,9 +1419,9 @@ sentence fails that test.
   released once the press answered, and a press that was not sent says so in `details.look`.
 - **Privacy and the scheduler.** The image is the screen, the account's on it: it goes only to the
   caller on this machine (the MCP server's standard output and the file), never into the ledger or
-  a public projection. The press holds its instance only while it is sent: between calls the
-  scheduler may dispatch a task to it, whose screen a look then shows. Pause the instance before
-  playing it by hand.
+  a public projection. The press holds its instance only while it is sent, and `look` not at
+  all: between calls the scheduler may dispatch a task to it, whose screen a look then shows.
+  Pause the instance before playing it by hand.
 
 ### 9.4 Changing the table
 
