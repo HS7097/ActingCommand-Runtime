@@ -24949,6 +24949,73 @@
       "common_causes": "The word sent for the wrong instance, for an instance whose wait a person already ended, or with the global scope.",
       "handling": "Read the instance's fact (ac_facts) or the held candidates' why (ac_schedule); send the word only for the instance that waits, and resume without it to lift a pause alone."
     },
+    "contained_task_maintenance": {
+      "category": "warning",
+      "ladder_class": "planned_stop",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "page_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.153",
+      "description": "MAINT-HOLD (contracts/package-reference.md, Shared interrupt pages): a shared interrupt page whose interrupts.json entry declares result maintenance (page_id) ended the run (then end_run): after its handler where the entry names one (or after its handler failed short of fatal, the failure linked as related), at once with nothing pressed where it names none. The game is closed for maintenance. Before the run's terminal the Runtime records the instance fact health.application.maintenance one higher and, on an instance that declares a startup package, stops its application on the run's key (a stop that fails short of fatal, at any of its steps, is recorded and linked as related; the run still ends with this code); an instance that declares none keeps its application, since nothing would start it again. Every task of the instance then waits with maintenance_pending until a time that grows with the count; the run dispatched after it starts the game cold, or on an instance without a startup package sees what was left on screen. Any run writes it: a scheduled one, a direct one, a startup package's (the switch before a run included, which then fails at startup_package with this code) and a ladder rung's. A scheduled run ends by a condition under the default scheduling.rerun.condition_codes (no streak, counts given back, its rerun owed) that adds nothing to the pair's condition terminations, so it is never exhausted; a sensitive task's run settles so only when its main package did not start. Its ladder class is planned_stop: no default trigger item matches it, and a ladder rung's package run that ends with it stops the ladder there (recovery_ladder_interrupted) and ends the instance's entry block.",
+      "common_causes": "The game shows its maintenance notice, which the resource repository marks as a maintenance page.",
+      "handling": "None while the game is closed: the instance waits and tries again by itself. An instance that declares no startup package keeps its application at the page: give it a startup package, or the entry a handler that closes the notice. If the page was taken for a maintenance notice by mistake, fix the package; the next run reads the new files."
+    },
+    "maintenance_pending": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "instance_id": "required",
+        "fact_key": "required",
+        "count": "required",
+        "observed_at_unix_ms": "required",
+        "next_eligible_unix_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.153",
+      "description": "MAINT-HOLD (contracts/scheduling-blackout.md, Order of the deferrals, after the person's wait and before position 4a): runs on the candidate's instance (instance_id, the instance alias) met a maintenance page count times in a row, the latest at observed_at_unix_ms, as its fact health.application.maintenance (fact_key) holds. Every task of the instance waits until next_eligible_unix_ms, that observation plus the scheduling.unavailable_probe interval for count, its wake: a store update package's task, owed reruns, immediate reruns, remedy requests and the fact refresh (fact_refresh_pending with this code as gate_code) included. Other instances, the other members of its device among them, are not affected. The time is read from the fact at each evaluation, so a restart keeps it and a changed interval takes effect at once.",
+      "common_causes": "A run on the instance met the game's maintenance notice, and no run of its tasks has succeeded there since.",
+      "handling": "None: the deferral ends by itself and the next run tries the game again from a cold start. A run of the instance's tasks that succeeds sets the count back to 0."
+    },
+    "maintenance_key_reserved": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "fact_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.153",
+      "description": "MAINT-HOLD (contracts/instance-fact-store.md, Maintenance facts): a publication named health.application.maintenance (fact_key), which only the Runtime writes (one higher when a run ends with contained_task_maintenance, 0 when a run of the instance's tasks succeeds, 0 as a start's seed). A client's PublishFact or PublishFacts is refused before the fact write gate and nothing is appended. Not fatal.",
+      "common_causes": "A script that copies or restores an instance's facts, or tries to end the deferral by hand.",
+      "handling": "Leave the key out. The deferral ends by itself; a run of the instance's tasks that succeeds sets the count back to 0."
+    },
     "player_hold_active": {
       "category": "error",
       "ladder_class": "none",

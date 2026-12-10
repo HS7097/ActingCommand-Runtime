@@ -2034,6 +2034,35 @@ fn p2_revision_19_an_interrupt_entry_without_handlers_or_resetting_the_environme
     );
 }
 
+// Row 44 (MAINT-HOLD; contracts/component-interfaces.md, the `package` row 44): an
+// `interrupts.json` entry whose `result` is `maintenance` needs 44, with a handler or without; the
+// word of row 41 beside the same members keeps 41. So `standard-pack build` declares [44, 44] for a
+// bundle whose `interrupts.json` holds such an entry, which an installer whose range ends below 44
+// refuses at its `package` edge.
+#[test]
+fn maint_hold_revision_44_an_interrupt_entry_that_ends_at_maintenance() {
+    let ends = |handlers: Value, result: &str| {
+        interrupt(&json!({
+            "page": "notice",
+            "handlers": handlers,
+            "then": "end_run",
+            "max_per_run": 1,
+            "result": result
+        }))
+    };
+    assert_eq!(revision_of(3, &[ends(json!([]), "maintenance")]), 44);
+    assert_eq!(
+        revision_of(3, &[ends(json!(["neutral.close_notice"]), "maintenance")]),
+        44,
+        "with a handler too"
+    );
+    assert_eq!(
+        revision_of(3, &[ends(json!([]), "person_required")]),
+        41,
+        "the word of row 41 keeps its revision"
+    );
+}
+
 // Row 20 (Workflow #463 SEL-2L, register §1.480; contracts/component-interfaces.md, the `package`
 // row 20): a task file's candidate layout of the kind `repeated_anchor` that declares `shared_ocr`
 // needs 20 over entries that need 19 (an `interrupts.json` entry without handlers), in a pack of

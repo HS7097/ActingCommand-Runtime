@@ -2196,7 +2196,16 @@ impl HostShared {
             #[cfg(test)]
             let forced_condition = self.take_policy_condition_for_test()?;
             let mut policy = lock(self.policy()?, HostLocation::RecordPolicyDispatchOutcome)?;
-            let decision = policy.decide_condition(decision_id, input, &rule)?;
+            // MAINT-HOLD (H7): a run a maintenance page ended (at its entry, in its main package,
+            // or in its switch's startup package) settles by its own condition, which counts none
+            // of the pair's condition terminations and is never exhausted; a sensitive task's
+            // only when its main package did not start.
+            let main_started = matches!(entry, Some(EntrySettlement::TargetStarted { .. }));
+            let decision =
+                match policy.maintenance_condition(decision_id, input, &rule, main_started)? {
+                    Some(condition) => ConditionDecision::Condition(condition),
+                    None => policy.decide_condition(decision_id, input, &rule)?,
+                };
             #[cfg(test)]
             let decision = forced_condition.map_or(decision, ConditionDecision::Condition);
             // Workflow #490 ENTRY-A (`contracts/policy-suspension.md`, "A failure at the entry"):
@@ -3120,8 +3129,14 @@ fn reconcile_scheduled_policy_outcomes_for(
             // first time, so the live settlement's rule decides its `condition` from the
             // terminal's failure code. A run with no terminal (`policy_settlement_interrupted`,
             // Severe) is never ended by a condition.
+            // MAINT-HOLD (H7): a run a maintenance page ended settles by its own condition here
+            // too; whether its main package started is not known here, so a sensitive task's
+            // settles as one that started.
             let decision = match terminals.as_slice() {
-                [_] => policy.decide_condition(&decision_id, &input, rule)?,
+                [_] => match policy.maintenance_condition(&decision_id, &input, rule, true)? {
+                    Some(condition) => ConditionDecision::Condition(condition),
+                    None => policy.decide_condition(&decision_id, &input, rule)?,
+                },
                 _ => ConditionDecision::Ordinary,
             };
             let condition = match decision {

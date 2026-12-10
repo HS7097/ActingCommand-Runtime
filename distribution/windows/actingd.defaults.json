@@ -307,7 +307,8 @@
         "cost_commit_time_insufficient",
         "contained_task_paused",
         "contained_task_application_update_required",
-        "contained_task_person_required"
+        "contained_task_person_required",
+        "contained_task_maintenance"
       ],
       "max_per_occurrence": 2,
       "resume_stage": "s2",

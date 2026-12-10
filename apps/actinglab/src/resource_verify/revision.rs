@@ -22,7 +22,8 @@
 //!   crate's `goal_tables_package_revision`, as `pack-catalog.json`'s version is;
 //!   `interrupts.json`'s `limit_cause` and `result`, 6 (Workflow #411 B43, UPD-1a), an entry
 //!   without handlers or with the `result` `environment_reset`, 19 (Workflow #463 INT-1), and an
-//!   entry with the `result` `person_required`, 41 (#479 PERSON);
+//!   entry with the `result` `person_required`, 41 (#479 PERSON), and an entry with the `result`
+//!   `maintenance`, 44 (MAINT-HOLD);
 //!   `pack-catalog.json`, 16 (Workflow #477 PC-1 fix round 1), by its presence, and 24 when it is
 //!   of version 2 (Workflow #477 CV-1, register §1.507: the contract crate's
 //!   `catalog_package_revision`). The game root's tables need none (row 6: no member of a pack
@@ -266,6 +267,9 @@ const WITHIN_PAGE_REVISION: u64 = 42;
 /// Revision 42: a band of one line of a shared read's name boxes (OCR-BAND), the member
 /// `band_height` of a shared read's `lines` (a row of [`ROWS`]).
 const LINE_BAND_REVISION: u64 = 42;
+/// Revision 44: an `interrupts.json` entry whose `result` is `maintenance` (MAINT-HOLD), a row of
+/// [`ROWS`].
+const MAINTENANCE_REVISION: u64 = 44;
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
 /// and the members it reads: an operation's `expect_after`, its `expect_identity` and that one's
 /// `choice_of` (beside [`OPERATIONS`], [`SELECT`] and [`OPERATION_ID`]).
@@ -413,7 +417,7 @@ const fn when(
 /// cite, and the B train's sections, put into a revision: each with its file, its place, what it
 /// holds, its condition and its revision (`contracts/resource-verify.md`, "The `package` revision",
 /// lists them with their sources).
-const ROWS: [Row; 73] = [
+const ROWS: [Row; 74] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -848,6 +852,16 @@ const ROWS: [Row; 73] = [
         Place::Under("interrupts"),
         Holds::Text("person_required"),
         PERSON_REQUIRED_REVISION,
+    ),
+    // 44, MAINT-HOLD (contracts/package-reference.md, "Standard package root"): the word
+    // `maintenance` of an `interrupts.json` entry's `result`, which every Runtime before it refuses
+    // as `malformed`, so the whole game root is `standard_pack_root_invalid` there.
+    holding(
+        INTERRUPTS,
+        "result",
+        Place::Under("interrupts"),
+        Holds::Text("maintenance"),
+        MAINTENANCE_REVISION,
     ),
     // 42 (contracts/selection-graph.md, "A scan that seeks its page", "The drag within the sought
     // page"): a seek's `within_page`, the member of the object a scan's `seek` holds, whatever it

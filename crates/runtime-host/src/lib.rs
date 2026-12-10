@@ -54,6 +54,8 @@ mod host;
 mod idle_action;
 mod ipc;
 mod ledger_maintenance;
+// MAINT-HOLD: the instance fact `health.application.maintenance` and the deferral it gives.
+mod maintenance;
 mod monitor;
 pub use ledger_maintenance::{
     LedgerMaintenanceFailure, LedgerMaintenanceOperation, LedgerMaintenanceReceipt,

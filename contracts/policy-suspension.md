@@ -1765,8 +1765,8 @@ code is listed in `scheduling.rerun.condition_codes`. The default list is
 `recognition_sample_deadline_exceeded`, `candidate_sample_deadline_exceeded`,
 `blackout_run_stopped` (`scheduling-blackout.md`), `perf_run_yielded` and `perf_hold_expired`
 (Workflow #385), `cost_commit_time_insufficient` (`cost-commit.md`), `contained_task_paused`,
-`contained_task_application_update_required` and (#479 PERSON, since 0.12.116)
-`contained_task_person_required`.
+`contained_task_application_update_required`, (#479 PERSON, since 0.12.116)
+`contained_task_person_required` and (MAINT-HOLD, since 0.12.153) `contained_task_maintenance`.
 A sampling timeout ends a run only after its observe-only retries ran out: an observation that
 times out is repeated without repeating any input, `scheduling.recognition.sample_timeout_retries`
 times (default 2; slice SR-1) plus the pacing curve's extra retries of the step's stage (Workflow
@@ -1793,6 +1793,23 @@ resume of the instance with the word that the page is dealt with (`person_dealt_
 owed rerun then goes first. That resume also ends the instance's stretch of entry blocks ("A
 failure at the entry"), so a later failure at its entry climbs and tells a person as in a new
 stretch.
+
+**A game closed for maintenance** (MAINT-HOLD, since 0.12.153; a changed default as UPD-1's). A
+scheduled run that met a maintenance page ([package-reference.md](package-reference.md),
+`interrupts.json` `result`) ends with `contained_task_maintenance`, and so is settled a run whose
+switch before it failed at `startup_package` with that code (`application_switch_failed`,
+`failure_code` `contained_task_maintenance`): a condition whose counts are given back whatever
+`refund_counts` says, which adds to no streak, is not rerun at once and owes its rerun, which the
+maintenance deferral ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals")
+holds until its time. It adds nothing to the pair's condition terminations: its record's `count` is
+the pair's count as it stood (1 when none), an owed rerun of the same occurrence is left as it was,
+and one it owes alone (its `failure_code` the code) counts none for the next condition; so no
+`max_per_occurrence` counts it and it is never `policy_rerun_exhausted`, however often the pair
+meets the page. Nor does it count in the pair's failures in a row (a fact refresh's rest), its
+failure pacing, its entry count or its evidence ("A failure at the entry"), or the instance's
+series of failed switches. A sensitive task's run settles so only when it executed no step of its
+own (its main package did not start, or its switch failed); one that met the page after its main
+package started stays an ordinary failure, as above. The switch's own cooldown runs as before.
 
 **Decided once.** The live settlement decides it from the failure code, the configuration and
 the number of consecutive condition terminations of the pair in this occurrence, and writes the
@@ -1895,8 +1912,8 @@ None of these codes triggers the recovery ladder.
 | Key | Default | Meaning |
 |---|---|---|
 | `scheduling.recognition.sample_timeout_retries` | 2 | Base number of observe-only retries of a timed-out observation |
-| `scheduling.rerun.condition_codes` | the eleven codes above (`contained_task_paused` since 0.12.28, decision 92; `contained_task_application_update_required` since 0.12.30, UPD-1; `contained_task_person_required` since 0.12.116, #479 PERSON) | Codes that end a run by a condition; read when a run is first settled (live settlement or reconciliation from its terminal). Every entry is a code the catalog lists and has not retired |
-| `scheduling.rerun.max_per_occurrence` | 2 | Condition terminations per occurrence before an ordinary failure; read when a run is first settled (live settlement or reconciliation from its terminal) |
+| `scheduling.rerun.condition_codes` | the twelve codes above (`contained_task_paused` since 0.12.28, decision 92; `contained_task_application_update_required` since 0.12.30, UPD-1; `contained_task_person_required` since 0.12.116, #479 PERSON; `contained_task_maintenance` since 0.12.153, MAINT-HOLD) | Codes that end a run by a condition; read when a run is first settled (live settlement or reconciliation from its terminal). Every entry is a code the catalog lists and has not retired |
+| `scheduling.rerun.max_per_occurrence` | 2 | Condition terminations per occurrence before an ordinary failure (a maintenance end counts none); read when a run is first settled (live settlement or reconciliation from its terminal) |
 | `scheduling.rerun.resume_stage` | S2 | Highest pacing stage at which an owed rerun runs |
 | `scheduling.rerun.resume_settle_ms` | 60,000 | How long the stage must stay at or below the resume stage |
 | `scheduling.rerun.promote` | true | Rank owed reruns first |

@@ -291,7 +291,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   revision, so [3, 42]. LINEAR-IDENTITY raises it to 43: a select step's own `expect_identity`
 ///   in a `linear_steps` package, which every Runtime before it refuses at admission
 ///   (`contained_task_linear_invalid`, `reason=expect_identity`); a pack without it keeps its
-///   revision, so [3, 43].
+///   revision, so [3, 43]. MAINT-HOLD raises it to 44: the word `maintenance` of an
+///   `interrupts.json` entry's `result`, which every Runtime before it refuses as `malformed`; a
+///   root without it keeps its revision, so [3, 44].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -370,7 +372,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 13]),
-    ("package", [3, 43]),
+    ("package", [3, 44]),
     ("runtime-client", [12, 22]),
     ("runtime-outcomes", [1, 1]),
 ];

@@ -658,6 +658,7 @@ impl HostShared {
             if let Some(seed) = &seed {
                 self.seed_policy_instance_facts_with(seed, device_self_checked)?;
                 self.seed_application_update_fact_of(&alias)?;
+                self.seed_maintenance_fact_of(&alias)?;
             }
             self.admit_instance_live(
                 &mut policy,

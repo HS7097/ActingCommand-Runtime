@@ -385,6 +385,12 @@ impl IdleDraft {
             } else {
                 None
             };
+            // MAINT-HOLD: a reading the maintenance deferral holds back is due no earlier than
+            // its end (the only time `held_ahead` names for the fact refresh).
+            let at = match held_ahead {
+                Some(release) => at.zip(release).map(|(own, end)| own.max(end)),
+                None => at,
+            };
             self.reading_due = earliest(self.reading_due, at);
         } else {
             self.task_due |= due;
@@ -538,15 +544,27 @@ impl ScheduleExplanationTable {
             };
             let wake = wakes.entry(alias).or_default();
             *wake = earliest(*wake, decision.next_wake_unix_ms);
+            let held_ahead = gates
+                .held_ahead
+                .get(alias)
+                .and_then(|tasks| tasks.get(&decision.task_id))
+                .copied();
+            // MAINT-HOLD: a decision the maintenance deferral held is held back until its end, as
+            // a candidate a later position holds back is (a decision the round settled before the
+            // closure has no wake of its own but its reason names the end); with a later
+            // position's release as well, the later of the two, none when either names none.
+            let held_ahead = match crate::maintenance::held_until(decision) {
+                Some(until) => Some(match held_ahead {
+                    Some(release) => release.zip(until).map(|(later, end)| later.max(end)),
+                    None => until,
+                }),
+                None => held_ahead,
+            };
             idle.entry(alias).or_default().add(
                 decision,
                 evaluated_at_unix_ms,
                 gates.held_back.get(alias).copied(),
-                gates
-                    .held_ahead
-                    .get(alias)
-                    .and_then(|tasks| tasks.get(&decision.task_id))
-                    .copied(),
+                held_ahead,
                 // #479 PERSON fix round 1: a decision the person's wait held is left out as one
                 // position 4a holds: no wake runs a startup package for it.
                 gates.update_hold.holds(decision) || crate::person_required::holds(decision),

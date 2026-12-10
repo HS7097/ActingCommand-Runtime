@@ -614,6 +614,12 @@ pub enum InterruptResult {
     /// [`PERSON_REQUIRED_FACT_KEY`] with the page, which holds every task of the instance until a
     /// person's resume of the instance with `person_dealt_with` lets it go (fix round 1).
     PersonRequired,
+    /// MAINT-HOLD (since 0.12.153, `package` 44): the page says the game is closed for
+    /// maintenance: the run ends with `contained_task_maintenance`, and the Runtime records the
+    /// instance fact [`MAINTENANCE_FACT_KEY`] one higher and stops the instance's application;
+    /// the instance's tasks wait for a time that grows with the count, and the next run starts the
+    /// game cold.
+    Maintenance,
 }
 
 /// UPD-1: the instance fact the Runtime records for [`InterruptResult::ApplicationUpdateRequired`]
@@ -627,6 +633,13 @@ pub const APPLICATION_UPDATE_REQUIRED_FACT_KEY: &str = "health.application.updat
 /// or the empty text once a person let the instance go. Only the Runtime writes it, and no timeline
 /// event of a game root's `schedule.json` may invalidate it: the composer refuses such an event.
 pub const PERSON_REQUIRED_FACT_KEY: &str = "health.application.person_required";
+
+/// MAINT-HOLD: the instance fact the Runtime records for [`InterruptResult::Maintenance`]
+/// (`contracts/instance-fact-store.md`, "Maintenance facts"): an integer, how many runs in a row
+/// met a maintenance page on the instance (0: none since a run of its tasks succeeded). Only the
+/// Runtime writes it, and no timeline event of a game root's `schedule.json` may invalidate it: the
+/// composer refuses such an event.
+pub const MAINTENANCE_FACT_KEY: &str = "health.application.maintenance";
 
 /// Workflow #411 B43: what an interrupt page met once more than its `max_per_run` says
 /// (`limit_cause`). The data names the cause; the Runtime names no page.
@@ -863,7 +876,8 @@ pub fn parse_standard_pack_pages(
 /// #411 B43: an optional `limit_cause` that is not `"pack_logic"` or `"environment"` is
 /// `malformed`, as every member of another type is. UPD-1: an optional `result` that is not
 /// `"application_update_required"` (Workflow #463 INT-1: or `"environment_reset"`; #479 PERSON: or
-/// `"person_required"`) is `malformed` too, and one on an entry whose `then` is not `end_run` is
+/// `"person_required"`; MAINT-HOLD: or `"maintenance"`) is `malformed` too, and one on an entry
+/// whose `then` is not `end_run` is
 /// `interrupt_result_invalid` at `/interrupts/<i>/result`. Workflow #463 INT-1 (since 0.12.73):
 /// an entry whose `then` is `end_run` may name no handler (0..=8); with another `then` an empty
 /// `handlers` stays `packages_count` at `/interrupts/<i>/handlers`; and `limit_cause` beside an
@@ -1594,6 +1608,48 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    /// MAINT-HOLD test 9 (the shared static check of the Runtime, `package bundle` and
+    /// `standard-pack check`): an entry may declare `result: "maintenance"` with `then: "end_run"`,
+    /// with a handler or none, and it serializes back as written; on an entry whose `then` is
+    /// `resume` or `{"run": [...]}` it is `interrupt_result_invalid` at `/interrupts/<i>/result`.
+    #[test]
+    fn maint_hold_an_interrupt_s_result_maintenance_is_read_only_with_end_run() {
+        let mut named = interrupts();
+        named["interrupts"][2]["result"] = json!("maintenance");
+        let read = read_interrupts(&named).expect("the word on end_run");
+        assert_eq!(
+            read.interrupts[2].result,
+            Some(InterruptResult::Maintenance)
+        );
+        assert_eq!(
+            serde_json::to_value(&read.interrupts[2]).expect("an interrupt")["result"],
+            json!("maintenance")
+        );
+        let mut bare = named.clone();
+        bare["interrupts"][2]["handlers"] = json!([]);
+        assert_eq!(
+            read_interrupts(&bare)
+                .expect("the word on end_run with no handler")
+                .interrupts[2]
+                .result,
+            Some(InterruptResult::Maintenance)
+        );
+        for index in [0_usize, 1] {
+            let mut misplaced = interrupts();
+            misplaced["interrupts"][index]["result"] = json!("maintenance");
+            assert_eq!(
+                read_interrupts(&misplaced).map(|_| ()),
+                Err(issue(
+                    STANDARD_PACK_INTERRUPTS_FILE,
+                    StandardPackProblem::InterruptResultInvalid,
+                    &format!("/interrupts/{index}/result")
+                )),
+                "entry {index}"
+            );
+        }
+        assert_eq!(MAINTENANCE_FACT_KEY, "health.application.maintenance");
     }
 
     #[test]

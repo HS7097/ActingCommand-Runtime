@@ -1228,6 +1228,19 @@ emulator of a waiting device. Its automatic emulator start is held too (`automat
 restart and recognition, and an idle wake after `stop_emulator`; relief may still stop its
 emulator ("Relief below the start gate"), which then stays stopped until the person's word.
 
+**A game closed for maintenance (MAINT-HOLD, since 0.12.153).** A rung's package run that ends
+with `contained_task_maintenance` (a shared interrupt page whose entry declares `result:
+"maintenance"`) stops the ladder there in the same way, by its code: the rung is recorded `failed`
+with `recovery_ladder_interrupted` caused by that code, and the ladder ends `exhausted` at Warning,
+climbing no further, since no restart opens a game before its maintenance ends. The rung's run
+already counted the instance's `health.application.maintenance` one higher and, where the instance
+declares a startup package, stopped its application. Unlike the two above, the instance's entry block, if
+one stands, ends there and its held recovery is dropped with its record, and the stretch stays open
+to later climbs: once the maintenance deferral's time has passed
+([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals") a candidate is
+dispatched, which is the next try, rather than the instance waiting for a person. Nothing else
+holds its ladders, starts or idle actions.
+
 **Busy ends (#411 B37, slice A35-S1; coordinator decisions Q1 to Q3 of 2026-10-21).** A rung's
 package run that completes `success` on a `scheduling_outcome` mapping its package marks `busy`
 ([resource-declarations.md](resource-declarations.md), "Busy outcome mappings") ended on a page

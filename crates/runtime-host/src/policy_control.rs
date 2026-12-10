@@ -2,7 +2,7 @@
 
 //! Runtime-owned failure, activity-window, and loop-budget state.
 
-use crate::codes::{HostCode, HostLocation, PauseCause};
+use crate::codes::{ApplicationSwitchStep, HostCode, HostLocation, MaintenanceCode, PauseCause};
 use crate::error::spelled;
 use crate::failure_identity::FailureIdentity;
 use crate::suspension_lift::{PausedPackages, SuspensionLiftView};
@@ -90,6 +90,51 @@ pub(crate) fn entry_blocked(failure: &PolicyFailureRecord) -> bool {
             .as_deref()
             .and_then(FailureIdentity::parse)
             .is_some_and(|identity| identity.at_entry())
+}
+
+/// MAINT-HOLD (H7; `contracts/policy-suspension.md`, "A game closed for maintenance"): whether a
+/// failed run's `outcome` says a maintenance page ended it: its code is `contained_task_maintenance`,
+/// or (H7 point 3) the run's switch before it failed at `startup_package` with that code as the
+/// step's own (`application_switch_failed`, `application_switch_step` `startup_package`,
+/// `failure_code`). Read from the outcome alone, so a replay reads what the live settlement read.
+pub(crate) fn maintenance_end(outcome: &Outcome) -> bool {
+    let code = MaintenanceCode::RunEnded.as_str();
+    let failure = scheduled_failure_code_str(outcome);
+    if failure.as_str() == code {
+        return true;
+    }
+    maintenance_switch(outcome)
+}
+
+/// MAINT-HOLD (H7 point 3): whether `outcome` is the failed switch before a run whose startup
+/// package met a maintenance page (`application_switch_failed` at `startup_package`, its step's own
+/// code `contained_task_maintenance`): the run executed no step of its own.
+fn maintenance_switch(outcome: &Outcome) -> bool {
+    scheduled_failure_code_str(outcome).as_str() == HostCode::ApplicationSwitchFailed.as_str()
+        && outcome
+            .value("application_switch_step")
+            .and_then(serde_json::Value::as_str)
+            == Some(ApplicationSwitchStep::StartupPackage.as_str())
+        && outcome
+            .value("failure_code")
+            .and_then(serde_json::Value::as_str)
+            == Some(MaintenanceCode::RunEnded.as_str())
+}
+
+/// MAINT-HOLD (H7 point 2): whether an owed rerun was owed by a maintenance end alone (its
+/// `failure_code` is `contained_task_maintenance`): it stands for no condition termination of the
+/// pair, so the next one counts from 1 beside it.
+fn owed_by_maintenance(owed: &PolicyConditionReruns) -> bool {
+    owed.failure_code.as_str() == MaintenanceCode::RunEnded.as_str()
+}
+
+/// MAINT-HOLD (H7 point 6): whether `input` is a failure a maintenance page ended
+/// ([`maintenance_end`]).
+fn input_maintenance_end(input: &PolicyExecutionInput) -> bool {
+    matches!(
+        input,
+        PolicyExecutionInput::Failed { outcome, .. } if maintenance_end(outcome)
+    )
 }
 
 /// Workflow #490 ENTRY-A fix round 5 (ruling 1): whether `input` is a failure whose identity's `F`
@@ -1483,7 +1528,11 @@ impl PolicyControlState {
         // a sensitive task's too: its main package executed no step, so the sensitive rule (pause
         // at the first failure) does not apply and the record says so (`sensitive` false), as the
         // record of any other task's failure at the entry does.
-        let sensitive = task.sensitive && !(condition.is_some() && input_at_entry(input));
+        // MAINT-HOLD (H7 point 6): so does a run a maintenance page ended that settles by its
+        // condition, which a sensitive task's does only when it executed no step of its own
+        // ([`Self::maintenance_condition`]).
+        let sensitive = task.sensitive
+            && !(condition.is_some() && (input_at_entry(input) || input_maintenance_end(input)));
         // Only a recoverable failure of a task that is not sensitive settles by a condition: its
         // record continues, and a sensitive or severe failure pauses (register S1).
         if condition.is_some()
@@ -1716,8 +1765,10 @@ impl PolicyControlState {
         }
         let window_end = condition_window_end(profile, admission)?;
         let pair = (intent.task_id.clone(), intent.instance_id.clone());
+        // MAINT-HOLD (H7 point 2): a rerun owed by maintenance ends alone counts none of the
+        // pair's condition terminations.
         let count = match self.condition_reruns.get(&pair) {
-            Some(owed) if owed.expires_at_unix_ms == window_end => {
+            Some(owed) if owed.expires_at_unix_ms == window_end && !owed_by_maintenance(owed) => {
                 owed.count.checked_add(1).ok_or_else(|| {
                     fatal(
                         HostCode::PolicyFailureCountOverflow,
@@ -1767,6 +1818,58 @@ impl PolicyControlState {
             refunded: true,
             count: 1,
             expires_at_unix_ms: condition_window_end(profile, admission)?,
+        }))
+    }
+
+    /// MAINT-HOLD (H7; `contracts/policy-suspension.md`, "A game closed for maintenance"): the
+    /// condition the first settlement of `intent`'s run settles by when a maintenance page ended it
+    /// ([`maintenance_end`]) and `rule` lists `contained_task_maintenance`: its counts given back
+    /// whatever `scheduling.rerun.refund_counts` says, and `count` the pair's condition
+    /// terminations in this occurrence as they stood before it (1 when none): a maintenance end
+    /// adds none, so no `max_per_occurrence` counts it and it is never exhausted. Point 6: a
+    /// sensitive task's run is settled so only when it executed no step of its own (`main_started`
+    /// false: a failure at its entry; or its switch failed), else `None` and it settles as before.
+    /// `None` too for a success, a stop, a severe failure and any other failure. The record keeps
+    /// it, so a replay never calls this; [`Self::commit_paced_execution`] leaves an owed rerun of
+    /// the same occurrence as it was beside it.
+    pub(crate) fn maintenance_condition(
+        &self,
+        catalog: &CompiledCatalog,
+        intent: &DispatchIntent,
+        admission: &PolicyAdmissionRecord,
+        input: &PolicyExecutionInput,
+        rule: &ConditionRule,
+        main_started: bool,
+    ) -> RuntimeHostResult<Option<PolicyConditionSettlement>> {
+        let PolicyExecutionInput::Failed {
+            outcome,
+            class: PolicyFailureClass::Recoverable,
+            ..
+        } = input
+        else {
+            return Ok(None);
+        };
+        if !maintenance_end(outcome)
+            || !rule
+                .condition_codes
+                .contains(MaintenanceCode::RunEnded.as_str())
+        {
+            return Ok(None);
+        }
+        let (task, profile) = task_and_profile(catalog, intent)?;
+        if task.sensitive && main_started && !maintenance_switch(outcome) {
+            return Ok(None);
+        }
+        let window_end = condition_window_end(profile, admission)?;
+        let pair = (intent.task_id.clone(), intent.instance_id.clone());
+        let count = match self.condition_reruns.get(&pair) {
+            Some(owed) if owed.expires_at_unix_ms == window_end => owed.count,
+            _ => 1,
+        };
+        Ok(Some(PolicyConditionSettlement {
+            refunded: true,
+            count,
+            expires_at_unix_ms: window_end,
         }))
     }
 
@@ -1968,7 +2071,35 @@ impl PolicyControlState {
                 })
             }
         };
-        if !at_entry {
+        // MAINT-HOLD (H7 point 2): a run a maintenance page ended, settled by a condition, leaves
+        // the pair's owed rerun of the same occurrence as it was, so its count of condition
+        // terminations moves by none; with none owed there it owes one, as any condition does,
+        // marked by its code as owed by maintenance alone.
+        let maintenance = match &data.outcome {
+            PolicyExecutionOutcome::Failed { failure } => {
+                failure.condition.is_some() && maintenance_end(&failure.outcome)
+            }
+            PolicyExecutionOutcome::Succeeded { .. } | PolicyExecutionOutcome::Stopped { .. } => {
+                false
+            }
+        };
+        if maintenance {
+            if let Some(owed) = owed {
+                let kept = self
+                    .condition_reruns
+                    .get(&key)
+                    .is_some_and(|held| held.expires_at_unix_ms == owed.expires_at_unix_ms);
+                if !kept {
+                    self.condition_reruns.insert(
+                        key.clone(),
+                        PolicyConditionReruns {
+                            failure_code: MaintenanceCode::RunEnded.code().into(),
+                            ..owed
+                        },
+                    );
+                }
+            }
+        } else if !at_entry {
             match owed {
                 Some(owed) => {
                     self.condition_reruns.insert(key.clone(), owed);

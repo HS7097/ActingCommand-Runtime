@@ -90,6 +90,7 @@ use crate::codes::ApplicationUpdateCode;
 use crate::codes::EntryRecoveryEnd;
 use crate::codes::HostCode;
 use crate::codes::HostLocation;
+use crate::codes::MaintenanceCode;
 use crate::codes::PersonRequiredCode;
 use crate::error::spelled;
 use crate::failure_identity::identifier_text;
@@ -3130,12 +3131,18 @@ impl HostShared {
                     // so does a page only a person can deal with (`contained_task_person_required`):
                     // no restart cures it, and the screen is left to the person as it is
                     // (`ClimbEnd::PersonRequired`).
+                    // MAINT-HOLD (H8): so does a page of a game closed for maintenance
+                    // (`contained_task_maintenance`): no restart opens the game before the
+                    // maintenance ends (`ClimbEnd::Maintenance`).
                     RungAttempt::Failed { run_id, reason }
                         if reason == ApplicationUpdateCode::RunEnded.as_str()
-                            || reason == PersonRequiredCode::RunEnded.as_str() =>
+                            || reason == PersonRequiredCode::RunEnded.as_str()
+                            || reason == MaintenanceCode::RunEnded.as_str() =>
                     {
                         let climb = if reason == PersonRequiredCode::RunEnded.as_str() {
                             ClimbEnd::PersonRequired
+                        } else if reason == MaintenanceCode::RunEnded.as_str() {
+                            ClimbEnd::Maintenance
                         } else {
                             ClimbEnd::UpdateDialog
                         };
@@ -5132,6 +5139,10 @@ impl HostShared {
             Some(EntryEffect::PersonRequired) => {
                 self.note_entry_recovery_failed(pending, EntryRecoveryEnd::PersonRequired)
             }
+            // MAINT-HOLD (H8): the instance's entry block ends with its held recovery dropped (with
+            // its record), so once the maintenance deferral's time has passed a candidate is
+            // dispatched, which is the try; the stretch is not closed to later climbs.
+            Some(EntryEffect::Maintenance) => self.end_entry_block(pending.instance_id),
             // A blackout that covers the instance ends its block there and drops the recovery
             // (nothing is dispatched inside it, and SR-4a3 raises nothing after it); one that only
             // comes within the rung's time limit holds the recovery until its end, and the block
@@ -5189,6 +5200,9 @@ enum ClimbEnd {
     /// #479 PERSON: a page only a person can deal with ended a rung's run: no climb again in the
     /// stretch, as after the update dialog.
     PersonRequired,
+    /// MAINT-HOLD (H8): a page of a game closed for maintenance ended a rung's run: the instance's
+    /// entry block ends, its held recovery dropped.
+    Maintenance,
 }
 
 /// Workflow #490 ENTRY-A fix round 1 (`entry_blocks.rs`): what one of a ladder's facts tells the
@@ -5208,6 +5222,11 @@ enum EntryEffect {
     /// #479 PERSON: a page only a person can deal with ended a rung's run, which ends the ladder
     /// `exhausted` at Warning: the block's ladder is not climbed again in its stretch.
     PersonRequired,
+    /// MAINT-HOLD (H8): a page of a game closed for maintenance ended a rung's run, which ends the
+    /// ladder `exhausted` at Warning: the block ends and its held recovery is dropped, so the
+    /// instance is held by the maintenance deferral alone and a candidate is let through once its
+    /// time has passed.
+    Maintenance,
     /// A blackout dropped the ladder; `until_unix_ms` is the blackout's end.
     Blackout { until_unix_ms: u64 },
     /// A transient obstacle refused the ladder (its admission's refusal, another ladder that holds
@@ -5237,6 +5256,7 @@ fn entry_effect(phase: &RuntimeLifecyclePhase, climb: ClimbEnd) -> Option<EntryE
                     ClimbEnd::Interrupted => EntryEffect::Interrupted,
                     ClimbEnd::UpdateDialog => EntryEffect::UpdateDialog,
                     ClimbEnd::PersonRequired => EntryEffect::PersonRequired,
+                    ClimbEnd::Maintenance => EntryEffect::Maintenance,
                 }),
                 RecoveryLadderOutcome::Planned => None,
             }

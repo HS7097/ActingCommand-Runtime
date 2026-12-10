@@ -1462,8 +1462,9 @@ impl ContainedRunControl {
         let _ = self.host_package.set(());
     }
 
-    /// Workflow #390 EXEC-3: whether the host started the run itself.
-    fn is_host_package(&self) -> bool {
+    /// Workflow #390 EXEC-3: whether the host started the run itself. MAINT-HOLD: `pub(super)` for
+    /// the maintenance fact's set-back (`maintenance_hold.rs`).
+    pub(super) fn is_host_package(&self) -> bool {
         self.host_package.get().is_some()
     }
 
@@ -2182,7 +2183,9 @@ pub(super) struct RuntimeContainedTask<'a> {
     pub(super) request: &'a ValidatedRuntimeRequest<'a>,
     pub(super) token: &'a LeaseToken,
     pub(super) instance_alias: &'a str,
-    connection_id: ConnectionId,
+    /// MAINT-HOLD: `pub(super)` for the stop of the instance's application at a maintenance page
+    /// (`standard_pack.rs`, `end_by_maintenance`).
+    pub(super) connection_id: ConnectionId,
     pub(super) task_id: IssuedTaskId,
     pub(super) run_id: IssuedRunId,
     execution_provenance: ExecutionBackendProvenance,
@@ -14050,6 +14053,12 @@ impl HostShared {
                     )?,
                 _ => None,
             };
+            // MAINT-HOLD (H9): whether the run is one of the instance's own startup package, read
+            // before the update's clear below takes what tells it.
+            let own_startup = draft
+                .update_clear_alias
+                .as_ref()
+                .is_some_and(|clear| clear.startup);
             // UPD-1 (design §3.3): a store update package's successful run (its readings, if
             // any, published) clears its instance's `health.application.update_required` before
             // its terminal, and so does (#503 UPD-START) a successful run of the instance's own
@@ -14057,6 +14066,15 @@ impl HostShared {
             let reading_failure = match reading_failure {
                 Some(failure) => Some(failure),
                 None => self.clear_application_update_before_terminal(&mut draft)?,
+            };
+            // MAINT-HOLD (H9): a successful run the host did not start itself, and no run of the
+            // instance's own startup package, sets the instance's
+            // `health.application.maintenance` back to 0; a store refusal fails the run instead.
+            let reading_failure = match reading_failure {
+                Some(failure) => Some(failure),
+                None => {
+                    self.clear_maintenance_before_terminal(request, token, &mut draft, own_startup)?
+                }
             };
             let gate = lock(
                 &self.fact_write_gate,

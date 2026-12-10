@@ -72,12 +72,13 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     APPLICATION_UPDATE_REQUIRED_FACT_KEY, BundleMaintenance, CatalogBusinessPlaces,
-    CatalogCompileWarning, IrreversiblePackages, SCHEDULE_POOL_VALUATION_ORIGIN_MEMBER,
-    SCHEDULE_RULE_FIXED_VALUE_MEMBER, SCHEDULE_RULE_REALIZATION_MEMBER,
-    SCHEDULE_RULE_VARIABLES_MEMBER, STANDARD_PACK_SCHEDULE_FILE, ScheduleItem, ScheduleMember,
-    ScheduleRule, ScheduleValueOrigin, StandardPackClassification, StandardPackProblem,
-    StandardPackRoot, StandardPackRootIssue, StandardPackSchedule, classify_standard_pack_packages,
-    parse_standard_pack_schedule, standard_pack_maintenance_packages, take_catalog_business,
+    CatalogCompileWarning, IrreversiblePackages, MAINTENANCE_FACT_KEY,
+    SCHEDULE_POOL_VALUATION_ORIGIN_MEMBER, SCHEDULE_RULE_FIXED_VALUE_MEMBER,
+    SCHEDULE_RULE_REALIZATION_MEMBER, SCHEDULE_RULE_VARIABLES_MEMBER, STANDARD_PACK_SCHEDULE_FILE,
+    ScheduleItem, ScheduleMember, ScheduleRule, ScheduleValueOrigin, StandardPackClassification,
+    StandardPackProblem, StandardPackRoot, StandardPackRootIssue, StandardPackSchedule,
+    classify_standard_pack_packages, parse_standard_pack_schedule,
+    standard_pack_maintenance_packages, take_catalog_business,
     validate_standard_pack_schedule_references,
 };
 use serde::Serialize;
@@ -1851,12 +1852,23 @@ fn read_game(
     // invalidates the Runtime's application update fact. A reset that cleared it would leave the
     // store update rule's trigger reading the key missing (Unknown), so the rule would never run,
     // while the Runtime's gate, which reads the fact as recorded, kept holding the instance.
-    if let Some(pointer) = first_application_update_invalidation(&schedule) {
+    if let Some(pointer) = first_invalidation_of(&schedule, APPLICATION_UPDATE_REQUIRED_FACT_KEY) {
         return Err(refused(
             schedule_issue(StandardPackProblem::ScheduleInvalid, pointer),
             format!(
                 "a timeline event's {INVALIDATES_FACT_PREFIXES} may not cover \
                  {APPLICATION_UPDATE_REQUIRED_FACT_KEY}, which only the Runtime writes"
+            ),
+        ));
+    }
+    // MAINT-HOLD: nor the Runtime's maintenance fact, whose count and observation time the
+    // instance's deferral is read from.
+    if let Some(pointer) = first_invalidation_of(&schedule, MAINTENANCE_FACT_KEY) {
+        return Err(refused(
+            schedule_issue(StandardPackProblem::ScheduleInvalid, pointer),
+            format!(
+                "a timeline event's {INVALIDATES_FACT_PREFIXES} may not cover \
+                 {MAINTENANCE_FACT_KEY}, which only the Runtime writes"
             ),
         ));
     }
@@ -2372,15 +2384,16 @@ fn monthly_clock_in(node: &Value, pointer: &str) -> Option<String> {
 const INVALIDATES_FACT_PREFIXES: &str = "invalidates_fact_prefixes";
 
 /// UPD-1 fix round 5: the pointer of the first `invalidates_fact_prefixes` entry, in file order,
-/// that makes a timeline event invalidate [`APPLICATION_UPDATE_REQUIRED_FACT_KEY`]: an entry the
-/// key starts with (the key itself or any prefix of it, `health.` included), unless one of the
-/// event's `excludes_fact_prefixes` keeps the key, as `TimelineEvent::invalidates_key` reads the
-/// two. Entries that are no string are left to the compiler. `None` when no event invalidates it.
-fn first_application_update_invalidation(schedule: &StandardPackSchedule) -> Option<String> {
+/// that makes a timeline event invalidate `key` ([`APPLICATION_UPDATE_REQUIRED_FACT_KEY`];
+/// MAINT-HOLD: [`MAINTENANCE_FACT_KEY`]): an entry the key starts with (the key itself or any
+/// prefix of it, `health.` included), unless one of the event's `excludes_fact_prefixes` keeps the
+/// key, as `TimelineEvent::invalidates_key` reads the two. Entries that are no string are left to
+/// the compiler. `None` when no event invalidates it.
+fn first_invalidation_of(schedule: &StandardPackSchedule, key: &str) -> Option<String> {
     let covers = |prefix: &Value| {
         prefix
             .as_str()
-            .is_some_and(|prefix| APPLICATION_UPDATE_REQUIRED_FACT_KEY.starts_with(prefix))
+            .is_some_and(|prefix| key.starts_with(prefix))
     };
     schedule
         .timeline
