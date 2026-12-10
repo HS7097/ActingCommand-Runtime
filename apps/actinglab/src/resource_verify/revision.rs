@@ -119,6 +119,12 @@
 //! - **A band of one line of a shared read's name boxes**, 42 (OCR-BAND): the member `band_height`
 //!   of a `shared_ocr`'s `lines`, whatever it holds, in a pack of either mode, a row of [`ROWS`];
 //!   lines without it keep row 21's revision.
+//! - **A select step's own `expect_identity` in a step plan**, 43 (LINEAR-IDENTITY): an operation
+//!   of a task file whose `select` holds an object and whose `expect_after.expect_identity` names
+//!   the operation itself (`choice_of` its `id`), in a `linear_steps` pack, members of a page
+//!   graph's `expect_identity` that no row of [`ROWS`] can tell apart, so read on its own
+//!   ([`select_reads_its_own_identity`]); one on any other step, and a page-graph pack's, keep
+//!   their revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -260,6 +266,13 @@ const WITHIN_PAGE_REVISION: u64 = 42;
 /// Revision 42: a band of one line of a shared read's name boxes (OCR-BAND), the member
 /// `band_height` of a shared read's `lines` (a row of [`ROWS`]).
 const LINE_BAND_REVISION: u64 = 42;
+/// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
+/// and the members it reads: an operation's `expect_after`, its `expect_identity` and that one's
+/// `choice_of` (beside [`OPERATIONS`], [`SELECT`] and [`OPERATION_ID`]).
+const LINEAR_OWN_IDENTITY_REVISION: u64 = 43;
+const EXPECT_AFTER: &str = "expect_after";
+const EXPECT_IDENTITY: &str = "expect_identity";
+const CHOICE_OF: &str = "choice_of";
 const LOOP: &str = "loop";
 const LOOP_FIRST: &str = "first";
 const OPERATION_ID: &str = "id";
@@ -911,7 +924,8 @@ impl Row {
 /// The `package` revision the zip's `entries` (its `interfaces.json` aside) need: the highest any
 /// entry needs (a task file with a scan without an end, 18, [`scan_without_end`]; with a
 /// `repeated_anchor` layout's shared read, 20, [`anchored_shared_read`]; of a `linear_steps` pack,
-/// with a loop whose select `first` declares `on_empty`, 40, [`loop_opens_with_on_empty`]),
+/// with a loop whose select `first` declares `on_empty`, 40, [`loop_opens_with_on_empty`], and with
+/// a select step's own `expect_identity`, 43, [`select_reads_its_own_identity`]),
 /// [`LINEAR_ENDINGS_REVISION`] when a pack declares an ending page ([`declares_linear_ending`]),
 /// [`PACKAGE_REVISION`] when nothing needs a later one.
 pub(crate) fn content_revision(entries: &BTreeMap<String, Vec<u8>>) -> u64 {
@@ -1100,6 +1114,9 @@ fn document_revision(
     if file == File::Task && linear && loop_opens_with_on_empty(&document) {
         revision = revision.max(LOOP_ON_EMPTY_REVISION);
     }
+    if file == File::Task && linear && select_reads_its_own_identity(&document) {
+        revision = revision.max(LINEAR_OWN_IDENTITY_REVISION);
+    }
     if file == File::Control && variables_beside_irreversible(&document) {
         revision = revision.max(IRREVERSIBLE_VARIABLES_REVISION);
     }
@@ -1180,6 +1197,32 @@ fn loop_opens_with_on_empty(task: &Value) -> bool {
         .filter_map(|operation| operation.get(SELECT))
         .filter_map(|select| select.get(ON_EMPTY))
         .any(|on_empty| !on_empty.is_null())
+}
+
+/// Revision 43 (LINEAR-IDENTITY; contracts/component-interfaces.md, the `package` row 43;
+/// contracts/linear-steps.md, "Select steps"): the task file `task` has an element of its
+/// `operations` whose `select` holds an object (row 13's select step) and whose
+/// `expect_after.expect_identity` names that element itself, its `choice_of` the element's `id`:
+/// the one `expect_identity` a `linear_steps` step plan admits from this revision on. Every Runtime
+/// before 43 refuses such a package at admission (`contained_task_linear_invalid`,
+/// `reason=expect_identity`); its members are those of a page graph's `expect_identity`, which
+/// every build reads, so no row of [`ROWS`] can tell it apart. The caller counts it in a
+/// `linear_steps` pack only; an `expect_identity` absent or `null`, one on any other step and a
+/// page-graph pack's keep their revision.
+fn select_reads_its_own_identity(task: &Value) -> bool {
+    task.get(OPERATIONS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|operation| operation.get(SELECT).is_some_and(Value::is_object))
+        .any(|operation| {
+            let choice_of = operation
+                .get(EXPECT_AFTER)
+                .and_then(|expectation| expectation.get(EXPECT_IDENTITY))
+                .and_then(|identity| identity.get(CHOICE_OF))
+                .and_then(Value::as_str);
+            choice_of.is_some() && choice_of == operation.get(OPERATION_ID).and_then(Value::as_str)
+        })
 }
 
 /// Raises `revision` to what `value`, held by the member `holder`, and everything below it need.

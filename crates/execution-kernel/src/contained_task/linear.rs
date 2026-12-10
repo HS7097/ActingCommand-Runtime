@@ -52,6 +52,16 @@
 //! ([`LinearStepEnd::Empty`]). A select step declares no retry, is not optional and its page is
 //! mapped to its `on_empty` key; a task without a select step is admitted and run as before.
 //!
+//! LINEAR-IDENTITY (`contracts/linear-steps.md`, "Select steps"; `package` revision 43): a select
+//! step may declare its own `expect_after.expect_identity`, whose `choice_of` names the step
+//! itself; one on any other step, or one that names another select step, stays refused
+//! (`expect_identity`). Its arrival must be its one destination page: not before a run of optional
+//! operations (`expect_identity_optional`) and not beside an ending page
+//! (`expect_identity_ending`). Once its arrival passed, and before the step finishes, the page
+//! graph's reading reads that page for the business ID the step's own tap chose in this attempt
+//! ([`PreparedContainedTask::linear_expect_identity`]); a mismatch ends the run before any later
+//! input. A task without such a declaration is admitted, run and recorded as before.
+//!
 //! Workflow #463 K2 (`contracts/linear-steps.md`, "Endings"; the coordinator's rulings 4 and 5 on
 //! board #463): a `scheduling_outcome` mapping whose terminal page is neither the target page nor a
 //! select step's `on_empty` page names an ending page, a page no operation leaves or reaches.
@@ -671,8 +681,10 @@ enum LinearDecided {
 
 /// How a select step's attempt ended without a failure (Workflow #506 S1).
 enum LinearSelected {
-    /// The chosen candidate was tapped.
-    Tapped,
+    /// The chosen candidate was tapped. LINEAR-IDENTITY: with the business ID of the step's
+    /// identity feature that the candidate read (`None` where it read none), which the step's own
+    /// `expect_identity` compares with its destination page.
+    Tapped(Option<String>),
     /// Workflow #463 K1: the step declares `on_empty` and decided `empty` with nothing unknown.
     Empty(LinearEmptyEnd),
     /// The step opened a round of the loop, whose condition, `continue` or the step's own empty
@@ -1121,6 +1133,9 @@ impl TaskProgram {
         };
         let mut operation_ids = BTreeSet::new();
         let mut steps = Vec::with_capacity(self.operations.len());
+        // LINEAR-IDENTITY: the select steps whose own `expect_identity` names themselves, whose
+        // arrival is held to one page once the plan is known (below).
+        let mut own_identities = Vec::new();
         for (index, operation) in self.operations.iter().enumerate() {
             // #411 B36/B19 (A35-S3): a wait step is a page-graph declaration. Workflow #407 LOAD-2:
             // a confirmation's wait page and loading are admitted (`validate_loading`).
@@ -1133,17 +1148,24 @@ impl TaskProgram {
             }
             // Workflow #463 K1: so is an `expect_identity`, which reads a select step's choice
             // back on the page-graph destination wait; a linear arrival does not run it.
-            if operation
+            // LINEAR-IDENTITY (`contracts/linear-steps.md`, "Select steps"): but a select step's
+            // own, whose `choice_of` names the step itself, is read after the step's arrival
+            // ([`PreparedContainedTask::linear_expect_identity`]); one on any other step, or one
+            // that names another select step, stays refused.
+            if let Some(identity) = operation
                 .expect_after
                 .as_ref()
                 .and_then(|expectation| expectation.expect_identity.as_ref())
-                .is_some_and(|identity| {
+                .filter(|identity| {
                     self.operations
                         .iter()
                         .any(|chooser| chooser.id == identity.choice_of && chooser.select.is_some())
                 })
             {
-                return Err(invalid("expect_identity", Some(operation)));
+                if identity.choice_of != operation.id || operation.select.is_none() {
+                    return Err(invalid("expect_identity", Some(operation)));
+                }
+                own_identities.push(index);
             }
             operation.validate(control, self.defaults, &self.schema_version)?;
             if !operation_ids.insert(operation.id.as_str()) {
@@ -1634,6 +1656,25 @@ impl TaskProgram {
                 }
             }
             plan.endings = endings;
+        }
+        // LINEAR-IDENTITY (`contracts/linear-steps.md`, "Select steps"): a select step's own
+        // `expect_identity` reads the one page its tap reaches, its destination. A step before a
+        // run of optional operations may reach the run's pages and its skip target
+        // (`expect_identity_optional`); a last step outside a run may reach an ending page beside
+        // its destination (`expect_identity_ending`).
+        for index in own_identities {
+            if plan.steps[index].run.is_some() {
+                return Err(invalid(
+                    "expect_identity_optional",
+                    Some(&self.operations[index]),
+                ));
+            }
+            if plan.candidates(index, &none_handled).pages.len() != 1 {
+                return Err(invalid(
+                    "expect_identity_ending",
+                    Some(&self.operations[index]),
+                ));
+            }
         }
         Ok(plan)
     }
@@ -2192,6 +2233,10 @@ impl PreparedContainedTask {
                 .max(window_min),
         };
         let mut attempt = 1;
+        // LINEAR-IDENTITY: the business ID a select step's tap chose in this attempt, which its own
+        // `expect_identity` reads back after its arrival; a select step has one attempt, so in a
+        // loop each round's step holds its own round's choice alone.
+        let mut chosen: Option<String> = None;
         loop {
             if budget_now(runtime, pace) >= deadline {
                 return Err(self
@@ -2274,7 +2319,7 @@ impl PreparedContainedTask {
                         frame,
                         (step_timing, gate, round.reads.as_mut()),
                     )? {
-                        LinearSelected::Tapped => {}
+                        LinearSelected::Tapped(identity) => chosen = identity,
                         LinearSelected::Empty(empty) => {
                             // No input was made: the step finishes on its page and the run ends.
                             Self::linear_step_finished(
@@ -2343,6 +2388,19 @@ impl PreparedContainedTask {
                 &mut loading,
             )? {
                 Ok(reached) => {
+                    // LINEAR-IDENTITY (`contracts/linear-steps.md`, "Select steps"): a select
+                    // step's own `expect_identity` reads its destination page once its arrival
+                    // passed and before the step finishes; a mismatch ends the run there.
+                    let reached = match step.effect {
+                        LinearEffect::Select => self.linear_expect_identity(
+                            runtime,
+                            run,
+                            (step_index, operation, step),
+                            reached,
+                            chosen.take(),
+                        )?,
+                        _ => reached,
+                    };
                     Self::linear_step_finished(
                         runtime,
                         step_index,
@@ -3299,7 +3357,7 @@ impl PreparedContainedTask {
                 .with_deadline(budget_observation_now(runtime, pace) + window);
             again = Some(frame);
         }
-        let input = loop {
+        let (input, identity) = loop {
             let frame = again.as_ref().unwrap_or(observation);
             let page = frame.page_label.clone();
             // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the round's
@@ -3397,15 +3455,20 @@ impl PreparedContainedTask {
                 step_timing = timing;
                 continue;
             }
-            break LinearInput {
-                action,
-                sampling,
-                guard: selected.guard,
-                input_context: selected.frame.input_context,
-            };
+            // LINEAR-IDENTITY: the chosen candidate's business ID goes out with the tap, for the
+            // step's own `expect_identity` after its arrival.
+            break (
+                LinearInput {
+                    action,
+                    sampling,
+                    guard: selected.guard,
+                    input_context: selected.frame.input_context,
+                },
+                selected.identity,
+            );
         };
         self.linear_send_input(runtime, run, step_index, operation, input)?;
-        Ok(LinearSelected::Tapped)
+        Ok(LinearSelected::Tapped(identity))
     }
 
     /// A step's one input once its decision held: the step's pre-input wait, the effect intent,
@@ -4081,6 +4144,45 @@ impl PreparedContainedTask {
         })?;
         Self::linear_step_finished(runtime, step_index, operation, &frame.page_label)?;
         Ok(LinearStepEnd::NotMet(Box::new(frame)))
+    }
+
+    /// LINEAR-IDENTITY (`contracts/linear-steps.md`, "Select steps"; `contracts/selection-graph.md`,
+    /// "Expected identity"): a select step's own `expect_identity`, read once its arrival passed on
+    /// `reached` and before the step finishes, by the page graph's one reading
+    /// ([`Self::expect_identity_on`]): `reached` first, then a poll every `expect_after.interval_ms`
+    /// until a Known reading or `expect_after.timeout_ms`, each poll's frame recognized against the
+    /// step's one destination page, as its arrival is, and no input sent. `chosen` is the business
+    /// ID this step's tap chose in this attempt, the only choice it compares with: the chosen ID
+    /// passes and the step goes on from the last frame read; every other end is that reading's
+    /// `selection_identity_mismatch` after the step's `StepFinished`, and the run ends there, no
+    /// step after it sending anything. A step that declares none reads nothing and goes on from
+    /// `reached`.
+    fn linear_expect_identity<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        run: LinearRun,
+        (step_index, operation, step): (u32, &TaskOperation, &LinearStep),
+        reached: PageObservation,
+        chosen: Option<String>,
+    ) -> Result<PageObservation, ContainedTaskRunError<R::Error>> {
+        let chosen = chosen
+            .map(|identity| std::collections::BTreeMap::from([(operation.id.clone(), identity)]))
+            .unwrap_or_default();
+        let destination = [step.to.as_str()];
+        let mut observation = Some(reached);
+        self.expect_identity_on(
+            runtime,
+            operation,
+            (step_index, operation.id.as_str()),
+            &mut observation,
+            &chosen,
+            (run.timing, Some(&destination[..])),
+        )?;
+        observation.ok_or_else(|| {
+            ContainedTaskRunError::Task(ContainedTaskError::new(
+                SharedCode::ContainedTaskPageUnknown.code(),
+            ))
+        })
     }
 
     fn linear_step_finished<R: ContainedTaskRuntime>(
