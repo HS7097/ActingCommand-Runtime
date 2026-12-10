@@ -892,7 +892,7 @@ fn send_direct_touch_command(
     let mut operation = proxy.input_with_frame(command.action(), frame);
     let mut captured_twice = false;
     if frame.is_some() && operation.as_ref().is_err_and(input_frame_unavailable) {
-        match press_frame(&endpoint, press_frames.as_deref_mut()) {
+        match press_frame(&endpoint, press_frames) {
             Ok(again) => {
                 frame = Some(again);
                 captured_twice = true;
