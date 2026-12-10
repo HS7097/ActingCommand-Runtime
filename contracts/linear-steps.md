@@ -101,7 +101,7 @@ one operation is at fault; an existing check keeps its existing code.
 | the application rules of "Application steps" below | `application_retry`, `any_from`, `any_requires_application`, `input_after_application_stop`, `application_without_home` |
 | an application entry declares no `prerequisite_package_id` ("Prerequisite packages" below) | `prerequisite_with_application_entry` |
 | the optional-step rules of "Optional steps" below | `optional_first_step`, `optional_application`, `optional_restart_segment_end`, `optional_settle`, `optional_candidates`, `transition_page` |
-| the select-step rules of "Select steps" below (Workflow #463 K1) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal` |
+| the select-step rules of "Select steps" below (Workflow #463 K1; LINEAR-IDENTITY, `package` 43: `expect_identity_optional`, `expect_identity_ending`, checked once the whole plan is known) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal`, `expect_identity_optional`, `expect_identity_ending` |
 | the key-step rules of "Key steps" below (Workflow #463 KP-1, since 0.12.69) | `key_unknown`, `key_retry`, `any_requires_application` |
 | the list-reading rules of "List reading steps" below (Workflow #428 S168-LK, since 0.12.78) | `read_list_before_optional`, `read_list_last`, `any_requires_application`, `when` |
 | the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry`; (Workflow #482 LOOP-EMPTY, since 0.12.112) `loop_select_on_empty` is no rule any more: a select `first` that declares `on_empty` is held to the select steps' rules | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
@@ -375,7 +375,9 @@ and then by these rules (`contained_task_linear_invalid`, `operation=<id>`):
 |---|---|
 | a select step is not optional: its page is its list, which it reads whatever it shows | `select_optional` |
 | a select step declares no `retryable`, `max_attempts` or `retry_interval_ms`: a retry after a scan would scan again after its moves, and a swallowed tap ends as the tap of a click step without a retry ends ("Retries") | `select_retry` |
-| no operation's `expect_after` declares an `expect_identity` whose `choice_of` names a select step: a linear arrival does not read it | `expect_identity` |
+| no operation's `expect_after` declares an `expect_identity` whose `choice_of` names a select step, but (LINEAR-IDENTITY, `package` 43) a select step's own, whose `choice_of` names the step itself ("Reading the choice back" below): one on any other step, or one that names another select step, is refused | `expect_identity` |
+| (LINEAR-IDENTITY) a select step that declares its own `expect_identity` is not the operation before a run of optional steps, whose tap may reach the run's pages or its skip target | `expect_identity_optional` |
+| (LINEAR-IDENTITY) a select step that declares its own `expect_identity` is not the last step where an ending page is a candidate beside its destination ("Endings") | `expect_identity_ending` |
 | a select step does not start from `any` ("Application steps") | `any_requires_application` |
 | the page of a select step that declares `on_empty` is not the task's target page: that page's one mapping would be the `on_empty` key's, and the host, which keys a run by the page it finished on ("Ledger"), would record a run that reached the target page as one that found nothing. Workflow #482 LOOP-EMPTY (since 0.12.112): this and the next rule hold a loop's select `first` that declares `on_empty` too, its page the loop page ("A bounded loop") | `select_on_empty_target` |
 | a select step that declares `on_empty`: exactly one `scheduling_outcome` mapping lists its page, and that mapping's key is its `on_empty` key (the one keyed-terminal rule; the page-graph coverage check that gives a page graph this rule is not run). Workflow #482 K1-S2 (since 0.12.112): the mappings counted are those without `uncertain`; when the step also declares `passed_over_key`, exactly one mapping with `uncertain` lists its page too, and that mapping's key is the second key ([selection-graph.md](selection-graph.md), "A second key for a passed-over end") | `select_on_empty_terminal` |
@@ -427,6 +429,24 @@ fail `selection_not_selected`; in a step that declares `on_empty` or selects ove
 package does not know or cannot read, which could change the decision, fails
 `selection_result_blocked` and is never skipped or guessed ([selection-graph.md](selection-graph.md),
 "Record per path"); each before any tap.
+
+**Reading the choice back** (LINEAR-IDENTITY, `package` revision 43). A select step whose tap opens
+a confirmation dialog may declare its own `expect_after.expect_identity`, `choice_of` naming the
+step itself, so that a name the list read wrongly is not confirmed. Once the step's arrival passed
+on its one destination page, and before its `StepFinished`, that page is read as on the page graph
+([selection-graph.md](selection-graph.md), "Expected identity"): the arrival's frame, then a frame
+every `expect_after.interval_ms` until a Known reading or `expect_after.timeout_ms`, each recognized
+against that page alone, with no input. It is compared with the business ID the step's own tap
+chose in this attempt, in a loop this round's. The chosen ID passes and the next step decides on
+the last frame read; any other end is `selection_identity_mismatch` after the step's
+`StepFinished`, and no later step sends anything: the dialog stays open, and nothing taps its
+cancel. An unknown reading never passes. Its limits: the dialog's name is mapped through the one
+identity declaration the list's is (its aliases, distances and confusions); a name the dialog
+wraps over two lines mostly reads as unknown, and the run fails without the press; a name it cuts
+short reads as unknown or as a shorter known name within the declaration's distance, so a choice
+of that shorter name could pass; and where the list and the dialog drop or cut the same part of a
+name, this reading does not catch it. A poll whose capture fails (a black picture among them) ends
+the run as on the page graph, with no input. It is a second piece of evidence, not a guarantee.
 
 **A list without its end** (Workflow #463 K-c, since 0.12.70, `package` revision 18; the owner's
 ruling on board #463, option A of question 221). A select that knows the item it wants scrolls

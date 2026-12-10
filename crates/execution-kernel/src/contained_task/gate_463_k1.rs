@@ -7,10 +7,11 @@
 // the chosen candidate's click box, after which the step goes on as a click step does. An empty
 // decision of a step that declares `on_empty` ends the run Completed on the step's page with its
 // key, with no input. A select step declares no retry, is not optional, never starts from any
-// screen and its `on_empty` page is mapped to its key; an `expect_identity` is refused, and an
-// `input_recheck` beside a select stays refused by the common operation check. Every other result
-// fails as on the page graph, before any tap. A package with `on_empty` stays no prerequisite and
-// no return-home package.
+// screen and its `on_empty` page is mapped to its key; an `expect_identity` on a later step is
+// refused (LINEAR-IDENTITY: the select step's own is admitted, `gate_463_k1/linear_identity.rs`),
+// and an `input_recheck` beside a select stays refused by the common operation check. Every other
+// result fails as on the page graph, before any tap. A package with `on_empty` stays no
+// prerequisite and no return-home package.
 //
 // Every expected value comes from those lines and the package values below, never from the code.
 // The packages are synthetic `neutral` packages, admitted by the kernel's own admission
@@ -38,6 +39,9 @@ use actingcommand_recognition_pack::{
 use serde_json::{Value, json};
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::FileOptions};
+
+// LINEAR-IDENTITY: a select step's own `expect_identity` in a step plan, on this gate's fixtures.
+mod linear_identity;
 
 const LINEAR_INVALID: &str = ExecutionKernelCode::ContainedTaskLinearInvalid.as_str();
 const OPERATION_INVALID: &str = ExecutionKernelCode::ContainedTaskOperationInvalid.as_str();
@@ -782,13 +786,6 @@ fn k1_linear_admission_refuses_a_select_step_by_each_rule_with_its_reason() {
             "reason=select_retry operation=pick",
         ),
         (
-            "the select step's own expect_identity",
-            with(&|task: &mut Value| {
-                task["operations"][1]["expect_after"]["expect_identity"] = identity.clone();
-            }),
-            "reason=expect_identity operation=pick",
-        ),
-        (
             "a later step's expect_identity of the select step",
             with(&|task: &mut Value| {
                 task["operations"][2]["expect_after"]["expect_identity"] = identity.clone();
@@ -827,6 +824,14 @@ fn k1_linear_admission_refuses_a_select_step_by_each_rule_with_its_reason() {
         assert_eq!(error.code().as_str(), LINEAR_INVALID, "{case}: {error}");
         assert_eq!(error.detail(), Some(detail), "{case}: {error}");
     }
+
+    // LINEAR-IDENTITY (contracts/linear-steps.md, "Select steps"): the select step's own
+    // `expect_identity`, whose `choice_of` names the step itself, is admitted; a later step's that
+    // names it stays refused above.
+    let own = with(&|task: &mut Value| {
+        task["operations"][1]["expect_after"]["expect_identity"] = identity.clone();
+    });
+    linear_admission(control(3), own).expect("the select step's own expect_identity is admitted");
 
     // The list page mapped while no select step declares `on_empty`: the target page is the only
     // terminal page, as before.

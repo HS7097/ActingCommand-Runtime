@@ -699,8 +699,9 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // `on_empty`, Workflow #479 APP-SYS and PERSON 41, a server's application per device system
     // in a root's `applications.json` and a shared interrupt's result `person_required`, and the
     // drag within a sought page and OCR-BAND 42, a seek's `within_page` and a band of one line of a
-    // shared read's lines.
-    assert_eq!(own, [3, KEY_REVISION + 25]);
+    // shared read's lines, and LINEAR-IDENTITY 43, a `linear_steps` select step's own
+    // `expect_identity`.
+    assert_eq!(own, [3, KEY_REVISION + 26]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));
     assert!(package_edge_holds(own, without_key));

@@ -940,10 +940,18 @@ pub enum OwnerResourceDisposition {
     Unconfirmed,
 }
 
-/// Text a third party produced (a backend's output, an OS or store error message), bounded to
-/// 1 KiB. Ledger revision 3 carries it as `raw_text` on a `foreign_*` link of the failure's
-/// outcome ([`LifecycleNativeDetail::outcome`]), with its declared sensitivity; only the typed
-/// ADB recovery evidence still holds it as a member (B5 moves device evidence to links).
+/// Text a third party produced (a backend's output, an OS or store error message), cleaned as
+/// it is made ([`Self::new`], which [`Self::bounded`] takes): at most its first 1 KiB is kept; a
+/// control character other than `\n` `\r` `\t` becomes U+FFFD; from the first word that marks a
+/// secret (`authorization:`, `token=`, ...) on, the text is dropped and `[redacted]` put in its
+/// place, a word that control characters split counting too (one found with the text's ANSI CSI
+/// sequences and other refused control characters taken out, the text dropped from where its
+/// first letter stood); and it ends within 1 KiB on a character boundary. `truncated` is set when
+/// a byte was dropped. A text [`Self::validate`] takes as it is stays byte for byte; a value read
+/// back from a record is not cleaned. Ledger revision 3 carries it as `raw_text` on a `foreign_*`
+/// link of the failure's outcome ([`LifecycleNativeDetail::outcome`]), with its declared
+/// sensitivity; only the typed ADB recovery evidence still holds it as a member (B5 moves device
+/// evidence to links).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LifecycleNativeDetail {
@@ -979,6 +987,7 @@ impl std::fmt::Debug for LifecycleNativeDetail {
 }
 
 impl LifecycleNativeDetail {
+    /// `text`'s first 1 KiB as a native detail ([`Self::new`]); none for an empty text.
     pub fn bounded(text: &str) -> Option<Self> {
         if text.is_empty() {
             return None;
@@ -990,9 +999,12 @@ impl LifecycleNativeDetail {
         Some(Self::new(&text[..end], end < text.len()))
     }
 
+    /// `text` cleaned as the type says, `truncated` kept and set when cleaning dropped a byte. An
+    /// empty text stays empty (no detail passes [`Self::validate`] empty).
     pub fn new(text: impl Into<String>, truncated: bool) -> Self {
+        let (text, truncated) = cleaned_native_text(text.into(), truncated);
         Self {
-            text: text.into(),
+            text,
             truncated,
             declared_sensitivity: Sensitivity::Sensitive,
             source: NativeTextSource::Other,
@@ -1061,23 +1073,11 @@ impl LifecycleNativeDetail {
         let lower = self.text.to_ascii_lowercase();
         if self.text.is_empty()
             || self.text.len() > MAX_DIAGNOSTIC_DETAIL_MESSAGE_BYTES
-            || self
-                .text
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            || self.text.chars().any(refused_native_control)
             || self.declared_sensitivity < Sensitivity::Sensitive
-            || [
-                "authorization:",
-                "bearer ",
-                "password=",
-                "password:",
-                "secret=",
-                "secret:",
-                "token=",
-                "token:",
-            ]
-            .iter()
-            .any(|marker| lower.contains(marker))
+            || NATIVE_DETAIL_SECRET_MARKERS
+                .iter()
+                .any(|marker| lower.contains(marker))
         {
             return Err(SanitizationError::new(
                 SanitizationCode::InvalidLifecycleNativeDetail,
@@ -1087,6 +1087,151 @@ impl LifecycleNativeDetail {
         Ok(())
     }
 }
+
+/// The words after which a third party's text may hold a secret, matched ASCII
+/// case-insensitively: [`LifecycleNativeDetail::validate`] refuses a text that holds one, and
+/// [`LifecycleNativeDetail::new`] drops a text from the first of them on. The one table of both.
+const NATIVE_DETAIL_SECRET_MARKERS: [&str; 8] = [
+    "authorization:",
+    "bearer ",
+    "password=",
+    "password:",
+    "secret=",
+    "secret:",
+    "token=",
+    "token:",
+];
+
+/// What [`LifecycleNativeDetail::new`] puts where it dropped a text from a secret's word on.
+const NATIVE_DETAIL_REDACTED: &str = "[redacted]";
+
+/// A control character a native detail does not hold: any but `\n`, `\r` and `\t`.
+fn refused_native_control(character: char) -> bool {
+    character.is_control() && !matches!(character, '\n' | '\r' | '\t')
+}
+
+/// The longest start of `text` of at most `limit` bytes that ends on a character boundary.
+fn native_text_prefix(text: &str, limit: usize) -> usize {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+/// NATIVE-DETAIL: `text` as [`LifecycleNativeDetail::new`] keeps it, and whether a byte of it is
+/// missing (`truncated` kept). Its first 1 KiB is read, so a secret's word past it goes with the
+/// rest; from the first such word in it on ([`native_secret_start`]) the text is dropped (the word
+/// starts on a character boundary: it is ASCII and ASCII lowercasing moves no byte); a refused
+/// control character becomes U+FFFD; and the text, the placeholder whole after it, ends within
+/// 1 KiB. A text the check takes is returned as it came.
+fn cleaned_native_text(mut text: String, mut truncated: bool) -> (String, bool) {
+    let read = native_text_prefix(&text, MAX_DIAGNOSTIC_DETAIL_MESSAGE_BYTES);
+    if read < text.len() {
+        text.truncate(read);
+        truncated = true;
+    }
+    let secret = native_secret_start(&text);
+    if let Some(start) = secret {
+        text.truncate(start);
+        truncated = true;
+    }
+    if text.chars().any(refused_native_control) {
+        text = text
+            .chars()
+            .map(|character| {
+                if refused_native_control(character) {
+                    char::REPLACEMENT_CHARACTER
+                } else {
+                    character
+                }
+            })
+            .collect();
+    }
+    let room = if secret.is_some() {
+        MAX_DIAGNOSTIC_DETAIL_MESSAGE_BYTES - NATIVE_DETAIL_REDACTED.len()
+    } else {
+        MAX_DIAGNOSTIC_DETAIL_MESSAGE_BYTES
+    };
+    let kept = native_text_prefix(&text, room);
+    if kept < text.len() {
+        text.truncate(kept);
+        truncated = true;
+    }
+    if secret.is_some() {
+        text.push_str(NATIVE_DETAIL_REDACTED);
+    }
+    (text, truncated)
+}
+
+/// Where the first secret's word of `text` starts, if it holds one: the first word of the table as
+/// [`LifecycleNativeDetail::validate`] finds it in the text itself and, when the text holds a
+/// refused control character, the first one in its skeleton ([`native_text_skeleton`]), which
+/// starts where its first byte stood in the text; the earlier of the two. A word that control
+/// characters split (a NUL inside it, UTF-16 read as UTF-8, a colour sequence inside or around it)
+/// is so a word too. A text without a refused control character is its own skeleton: only the
+/// text itself is read.
+fn native_secret_start(text: &str) -> Option<usize> {
+    let itself = first_native_secret_word(&text.to_ascii_lowercase());
+    if !text.chars().any(refused_native_control) {
+        return itself;
+    }
+    let (skeleton, stood_at) = native_text_skeleton(text);
+    let skeletal =
+        first_native_secret_word(&skeleton.to_ascii_lowercase()).map(|start| stood_at[start]);
+    itself.into_iter().chain(skeletal).min()
+}
+
+/// Where the first word of the table starts in `lower`, an ASCII-lowercased text.
+fn first_native_secret_word(lower: &str) -> Option<usize> {
+    NATIVE_DETAIL_SECRET_MARKERS
+        .iter()
+        .filter_map(|marker| lower.find(marker))
+        .min()
+}
+
+/// `text` without its ANSI CSI sequences ([`ansi_csi_length`]) and its other refused control
+/// characters, and where each byte of it stood in `text`.
+fn native_text_skeleton(text: &str) -> (String, Vec<usize>) {
+    let mut skeleton = String::with_capacity(text.len());
+    let mut stood_at = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(character) = text[at..].chars().next() {
+        if let Some(length) = ansi_csi_length(&text.as_bytes()[at..]) {
+            at += length;
+            continue;
+        }
+        let width = character.len_utf8();
+        if !refused_native_control(character) {
+            skeleton.push(character);
+            stood_at.extend(at..at + width);
+        }
+        at += width;
+    }
+    (skeleton, stood_at)
+}
+
+/// The length of the ANSI CSI sequence `rest` starts with: ESC, `[`, any parameter bytes
+/// `0x30`..=`0x3F`, any intermediate bytes `0x20`..=`0x2F` and one final byte `0x40`..=`0x7E`.
+/// All of it is ASCII, so it ends on a character boundary.
+fn ansi_csi_length(rest: &[u8]) -> Option<usize> {
+    if !rest.starts_with(b"\x1b[") {
+        return None;
+    }
+    let mut length = 2;
+    while let Some(0x30..=0x3f) = rest.get(length).copied() {
+        length += 1;
+    }
+    while let Some(0x20..=0x2f) = rest.get(length).copied() {
+        length += 1;
+    }
+    matches!(rest.get(length).copied(), Some(0x40..=0x7e)).then_some(length + 1)
+}
+
+// NATIVE-DETAIL (the coordinator's ruling of 12-10, N8): what the two constructors make of a third
+// party's text, against the check it is to pass.
+#[cfg(test)]
+mod gate_native_detail;
 
 /// A `foreign_*` link carrying third-party text verbatim.
 fn foreign_text_outcome(

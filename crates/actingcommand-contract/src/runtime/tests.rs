@@ -367,19 +367,20 @@ fn runtime_lifecycle_causes_roundtrip_and_project() {
     let mut overflow = recovery.clone();
     overflow.steps.resize(8, recovery.steps[0].clone());
     assert!(overflow.validate().is_err());
+    // NATIVE-DETAIL (N7): a constructor cleans these texts, so only a value read back holds them,
+    // and the check refuses it.
     for invalid in [
         "x".repeat(1025),
         "token=private".to_owned(),
         "bad\0detail".to_owned(),
     ] {
-        assert!(
-            sanitize(
-                lifecycle
-                    .clone()
-                    .with_native_detail(Some(LifecycleNativeDetail::new(invalid, false)))
-            )
-            .is_err()
-        );
+        let read_back: LifecycleNativeDetail = serde_json::from_value(serde_json::json!({
+            "text": invalid,
+            "truncated": false,
+            "declared_sensitivity": "sensitive"
+        }))
+        .expect("a native detail as a record holds it");
+        assert!(sanitize(lifecycle.clone().with_native_detail(Some(read_back))).is_err());
     }
     let old = EventDraft::new(
         ids.mint_event_id().expect("old event"),

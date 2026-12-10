@@ -447,6 +447,10 @@ mod gate_lab_gaps_b;
 // pack of either mode, and lines without it as row 21's.
 #[path = "gate_ocr_band.rs"]
 mod gate_ocr_band;
+// LINEAR-IDENTITY: the revision table counts a select step's own `expect_identity` as `package`
+// 43, in a `linear_steps` pack, and nothing else so.
+#[path = "gate_linear_identity.rs"]
+mod gate_linear_identity;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

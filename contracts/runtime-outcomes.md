@@ -51,8 +51,12 @@ moved, it keeps its v0.11 shape.
   only the values whose type is `code`, `location`, `vocab:*` or a list of them. One exception:
   a denied or failed receipt keeps its top's `host_halted` in every detail mode, because the
   client's own fatal handling runs on it (Workflow #378 A4, coordinator ruling A-M1).
-- **Foreign text** goes only into `raw_text` on a `foreign_*` or `panic_caught` link, verbatim.
-  A child process's foreign code carries `exit_code` when the process exited.
+- **Foreign text** goes only into `raw_text` on a `foreign_*` or `panic_caught` link, verbatim,
+  except a native detail's (`LifecycleNativeDetail`), which is cleaned where it is made (since
+  NATIVE-DETAIL): a control character other than `\n` `\r` `\t` becomes U+FFFD, from a word of a
+  secret on (one split by control characters too) the text is dropped for `[redacted]`, and it
+  keeps at most 1 KiB; no other foreign text is cleaned. A child process's foreign code carries
+  `exit_code` when the process exited.
 
 ## Categories and exit codes
 
@@ -523,17 +527,20 @@ a contained run's do now too, on the run's path (`host/contained_task.rs`):
   fenced) without its record; the breach is only told, and the failure goes on without its device
   text (its native detail). What else of the device such a failure holds (its outcome, its
   diagnostic detail, its causes' own texts) can still be refused in a later record of it (its fence
-  record, a scheduled run's failure record), which stops the Runtime.
+  record, a scheduled run's failure record), which stops the Runtime. A cause's native detail among
+  them is cleaned where it is made (since NATIVE-DETAIL), so it is no longer refused for a control
+  character or a word of a secret, only for what else the check refuses.
 - **Not through that exit, and why.** The input's intents (their values are the kernel's action
   and the display map's, and the map's send checked the point against the device's frame first);
   a package's refused resource declaration (`resource_declaration_rejected`, the package's
   declaration, not the screen or the device); the lifecycle record of a run-ending select record
   (its own check ran first). The capture backend's open observations and a capture failure's
   observations, and the lifecycle records after a capture failure and after a failed geometry
-  read, carry the device's own text: a control character in it, or a word of a secret
-  (`authorization:`, `token:`, ...), has them refused, which stops the Runtime. That text is to be
-  replaced where it enters a record (the native detail's bound), in a later slice; from then on the
-  device's text no longer has these refused. Still the Runtime's: the run's terminal and capture
+  read, carry the device's own text, which is cleaned where its native detail is made (since
+  NATIVE-DETAIL): a control character in it becomes U+FFFD, and from a word of a secret
+  (`authorization:`, `token:`, ...) on it is dropped for `[redacted]`, so neither has these records
+  refused any more. What else the check refuses in them has them refused, which stops the Runtime.
+  Still the Runtime's: the run's terminal and capture
   summary (and the summary built again at the terminal), the breach warning itself, an artifact's
   own record (`artifact_event_sanitize_failed`), the ledger's own rules of a run (one
   `task.operation_capped` per run, `task.effect_refused` after its `task.effect_completed`), which

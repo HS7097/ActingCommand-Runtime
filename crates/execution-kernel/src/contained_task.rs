@@ -7462,7 +7462,8 @@ impl PreparedContainedTask {
     /// template path `absent` when no entry passed), and a step that has not chosen in this run
     /// fails: all `selection_identity_mismatch`, after the step's `StepFinished`. No input
     /// occurs; only a poll of a destination page is read, and the last one becomes the step's
-    /// frame.
+    /// frame. A poll's frame is recognized against the whole page graph
+    /// ([`Self::expect_identity_on`] with no destination pages).
     fn expect_identity<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -7471,6 +7472,31 @@ impl PreparedContainedTask {
         observation: &mut Option<PageObservation>,
         chosen: &BTreeMap<String, String>,
         timing: ContainedTaskTimingContext,
+    ) -> Result<(), ContainedTaskRunError<R::Error>> {
+        self.expect_identity_on(
+            runtime,
+            operation,
+            (step_index, operation_label),
+            observation,
+            chosen,
+            (timing, None),
+        )
+    }
+
+    /// [`Self::expect_identity`], each poll's frame recognized against `candidates`, the
+    /// ordered candidates a linear wait evaluates, where they are given (LINEAR-IDENTITY,
+    /// `contracts/linear-steps.md`, "Select steps": a select step's own `expect_identity` after
+    /// its arrival, `candidates` its one destination page), and against the whole page graph
+    /// where they are not. The reading, the comparison, the code, the states and the order are
+    /// the same either way.
+    fn expect_identity_on<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        operation: &TaskOperation,
+        (step_index, operation_label): (u32, &str),
+        observation: &mut Option<PageObservation>,
+        chosen: &BTreeMap<String, String>,
+        (timing, candidates): (ContainedTaskTimingContext, Option<&[&str]>),
     ) -> Result<(), ContainedTaskRunError<R::Error>> {
         let Some(expect) = operation
             .expect_after
@@ -7566,7 +7592,14 @@ impl PreparedContainedTask {
                 ended: wait_ended,
                 succeeded: true,
             });
-            *observation = self.capture_frame(runtime, None, None, timing, None, None)?;
+            *observation = self.capture_frame(
+                runtime,
+                None,
+                None,
+                timing,
+                candidates.map(PageCandidates::Ordered),
+                None,
+            )?;
         }
     }
 
