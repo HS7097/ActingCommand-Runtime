@@ -55,14 +55,16 @@
       "values": {
         "path": "required",
         "limit_bytes": "required",
-        "actual_bytes": "optional"
+        "actual_bytes": "optional",
+        "argument": "optional",
+        "argument_problem": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.151",
-      "description": "A call of ac_tap, ac_swipe, ac_long_tap or ac_frame with look answered its look, but actinglab-mcp did not attach its image to the answer: the JPEG at path takes more than limit_bytes (actual_bytes), the bound of the start option --look-image-max-bytes, even after it was encoded once more at half its long edge, or it could not be read (the read's failure is the cause). The press, the capture and the rest of the answer stand; look.path still names the file.",
-      "common_causes": "A busy screen whose JPEG is large even at half its long edge, under a small --look-image-max-bytes; or the file was removed or locked between the child's answer and the read.",
-      "handling": "Read the image from look.path, or call again with a smaller look_edge; a person may raise --look-image-max-bytes in the MCP client's registration of actinglab-mcp."
+      "description": "A call of ac_tap, ac_swipe or ac_long_tap with look answered its look, but actinglab-mcp did not attach its image to the answer. Why is in the values: the JPEG at path takes more than limit_bytes (actual_bytes), the bound of the start option --look-image-max-bytes, even after it was encoded once more at half its long edge; or it could not be read (the failure of the read, or of normalizing its path, is the cause); or path names no file of the look, which the server does not read at all (argument look.path, argument_problem not_absolute for a relative path, unusable for a path that does not lie directly in the look folder of the Lab frame directory, links followed, or when that folder is unknown, or that is no file, not_recognised for a name other than look-<13 digits>-<16 hex digits>.jpg). The press, the capture and the rest of the answer stand; look.path still names the file.",
+      "common_causes": "A busy screen whose JPEG is large even at half its long edge, under a small --look-image-max-bytes; the file was removed or locked between the child's answer and the read; or the server and its children do not name the same Lab frame directory (LOCALAPPDATA, or APPDATA without it, differs between them).",
+      "handling": "Read the image from look.path, or call again with a smaller look_edge; a person may raise --look-image-max-bytes in the MCP client's registration of actinglab-mcp. A path the server would not read is not one to open either: report it."
     }
   }
 }

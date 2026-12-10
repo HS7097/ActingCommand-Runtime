@@ -84,8 +84,8 @@ const FRAME_PARTS: [&str; 5] = [
 /// failing run's line lists at most its operation's bound of rows, so it fits and is never
 /// exported, as no failure line is.
 const REGRESSION_PARTS: [&str; 1] = ["counts"];
-/// #517 LOOK: the part of a press's or a frame's success line kept beside its export: its look
-/// (the image's path and how the screen was taken), whose image is attached beside the line.
+/// #517 LOOK: the part of a press's success line kept beside its export: its look (the image's
+/// path and how the screen was taken), whose image is attached beside the line.
 const LOOK_PARTS: [&str; 1] = ["look"];
 
 /// What a line written whole to the export keeps inline beside `{req_id, export, overflowed}`.
@@ -123,9 +123,8 @@ struct LabRow {
 /// `record step`, `locate`), of which today's server records a client action after `observe` and
 /// `do` alone, the Lab requests the Runtime records (`lab.request`). #463 RC-1: and `resource
 /// regression` (`ac_resource_regression`), whose answer grows with the cases of a checkout. #517
-/// LOOK: and the rows that take `look` (`tap`, `swipe`, `long-tap`, and `frame`, which a child
-/// serves when the call asks for a look), each keeping its look.
-static LAB_ROWS: [LabRow; 8] = [
+/// LOOK: and the rows that take `look` (`tap`, `swipe`, `long-tap`), each keeping its look.
+static LAB_ROWS: [LabRow; 7] = [
     LabRow {
         row: "record stop",
         kept: Kept::Together {
@@ -164,11 +163,6 @@ static LAB_ROWS: [LabRow; 8] = [
         kept: Kept::EachInOrder(&LOOK_PARTS),
         capture_recorded: false,
     },
-    LabRow {
-        row: "frame",
-        kept: Kept::EachInOrder(&LOOK_PARTS),
-        capture_recorded: false,
-    },
 ];
 
 /// The entry of [`LAB_ROWS`] of the row `row`, if it has one.
@@ -183,16 +177,16 @@ fn lab_row(row: &str) -> Option<&'static LabRow> {
 /// ([`overflow_rule`]). A call no child answered (refused past `--children`, or a child that gave
 /// no answer) is answered as it is: no Lab command ran, nothing is recorded or exported. #517
 /// LOOK: of a success line of a call that asked for a look, the image its `look.path` names
-/// (`look::image_of`), within `look_image_max_bytes`, answered beside the line and never in it
-/// (so never in an export either); one not attached is the warning `mcp_look_image_not_attached`,
-/// joined after the line's own.
+/// (`look::image_of`), within `look_image` (its bound and, fix round 1, G5, the folder its file
+/// must lie in), answered beside the line and never in it (so never in an export either); one not
+/// attached is the warning `mcp_look_image_not_attached`, joined after the line's own.
 pub(crate) fn answered(
     row: &str,
     tool: &str,
     params: &Map<String, Value>,
     answer: Answer,
     budget: &Budget<'_>,
-    look_image_max_bytes: u64,
+    look_image: &look::Attach,
 ) -> (Exit, Option<LookImage>) {
     let Answer {
         exit,
@@ -221,7 +215,7 @@ pub(crate) fn answered(
         Vec::new()
     };
     let image = if code == 0 && look::asked(row, params) {
-        match look::image_of(&child_line, look_image_max_bytes) {
+        match look::image_of(&child_line, look_image) {
             Some(Ok(image)) => Some(image),
             Some(Err(not_attached)) => {
                 added.push(not_attached);

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // #517 LOOK (contracts/lab-two-entries.md §9.3, "A look"; contracts/lab-operations.json, the rows
-// `tap`, `swipe`, `long-tap` and `frame`): a press and the screen after it, or one frame, with a
-// small JPEG of the screen.
+// `tap`, `swipe` and `long-tap`): a press and the screen after it, with a small JPEG of the screen.
 // - `look_517_look_and_record_together_are_refused`: `tap 1 2`, `swipe 1 2 3 4 300` and `long-tap 1
 //   2 800`, each with `--look` and `--record`, are `validation_failed` with `details{argument:
 //   "look", reason: "conflicting"}`, before any recording lock or Runtime connection.
@@ -16,7 +15,12 @@
 // - `look_517_a_press_that_was_not_sent_takes_no_look` (test 6 of the ruling): the answer of a press
 //   with `--look` (`look::after_press`): a press that was not sent is answered as it is and the
 //   look is never taken (nothing captured, no image); a press that was sent gets the look's block
-//   as `look`, taken once.
+//   as `look`, taken once, with the pins of the frames it was sent on. Fix round 1 (G2): a press
+//   that was not sent but was to be sent on a frame says what became of that frame's pin in
+//   `details.look`, the warning `look_frame_pin_kept` with `pins_kept` when it is kept.
+// - `look_517_a_look_that_failed_says_what_became_of_its_pins` (fix round 1, G1): a look that
+//   could not be taken answers `{failure, frames_released, warnings}`, and with a pin kept
+//   `pins_kept` and the warning `look_frame_pin_kept`.
 // - `look_517_an_image_over_its_bound_is_encoded_once_more_at_half_its_edge` (test 5, actinglab's
 //   half): a 640x360 frame's image at edge 960 keeps the frame's size; at edge 320 it is 320x180;
 //   over a bound one byte under its size it is encoded once more at half its long edge (320x180,
@@ -25,17 +29,25 @@
 // - `look_517_the_look_folder_keeps_the_newest_200` (test 7): 205 images written into the look
 //   folder, then pruned to 200: the five oldest are gone, the 200 newest stay, and every file the
 //   look did not write (another name, a partial file, a PNG) is left as it was.
+// - `look_517_a_file_that_cannot_be_removed_stops_no_pruning` (fix round 1, G4): of the five
+//   oldest, one cannot be removed and one another process removed first: the other four are gone,
+//   the one stays, and the pruning counts four removed, one not removed, its failure kept.
 // No Runtime, no device: an isolated environment whose Runtime state root does not exist, and
 // temporary folders.
 
 use super::env_lock;
 use super::gate_434_lab5b4::{Isolated, printed};
 use crate::CliError;
-use crate::look::{KEPT_FILES, after_press, image_of, prune_look_files, write_look_file};
+use crate::look::{
+    KEPT_FILES, LookPins, Pruned, after_press, failure, image_of, prune_look_files,
+    prune_look_files_by, write_look_file,
+};
 use actingcommand_recognition::Scene;
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::fs;
+use std::io::{Error, ErrorKind};
+use std::path::Path;
 
 // What actinglab prints for `line`: its line.
 fn answered(line: &[&str]) -> Value {
@@ -154,21 +166,68 @@ fn look_517_the_looks_values_are_checked_before_anything() {
     );
 }
 
+/// Pins of which `released` were released and `kept` kept, each kept one for the reason `why`.
+fn pins(released: u32, kept: &[&str]) -> LookPins {
+    let mut pins = LookPins::default();
+    for _ in 0..released {
+        pins.note(Some(Ok(())));
+    }
+    for why in kept {
+        pins.note(Some(Err((*why).to_owned())));
+    }
+    pins.note(None);
+    pins
+}
+
 #[test]
 fn look_517_a_press_that_was_not_sent_takes_no_look() {
     let looked = Cell::new(0_u32);
-    let refused = CliError::device("the Runtime refused the press");
-    let answer = after_press(Err(refused.clone()), || {
+    let refused = CliError::device("the Runtime refused the press")
+        .with_details(json!({"input_outcome": {"input_stage": "not_submitted"}}));
+    let answer = after_press(Err(refused.clone()), LookPins::default(), |_| {
         looked.set(looked.get() + 1);
         json!({"path": "never"})
     });
     let error = answer.expect_err("the press's own refusal");
     assert_eq!(error.code, refused.code);
     assert_eq!(error.message, refused.message);
+    assert_eq!(error.details, refused.details, "as without --look");
     assert_eq!(looked.get(), 0, "no look of a press that was not sent");
 
-    let answer = after_press(Ok(json!({"status": "sent"})), || {
+    // Fix round 1 (G2): the frame it was to be sent on keeps its pin, which its failure says.
+    let answer = after_press(
+        Err(refused.clone()),
+        pins(0, &["the Runtime did not release it"]),
+        |_| {
+            looked.set(looked.get() + 1);
+            json!({"path": "never"})
+        },
+    );
+    let error = answer.expect_err("the press's own refusal");
+    assert_eq!(error.code, refused.code);
+    assert_eq!(looked.get(), 0, "no look of a press that was not sent");
+    let details = error.details.expect("its details");
+    assert_eq!(
+        details["input_outcome"]["input_stage"], "not_submitted",
+        "{details}"
+    );
+    assert_eq!(
+        details["look"],
+        json!({
+            "frames_released": 0,
+            "pins_kept": ["the Runtime did not release it"],
+            "warnings": ["look_frame_pin_kept"]
+        }),
+        "{details}"
+    );
+
+    let answer = after_press(Ok(json!({"status": "sent"})), pins(1, &[]), |pins| {
         looked.set(looked.get() + 1);
+        assert_eq!(
+            pins,
+            self::pins(1, &[]),
+            "the press's frame's pin, released"
+        );
         json!({"path": "the image"})
     })
     .expect("the press's answer");
@@ -176,6 +235,29 @@ fn look_517_a_press_that_was_not_sent_takes_no_look() {
     assert_eq!(
         answer,
         json!({"status": "sent", "look": {"path": "the image"}})
+    );
+}
+
+#[test]
+fn look_517_a_look_that_failed_says_what_became_of_its_pins() {
+    let error = CliError::device("the Runtime's capture failed");
+    assert_eq!(
+        failure(&error, &pins(2, &[])),
+        json!({
+            "failure": {"code": error.code, "message": error.message},
+            "frames_released": 2,
+            "warnings": []
+        })
+    );
+    let why = "the observation's records hold 0 pins of its frame, not one";
+    assert_eq!(
+        failure(&error, &pins(1, &[why])),
+        json!({
+            "failure": {"code": error.code, "message": error.message},
+            "frames_released": 1,
+            "pins_kept": [why],
+            "warnings": ["look_frame_pin_kept"]
+        })
     );
 }
 
@@ -240,9 +322,16 @@ fn look_517_the_look_folder_keeps_the_newest_200() {
     for name in foreign {
         fs::write(look.join(name), b"not the look's").expect("a foreign file");
     }
-    let removed = prune_look_files(&look, KEPT_FILES).expect("pruned");
+    let pruned = prune_look_files(&look, KEPT_FILES).expect("pruned");
     assert_eq!(KEPT_FILES, 200);
-    assert_eq!(removed, 5);
+    assert_eq!(
+        pruned,
+        Pruned {
+            removed: 5,
+            not_removed: 0,
+            first_failure: None
+        }
+    );
     for (index, path) in written.iter().enumerate() {
         assert_eq!(
             path.exists(),
@@ -260,7 +349,47 @@ fn look_517_the_look_folder_keeps_the_newest_200() {
     }
     assert_eq!(
         prune_look_files(&look, KEPT_FILES).expect("pruned again"),
-        0,
+        Pruned::default(),
         "nothing more to remove"
     );
+}
+
+#[test]
+fn look_517_a_file_that_cannot_be_removed_stops_no_pruning() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let look = folder.path().join("look");
+    let mut written = Vec::new();
+    for stamp in 1..=205_u64 {
+        let path = write_look_file(&look, stamp, &stamp.to_le_bytes()).expect("an image written");
+        written.push(path);
+    }
+    // The second oldest cannot be removed (held open elsewhere); the third another process
+    // removed first.
+    let (locked, raced) = (written[1].clone(), written[2].clone());
+    let mut tried = Vec::new();
+    let pruned = prune_look_files_by(&look, KEPT_FILES, |path: &Path| {
+        tried.push(path.to_path_buf());
+        if path == locked {
+            return Err(Error::new(ErrorKind::PermissionDenied, "held open"));
+        }
+        fs::remove_file(path)?;
+        if path == raced {
+            return Err(Error::new(ErrorKind::NotFound, "removed by another"));
+        }
+        Ok(())
+    })
+    .expect("pruned");
+    assert_eq!(tried, written[..5], "the five oldest tried, in order");
+    assert_eq!(pruned.removed, 4, "{pruned:?}");
+    assert_eq!(pruned.not_removed, 1, "{pruned:?}");
+    let first = pruned.first_failure.expect("the failure kept");
+    assert!(first.contains("held open"), "{first}");
+    for (index, path) in written.iter().enumerate() {
+        assert_eq!(
+            path.exists(),
+            index == 1 || index >= 5,
+            "{}: the four others of the five oldest go",
+            path.display()
+        );
+    }
 }

@@ -3403,7 +3403,7 @@ pub(crate) fn whole_ms(duration: Duration) -> u64 {
 /// to the start of the next (`interval_ms`), how long the screen must not change (`still_ms`), the
 /// bound after the first capture (`still_max_ms`), and (fix round 3) the most captures the loop
 /// takes, `1 + still_max_ms / interval_ms`, whatever the caller's clock says. #517 LOOK: the look
-/// after a press or of one frame (`crate::look`) takes its loop with the same timing.
+/// after a press (`crate::look`) takes its loop with the same timing.
 pub(crate) struct AfterTiming {
     pub(crate) interval: Duration,
     pub(crate) still_for: Duration,

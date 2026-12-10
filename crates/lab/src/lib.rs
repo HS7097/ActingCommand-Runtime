@@ -218,8 +218,8 @@ mod gate_479_f3b;
 // device, each point inside the device box of its box.
 #[cfg(test)]
 mod gate_392_nearest;
-// #517 LOOK: a plain press's screen after it, or one frame, taken until still by the recording's
-// own loop, with no recording.
+// #517 LOOK: a plain press's screen after it, taken until still by the recording's own loop, with
+// no recording.
 #[cfg(test)]
 mod gate_517_look;
 mod lab_run;

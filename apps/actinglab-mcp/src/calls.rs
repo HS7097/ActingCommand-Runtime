@@ -62,9 +62,9 @@ pub(crate) struct Service {
     runtime: Runtime,
     exports: PathBuf,
     children: Children,
-    /// #517 LOOK: the most bytes a look's image attached to an answer may take
-    /// (`--look-image-max-bytes`).
-    look_image_max_bytes: u64,
+    /// #517 LOOK: what a look's image attached to an answer may take (`--look-image-max-bytes`)
+    /// and (fix round 1, G5) the folder its file must lie in.
+    look: look::Attach,
 }
 
 impl Service {
@@ -76,7 +76,7 @@ impl Service {
             runtime: Runtime::new(),
             exports,
             children: Children::new(options),
-            look_image_max_bytes: options.look_image_max_bytes,
+            look: look::Attach::of(options.look_image_max_bytes),
         }
     }
 
@@ -86,7 +86,7 @@ impl Service {
     /// (`--look-image-max-bytes`), which the children carry too.
     pub(crate) fn with_children(mut self, options: children::Options) -> Result<Self, Outcome> {
         self.children = Children::started(options)?;
-        self.look_image_max_bytes = options.look_image_max_bytes;
+        self.look = look::Attach::of(options.look_image_max_bytes);
         Ok(self)
     }
 
@@ -122,9 +122,8 @@ impl Service {
     }
 
     /// #517 LOOK: [`Self::line`], and the image of a look the call asked for, which its answer
-    /// attaches beside the line ([`finished_with`], [`sent`]); none for every other call. A call
-    /// of `frame` with `look` goes to a `serve` child, as the device commands' do: the core rows'
-    /// code makes no image (`lab_ops::observe_export::LOOK`).
+    /// attaches beside the line ([`finished_with`], [`sent`]); none for every other call. The rows
+    /// that take `look` are the device commands, which `serve` children serve.
     pub(crate) fn line_and_image(
         &self,
         operation: &Operation,
@@ -140,9 +139,7 @@ impl Service {
             Ok(params) if serving == Serving::Rescue => {
                 (self.rescue(operation, &params, era), None)
             }
-            Ok(params) if serving == Serving::Child || look::asked(&operation.name, &params) => {
-                self.child(operation, tool, &params, era)
-            }
+            Ok(params) if serving == Serving::Child => self.child(operation, tool, &params, era),
             Ok(params) => (self.core(operation, &params, era), None),
             Err(refused) => (cli_line::failure(&refused.outcome, refused.text), None),
         }
@@ -168,7 +165,7 @@ impl Service {
                 params,
                 answer,
                 answer_budget,
-                self.look_image_max_bytes,
+                &self.look,
             )
         })
     }

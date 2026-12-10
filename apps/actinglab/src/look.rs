@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! #517 LOOK (`contracts/lab-two-entries.md` §9.3, "A look"; `contracts/lab-operations.json`, the
-//! rows `tap`, `swipe`, `long-tap` and `frame`): a press and the screen after it, or one frame, in
-//! one answer, with a small JPEG of the screen beside it.
+//! rows `tap`, `swipe` and `long-tap`): a press and the screen after it in one answer, with a small
+//! JPEG of the screen beside it.
 //!
 //! - **After a press** (`tap`, `swipe`, `long-tap` with `--look`, never with `--record`): the
 //!   plain press as without `--look`; once it was sent, the screen after it is taken until it is
@@ -11,68 +11,58 @@
 //!   (3000), each in the recording's range. A press that was not sent answers as without
 //!   `--look`: nothing is captured and no image is made ([`after_press`]). A press that was sent
 //!   always answers it: a look that could not be taken is its `look.failure`.
-//! - **One frame** (`frame --look`, [`frame`]): served here, not by the core rows' code, which
-//!   makes no image: one capture, or with `--still-ms` the loop as after a press without its
-//!   wait; the answer is `frame`'s own (`width`, `height`, `verdict`, `capture_backend`,
-//!   `frame`, `export` when `out` names a directory) with `look`.
 //! - **The image** ([`image_of`]): the last capture as a JPEG whose long edge is `--look-edge`
 //!   (320 to 1280, default 960; a smaller frame keeps its size), quality 75. Under an MCP server
 //!   whose children carry [`IMAGE_MAX_BYTES_VARIABLE`], an image over that many bytes is encoded
 //!   once more at half its long edge (`halved`). It is written into the `look` folder of the Lab
 //!   frame directory, which keeps the newest [`KEPT_FILES`] files this module wrote
-//!   ([`write_look_file`], [`prune_look_files`]); nothing of it enters the ledger.
-//! - **The Lab pins** (`runtime_capture_backend::capture_runtime_look`): every capture of a look
-//!   releases its frame's Lab pin through the Runtime once its frame was read, so that its frames
-//!   take the ordinary retention of frames; a pin that could not be released is a warning,
-//!   `look_frame_pin_kept`, with why.
+//!   ([`write_look_file`], [`prune_look_files`]: fix round 1, G4, a file it cannot remove is
+//!   passed over and counted, one another process removed first is no failure); nothing of it
+//!   enters the ledger.
+//! - **The Lab pins** ([`LookPins`]): every frame a look's call takes releases its Lab pin through
+//!   the Runtime, so that its frames take the ordinary retention of frames: each capture of the
+//!   look once it was committed, before its frame is read back
+//!   (`runtime_capture_backend::capture_runtime_look`), a capture that failed after the Runtime
+//!   committed it too (fix round 1, G1), and (fix round 1, G2) the frame a press on an input that
+//!   presses only on a frame was sent on, once the press answered ([`press_frame_pins`]). A pin
+//!   that could not be released is the warning `look_frame_pin_kept` with `pins_kept`, why each,
+//!   in the look's block, in its `failure`'s, and in a press's failure as `details.look`.
 //! - **The answer's `look`**: `{path, bytes, width, height, device_width, device_height, scale,
 //!   halved, still, waited_ms, captures, after_ms, interval_ms, still_ms, still_max_ms,
-//!   frames_released, warnings}` (`scale`: device pixels per image pixel), `unfinished` and
-//!   `stopped_by` when a capture after the first stopped the loop; `warnings` holds
-//!   `after_not_still` when the screen was not still at the bound.
+//!   frames_released, warnings}` (`scale`: device pixels per image pixel), `pins_kept` with a pin
+//!   kept, `prune_error` when the look folder was not pruned, `unfinished` and `stopped_by` when a
+//!   capture after the first stopped the loop; `warnings` holds `after_not_still` when the screen
+//!   was not still at the bound. A look that could not be taken is `{failure: {code, message},
+//!   frames_released, warnings}`, `pins_kept` with a pin kept.
 
-use crate::cli_result::CliResult;
 use crate::commands::device_commands::{NOT_A_WHOLE_NUMBER, after_capture_ms, parse_after_ms};
-use crate::runtime_capture_backend::{self, RuntimeCaptureEndpoint};
+use crate::runtime_capture_backend::{self, LabPinTarget, RuntimeCaptureEndpoint};
 use crate::{
     CliError, CliOutcome, FlagArgs, GlobalOptions, app_state_root, current_unix_ms, hex_sha256,
     resolve_instance_id, runtime_state_root,
 };
-use actingcommand_contract::outcome::Outcome;
 use actingcommand_lab::{
     AfterCapture, AttachFrameRequest, CapturedFrame, LabResult, LookTaken, RecordFramePorts,
     UserConfig, look_after, look_warnings,
 };
-use actingcommand_lab_ops::cli_line::{self, Exit};
-use actingcommand_lab_ops::codes::ActingctlCode;
-use actingcommand_lab_ops::{instance_selector, material_export};
 use actingcommand_recognition::Scene;
-use actingcommand_runtime_client::RuntimeClient;
 use image::RgbImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
 use serde_json::{Map, Value, json};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The switch that asks for a look, and the long edge of its image.
 pub(crate) const LOOK: &str = "--look";
 pub(crate) const LOOK_EDGE: &str = "--look-edge";
-/// The parameters of the `frame` row a look reads (the row's own names).
-const LOOK_PARAM: &str = "look";
-const LOOK_EDGE_PARAM: &str = "look_edge";
-const INTERVAL_PARAM: &str = "interval_ms";
-const STILL_PARAM: &str = "still_ms";
-const STILL_MAX_PARAM: &str = "still_max_ms";
-const INSTANCE_PARAM: &str = "instance";
-const OUT_PARAM: &str = "out";
 /// The image's long edge: its default and its range (the ruling of #517 LOOK).
 const DEFAULT_EDGE: u32 = 960;
 const MIN_EDGE: u32 = 320;
 const MAX_EDGE: u32 = 1280;
-/// The look's defaults after a press (the ruling: 100, 200, 300, 3000), and of one frame: no wait
-/// and no stillness test unless `still_ms` is given.
+/// The look's defaults after a press (the ruling: 100, 200, 300, 3000).
 const AFTER_MS: u64 = 100;
 const INTERVAL_MS: u64 = 200;
 const STILL_MS: u64 = 300;
@@ -92,6 +82,8 @@ pub(crate) const IMAGE_MAX_BYTES_VARIABLE: &str = "ACTINGLAB_LOOK_IMAGE_MAX_BYTE
 /// The warnings of a look beside the recording's `after_not_still`.
 const PIN_KEPT: &str = "look_frame_pin_kept";
 const NOT_PRUNED: &str = "look_files_not_pruned";
+/// The member of a look's block, or of a press's failure's details, that holds the look.
+const LOOK_MEMBER: &str = "look";
 
 /// What a look takes: how its screen is taken, the long edge of its image, and the most bytes the
 /// image may take before it is encoded once more at half that edge.
@@ -144,18 +136,6 @@ impl LookRequest {
         Self::checked(after, edge).map(Some)
     }
 
-    /// The look of `frame` with `look`, from the row's parameters: no wait, and no stillness
-    /// test unless `still_ms` is given; `interval_ms` and `still_max_ms` as after a press.
-    fn of_frame(params: &Map<String, Value>) -> CliOutcome<Self> {
-        let after = AfterCapture {
-            after_ms: 0,
-            interval_ms: Some(whole(params, INTERVAL_PARAM)?.unwrap_or(INTERVAL_MS)),
-            still_ms: Some(whole(params, STILL_PARAM)?.unwrap_or(0)),
-            still_max_ms: whole(params, STILL_MAX_PARAM)?.unwrap_or(STILL_MAX_MS),
-        };
-        Self::checked(after, whole(params, LOOK_EDGE_PARAM)?)
-    }
-
     /// `after` checked as the recording checks its own, and the edge `edge` (default 960) in 320
     /// to 1280; the image's bound from [`IMAGE_MAX_BYTES_VARIABLE`] when it is set.
     fn checked(after: AfterCapture, edge: Option<u64>) -> CliOutcome<Self> {
@@ -192,25 +172,6 @@ fn look_only(argument: &str, flag: &str) -> CliError {
     .with_details(json!({"argument": argument, "reason": "look_only"}))
 }
 
-/// The whole number the `frame` row's parameter `name` gives, when it is given: a JSON number the
-/// CLI's words or the MCP front give; anything else, or a negative number, is `validation_failed`
-/// with `details{argument, reason: "wrong_type", value}`.
-fn whole(params: &Map<String, Value>, name: &str) -> CliOutcome<Option<u64>> {
-    match params.get(name) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value.as_u64().map(Some).ok_or_else(|| {
-            CliError::usage(format!(
-                "{name} takes a whole number of milliseconds or pixels, got {value}"
-            ))
-            .with_details(json!({
-                "argument": name,
-                "reason": NOT_A_WHOLE_NUMBER,
-                "value": value
-            }))
-        }),
-    }
-}
-
 /// The image's bound an MCP server gives its children ([`IMAGE_MAX_BYTES_VARIABLE`]): `None`
 /// without the variable (the command line attaches no image, so it bounds none); a value that is
 /// no whole number of at least one byte is `validation_failed`, before anything is sent.
@@ -231,157 +192,156 @@ fn image_max_bytes() -> CliOutcome<Option<u64>> {
         })
 }
 
+/// What became of the Lab pins of the frames a look's call took: how many were released, and why
+/// each other one is kept.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct LookPins {
+    released: u32,
+    kept: Vec<String>,
+}
+
+impl LookPins {
+    /// One frame's pin: released (`Ok`), or kept, and why; `None` when no frame was committed,
+    /// so nothing was pinned.
+    pub(crate) fn note(&mut self, pin: Option<Result<(), String>>) {
+        match pin {
+            Some(Ok(())) => self.released += 1,
+            Some(Err(why)) => self.kept.push(why),
+            None => {}
+        }
+    }
+
+    /// Whether no frame of the call was pinned.
+    fn is_empty(&self) -> bool {
+        self.released == 0 && self.kept.is_empty()
+    }
+
+    /// The warning a look answers for them: `look_frame_pin_kept` when a pin is kept.
+    fn warning(&self) -> Option<&'static str> {
+        (!self.kept.is_empty()).then_some(PIN_KEPT)
+    }
+
+    /// `look` with their members: `frames_released`, and `pins_kept` when a pin is kept.
+    fn onto(&self, look: &mut Value) {
+        look["frames_released"] = json!(self.released);
+        if !self.kept.is_empty() {
+            look["pins_kept"] = json!(self.kept);
+        }
+    }
+
+    /// The look of a call whose look has no block: `{frames_released, warnings}`, `pins_kept`
+    /// with a pin kept.
+    fn alone(&self) -> Value {
+        let mut look = json!({"warnings": self.warning().into_iter().collect::<Vec<_>>()});
+        self.onto(&mut look);
+        look
+    }
+}
+
+/// #517 LOOK fix round 1 (G2): the Lab pins of the frames a plain press with `--look` was sent on
+/// (`targets`, on an input that presses only on a frame: one, or two when the frame was gone
+/// before the press), each released once the press answered, sent or not, on a connection of its
+/// own (`runtime_capture_backend::release_lab_pin_on`).
+pub(crate) fn press_frame_pins(targets: Vec<LabPinTarget>) -> LookPins {
+    let mut pins = LookPins::default();
+    if targets.is_empty() {
+        return pins;
+    }
+    let state_root = runtime_state_root();
+    for target in targets {
+        pins.note(Some(match &state_root {
+            Ok(state_root) => runtime_capture_backend::release_lab_pin_on(state_root, target),
+            Err(error) => Err(format!("no Runtime to release it: {}", error.message)),
+        }));
+    }
+    pins
+}
+
 /// The answer of a press with `--look`: a press that was not sent (`pressed` an error) is answered
-/// as it is, and `look` is never called, so nothing is captured and no image is made; a press that
-/// was sent gets the look's block as its member `look`.
+/// as it is, and `look` is never called, so nothing is captured and no image is made; fix round 1
+/// (G2): with the pins of the frames it was to be sent on (`pins`, [`press_frame_pins`]) as
+/// `details.look` when there are any. A press that was sent gets the look's block as its member
+/// `look`, its pins counted with the look's own.
 pub(crate) fn after_press(
     pressed: CliOutcome<Value>,
-    look: impl FnOnce() -> Value,
+    pins: LookPins,
+    look: impl FnOnce(LookPins) -> Value,
 ) -> CliOutcome<Value> {
-    let mut answer = pressed?;
-    let block = look();
+    let mut answer = match pressed {
+        Ok(answer) => answer,
+        Err(error) if pins.is_empty() => return Err(error),
+        Err(error) => return Err(with_pins(error, &pins)),
+    };
+    let block = look(pins);
     if let Value::Object(members) = &mut answer {
-        members.insert("look".to_owned(), block);
+        members.insert(LOOK_MEMBER.to_owned(), block);
     }
     Ok(answer)
 }
 
-/// The look after a press on the instance `global` and `config` name: its block, or `{failure:
-/// {code, message}}` when it could not be taken (the press stands).
+/// `error`, a press's failure, with `pins` as `details.look` ([`LookPins::alone`]); object
+/// details keep their members, other details move to `details`.
+fn with_pins(mut error: CliError, pins: &LookPins) -> CliError {
+    let mut details = match error.details.take() {
+        Some(Value::Object(details)) => details,
+        Some(other) => Map::from_iter([("details".to_owned(), other)]),
+        None => Map::new(),
+    };
+    details.insert(LOOK_MEMBER.to_owned(), pins.alone());
+    error.with_details(Value::Object(details))
+}
+
+/// The look after a press on the instance `global` and `config` name, the press's own frames'
+/// pins `pins` beside its captures': its block, or ([`failure`]) its failure when it could not be
+/// taken (the press stands).
 pub(crate) fn look_after_press(
     global: &GlobalOptions,
     config: &UserConfig,
     request: &LookRequest,
+    pins: LookPins,
 ) -> Value {
-    let taken = (|| -> CliOutcome<Value> {
-        let instance = resolve_instance_id(global, config)?;
-        let endpoint = RuntimeCaptureEndpoint::new(instance, runtime_state_root()?);
-        let mut frames = LookFrames::new(&endpoint);
-        let taken = look_after(&mut frames, &request.after)?;
-        block(&taken, &frames, request)
+    let endpoint = (|| -> CliOutcome<RuntimeCaptureEndpoint> {
+        Ok(RuntimeCaptureEndpoint::new(
+            resolve_instance_id(global, config)?,
+            runtime_state_root()?,
+        ))
     })();
-    taken.unwrap_or_else(|error| failure(&error))
-}
-
-/// `{failure: {code, message}}`: the look's own failure, in place of its block.
-fn failure(error: &CliError) -> Value {
-    json!({"failure": {"code": error.code, "message": error.message}})
-}
-
-/// Whether a call of `frame` asks for a look (its `look` true): served by [`frame`], not by the
-/// core rows' code.
-pub(crate) fn frame_asked(row: &str, params: &Map<String, Value>) -> bool {
-    row == "frame" && params.get(LOOK_PARAM) == Some(&Value::Bool(true))
-}
-
-/// `frame --look`: the instance `params` names (an alias, an instance_id or an ADB port, as the
-/// core row resolves it), one frame taken as [`LookRequest::of_frame`] says, written whole to
-/// `out` when given (`<sha256>.png`, as `frame --out` writes it), its answer `frame`'s with
-/// `look`: `instance_frame_exported` with `out`, else `instance_observed`. A failure is the line
-/// of actinglab's own commands' failures.
-pub(crate) fn frame(params: &Map<String, Value>) -> Exit {
-    match frame_answer(params) {
-        Ok((members, exported)) => {
-            let code = if exported {
-                ActingctlCode::InstanceFrameExported
-            } else {
-                ActingctlCode::InstanceObserved
-            };
-            cli_line::success(members, &Outcome::new(code))
-        }
-        Err(error) => crate::own_line::exit(&CliResult::err("frame".to_owned(), error, true)),
-    }
-}
-
-fn frame_answer(params: &Map<String, Value>) -> CliOutcome<(Map<String, Value>, bool)> {
-    let request = LookRequest::of_frame(params)?;
-    let selector = params
-        .get(INSTANCE_PARAM)
-        .and_then(Value::as_str)
-        .ok_or_else(|| CliError::usage("frame --look requires its instance"))?;
-    let out = params
-        .get(OUT_PARAM)
-        .and_then(Value::as_str)
-        .map(PathBuf::from);
-    let state_root = runtime_state_root()?;
-    let client = RuntimeClient::connect(crate::lab_client_config(&state_root))
-        .map_err(|error| CliError::device(error.to_string()))?;
-    let status = client
-        .status()
-        .map_err(|error| CliError::device(error.to_string()))?;
-    let alias = instance_selector::select(status.instances(), selector)
-        .map_err(|miss| {
-            CliError::usage(format!("frame --look: {selector} names no one instance"))
-                .with_details(json!({"selector": selector, "miss": miss.code().as_str()}))
-        })?
-        .instance_alias()
-        .to_owned();
-    drop(client);
-    let endpoint = RuntimeCaptureEndpoint::new(alias, state_root);
-    let mut frames = LookFrames::new(&endpoint);
-    let taken = look_after(&mut frames, &request.after)?;
-    let look = block(&taken, &frames, &request)?;
-    let sha256 = format!("sha256:{}", hex_sha256(&taken.png));
-    let mut members = match frames.observed(&sha256) {
-        Some(Value::Object(members)) => members,
-        _ => Map::new(),
+    let endpoint = match endpoint {
+        Ok(endpoint) => endpoint,
+        Err(error) => return failure(&error, &pins),
     };
-    let exported = match &out {
-        Some(directory) => {
-            let export = material_export::write(directory, &sha256, "png", &taken.png).map_err(
-                |failure| {
-                    CliError::device(format!(
-                        "frame --look could not write the frame to {}",
-                        directory.display()
-                    ))
-                    .with_details(cli_line::outcome_value(
-                        &failure.outcome(),
-                        actingcommand_contract::outcome::Detail::Full,
-                    ))
-                },
-            )?;
-            members.insert("export".to_owned(), export);
-            true
-        }
-        None => {
-            members.insert("export".to_owned(), Value::Null);
-            false
-        }
-    };
-    members.insert("look".to_owned(), look);
-    Ok((members, exported))
+    let mut frames = LookFrames::new(&endpoint, pins);
+    let taken =
+        look_after(&mut frames, &request.after).and_then(|taken| block(&taken, &frames, request));
+    taken.unwrap_or_else(|error| failure(&error, &frames.pins))
+}
+
+/// `{failure: {code, message}, frames_released, warnings}`: the look's own failure, in place of
+/// its block, and (fix round 1, G1) what became of the pins of the frames the call took before it
+/// failed, `pins_kept` and the warning `look_frame_pin_kept` with a pin kept.
+pub(crate) fn failure(error: &CliError, pins: &LookPins) -> Value {
+    let mut look = pins.alone();
+    look["failure"] = json!({"code": error.code, "message": error.message});
+    look
 }
 
 /// The Runtime's captures of a look and the caller's clock: each capture one `ObserveReadonly`
-/// read on the endpoint's instance, its frame read back verified and its Lab pin released
-/// (`runtime_capture_backend::capture_runtime_look`); how many pins were released and why each
-/// other was kept; and each capture's frame as `frame` answers it, by its sha256.
+/// read on the endpoint's instance, its Lab pin released and its frame read back verified
+/// (`runtime_capture_backend::capture_runtime_look`); what became of every pin of the call
+/// ([`LookPins`]), a capture's that failed too.
 struct LookFrames<'a> {
     endpoint: &'a RuntimeCaptureEndpoint,
     origin: Instant,
-    released: u32,
-    kept: Vec<String>,
-    observed: Vec<(String, Value)>,
+    pins: LookPins,
 }
 
 impl<'a> LookFrames<'a> {
-    fn new(endpoint: &'a RuntimeCaptureEndpoint) -> Self {
+    fn new(endpoint: &'a RuntimeCaptureEndpoint, pins: LookPins) -> Self {
         Self {
             endpoint,
             origin: Instant::now(),
-            released: 0,
-            kept: Vec::new(),
-            observed: Vec::new(),
+            pins,
         }
-    }
-
-    /// The frame of the capture whose PNG's sha256 is `sha256`, as `frame` answers it.
-    fn observed(&self, sha256: &str) -> Option<Value> {
-        self.observed
-            .iter()
-            .rev()
-            .find(|(of, _)| of == sha256)
-            .map(|(_, observed)| observed.clone())
     }
 }
 
@@ -391,20 +351,15 @@ impl RecordFramePorts for LookFrames<'_> {
     }
 
     fn capture(&mut self) -> LabResult<CapturedFrame> {
-        let looked = runtime_capture_backend::capture_runtime_look(self.endpoint)
+        let looked = runtime_capture_backend::capture_runtime_look(self.endpoint);
+        self.pins.note(looked.pin);
+        let looked = looked
+            .taken
             .map_err(|error| CliError::device(error.to_string()))?;
-        match looked.released {
-            Ok(()) => self.released += 1,
-            Err(why) => self.kept.push(why),
-        }
         let png = looked
             .frame
             .png_for_artifact()
             .map_err(|error| CliError::device(error.to_string()))?;
-        if let Some(observed) = looked.observed {
-            self.observed
-                .push((format!("sha256:{}", hex_sha256(&png)), observed));
-        }
         Ok(CapturedFrame {
             frame: AttachFrameRequest {
                 png,
@@ -445,11 +400,19 @@ fn block(taken: &LookTaken, frames: &LookFrames<'_>, request: &LookRequest) -> C
         )
     })?;
     let mut warnings = look_warnings(taken);
-    if !frames.kept.is_empty() {
-        warnings.push(PIN_KEPT.to_owned());
-    }
-    let pruned = prune_look_files(&directory, KEPT_FILES);
-    if pruned.is_err() {
+    warnings.extend(frames.pins.warning().map(str::to_owned));
+    // Fix round 1 (G4): one warning for the files the folder kept beyond its bound, with how many.
+    let not_pruned = match prune_look_files(&directory, KEPT_FILES) {
+        Ok(pruned) if pruned.not_removed == 0 => None,
+        Ok(pruned) => Some(json!({
+            "not_removed": pruned.not_removed,
+            "message": pruned.first_failure,
+        })),
+        Err(error) => Some(json!({
+            "message": format!("the look folder could not be listed: {error}"),
+        })),
+    };
+    if not_pruned.is_some() {
         warnings.push(NOT_PRUNED.to_owned());
     }
     let record = &taken.record;
@@ -470,14 +433,11 @@ fn block(taken: &LookTaken, frames: &LookFrames<'_>, request: &LookRequest) -> C
         "interval_ms": record.interval_ms,
         "still_ms": record.still_ms,
         "still_max_ms": record.still_max_ms,
-        "frames_released": frames.released,
         "warnings": warnings,
     });
-    if !frames.kept.is_empty() {
-        look["pins_kept"] = json!(frames.kept);
-    }
-    if let Err(error) = pruned {
-        look["prune_error"] = json!(error.to_string());
+    frames.pins.onto(&mut look);
+    if let Some(not_pruned) = not_pruned {
+        look["prune_error"] = not_pruned;
     }
     if let Some(stopped) = &taken.stopped_by {
         look["unfinished"] = json!(true);
@@ -599,23 +559,65 @@ fn look_file(name: &str) -> bool {
         && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// What [`prune_look_files`] did with the oldest files beyond its bound: how many are gone, how
+/// many it could not remove, and the first of those failures.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Pruned {
+    pub(crate) removed: usize,
+    pub(crate) not_removed: usize,
+    pub(crate) first_failure: Option<String>,
+}
+
 /// Removes from `directory` the oldest files [`write_look_file`] wrote beyond the newest `keep`,
-/// by their names' order; every other file is left as it is. How many it removed.
-pub(crate) fn prune_look_files(directory: &Path, keep: usize) -> std::io::Result<usize> {
+/// by their names' order; every other file is left as it is ([`prune_look_files_by`]).
+pub(crate) fn prune_look_files(directory: &Path, keep: usize) -> std::io::Result<Pruned> {
+    prune_look_files_by(directory, keep, remove_look_file)
+}
+
+/// One file of the look folder removed.
+fn remove_look_file(path: &Path) -> std::io::Result<()> {
+    fs::remove_file(path)
+}
+
+/// [`prune_look_files`] with each file removed by `remove`. Fix round 1 (G4): a file another
+/// process removed first (`NotFound`, while listing or removing) is gone, no failure; a file that
+/// cannot be removed is left, counted, the first one's failure kept, and the next one is removed
+/// all the same. Only a folder that cannot be listed is an error.
+pub(crate) fn prune_look_files_by(
+    directory: &Path,
+    keep: usize,
+    mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<Pruned> {
     let mut names = Vec::new();
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
-        if let Some(name) = entry.file_name().to_str()
-            && look_file(name)
-            && entry.file_type()?.is_file()
-        {
-            names.push(name.to_owned());
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !look_file(&name) {
+            continue;
+        }
+        match entry.file_type() {
+            Ok(kind) if kind.is_file() => names.push(name),
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
     }
     names.sort();
     let excess = names.len().saturating_sub(keep);
+    let mut pruned = Pruned::default();
     for name in &names[..excess] {
-        fs::remove_file(directory.join(name))?;
+        match remove(&directory.join(name)) {
+            Ok(()) => pruned.removed += 1,
+            Err(error) if error.kind() == ErrorKind::NotFound => pruned.removed += 1,
+            Err(error) => {
+                pruned.not_removed += 1;
+                pruned
+                    .first_failure
+                    .get_or_insert_with(|| format!("{name}: {error}"));
+            }
+        }
     }
-    Ok(excess)
+    Ok(pruned)
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! #517 LOOK (`contracts/lab-two-entries.md` §9.3, "A look"): the screen after a plain press of
-//! `tap`, `swipe` or `long-tap --look`, or one frame of `frame --look`, taken until it is still,
-//! with no recording: the recording's after loop without its lock and its session.
+//! `tap`, `swipe` or `long-tap --look`, taken until it is still, with no recording: the
+//! recording's after loop without its lock and its session.
 //!
 //! - **The loop** is the recording's own (`recording_api::capture_until_still`, with the timing
 //!   `recording_api::AfterTiming` reads from the request): the first capture `after_ms` after the

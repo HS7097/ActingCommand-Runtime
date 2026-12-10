@@ -14,17 +14,25 @@
 //! - `look_517_an_exported_answer_holds_no_image_bytes` (test 4): the same line made larger than
 //!   the 24 KiB budget is written whole to the export directory and answered `{req_id, export,
 //!   overflowed: true, look, warnings, outcome}`; the file written holds neither the image's bytes
-//!   nor their base64, and the result still attaches the image, one block.
+//!   nor their base64, and the result still attaches the image, one block: its whole base64 is
+//!   found once in all the result sends (fix round 1, G6a: no run of 57 of the image's bytes
+//!   recurs, so no 76 characters of its base64 recur within the block).
 //! - `look_517_an_image_over_its_bound_is_not_attached_and_warned` (test 5, this server's half;
 //!   actinglab's half, the image encoded once more at half its edge, is actinglab's
 //!   `gate_517_look`): a file over `--look-image-max-bytes` is not attached; the line keeps its
 //!   `look.path` and carries the warning `mcp_look_image_not_attached` with `path`,
 //!   `actual_bytes` and `limit_bytes`; a file that cannot be read is the same warning with the
 //!   read's failure as its cause.
+//! - `look_517_a_file_that_is_not_the_looks_is_not_read` (fix round 1, G5): a path that is not
+//!   absolute (`not_absolute`), a file of the look's name outside the look folder (`unusable`), a
+//!   file in it whose name is not the look's (`not_recognised`), and any file while the look folder
+//!   is unknown (`unusable`) are not read: no image, the warning `mcp_look_image_not_attached`
+//!   with `argument` `look.path` and its `argument_problem`, the path kept.
 //! - `look_517_the_image_bound_is_a_start_option`: `--look-image-max-bytes` defaults to 204800,
 //!   takes 16384 to 16777216 (`out_of_range` outside, `wrong_type` for text), is refused twice and
 //!   beside `--list-tools` (`conflicting`), and reaches the children's options; the calls that
-//!   ask for a look are `ac_tap`, `ac_swipe`, `ac_long_tap` and `ac_frame` with `look` true.
+//!   ask for a look are `ac_tap`, `ac_swipe` and `ac_long_tap` with `look` true (fix round 1, G3:
+//!   not `ac_frame`).
 
 use crate::after_child;
 use crate::budget;
@@ -46,11 +54,28 @@ const ERA: Era = Era::Legacy(LegacyVersion::V20251125);
 /// The image's bound of these calls.
 const BOUND: u64 = 200 * 1024;
 
-/// A made-up image: bytes no line would hold, 3000 of them.
+/// A made-up image: bytes no line would hold, 3000 of them. Fix round 1 (G6a): a xorshift
+/// sequence, in which no run of 57 bytes (76 characters of base64) recurs (the bytes `(index * 7 +
+/// 13) % 251` before repeated every 251 bytes, and the first 76 characters of their base64 every
+/// 1004, four times in the one block).
 fn image_bytes() -> Vec<u8> {
-    (0..3000_u32)
-        .map(|index| u8::try_from((index * 7 + 13) % 251).expect("a byte"))
+    let mut state = 0x9e37_79b9_u32;
+    (0..3000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state.to_le_bytes()[0]
+        })
         .collect()
+}
+
+/// The folder the image files of these calls lie in, as the look folder.
+fn attach(folder: &Path, bound: u64) -> look::Attach {
+    look::Attach {
+        max_bytes: bound,
+        directory: Some(folder.to_path_buf()),
+    }
 }
 
 /// A `tap` with `look` line as a child answers it, its look naming `path`, and `extra` members.
@@ -97,8 +122,14 @@ fn params(asked: bool) -> Map<String, Value> {
 }
 
 /// The result of `tap`'s call with `params`, a child having answered `exit`, within this server's
-/// budget in [`ERA`] and its export to `exports`, the image's bound `bound`; and the line.
-fn answered(exit: Exit, params: &Map<String, Value>, exports: &Path, bound: u64) -> (Value, Value) {
+/// budget in [`ERA`] and its export to `exports`, its image attached within `look_image`; and the
+/// line.
+fn answered(
+    exit: Exit,
+    params: &Map<String, Value>,
+    exports: &Path,
+    look_image: &look::Attach,
+) -> (Value, Value) {
     let fits = |answer: &Value| budget::fits(answer, ERA);
     let write = |sha256: &str, extension: &str, bytes: &[u8]| {
         budget::write_export(exports, sha256, extension, bytes)
@@ -110,7 +141,7 @@ fn answered(exit: Exit, params: &Map<String, Value>, exports: &Path, bound: u64)
         answered: true,
     };
     let (exit, image) =
-        after_child::answered("tap", "ac_tap", params, answer, &answer_budget, bound);
+        after_child::answered("tap", "ac_tap", params, answer, &answer_budget, look_image);
     let line = exit.line.clone().expect("a line");
     let finished = calls::finished_with(&exit, image);
     let result = calls::sent(&finished, ERA).expect("the answer fits");
@@ -158,8 +189,9 @@ fn look_517_one_image_block_beside_the_line_and_never_in_it() {
     fs::write(&path, image_bytes()).expect("the image");
     let exports = folder.path().join("exports");
     let encoded = look::base64(&image_bytes());
+    let look_image = attach(folder.path(), BOUND);
 
-    let (result, line) = answered(tap_line(&path, &[]), &params(true), &exports, BOUND);
+    let (result, line) = answered(tap_line(&path, &[]), &params(true), &exports, &look_image);
     let blocks = image_blocks(&result);
     assert_eq!(blocks.len(), 1, "one image block: {result}");
     assert_eq!(blocks[0]["mimeType"], "image/jpeg", "{result}");
@@ -188,7 +220,7 @@ fn look_517_one_image_block_beside_the_line_and_never_in_it() {
     assert!(line.get("warnings").is_none(), "no warning: {line}");
 
     // A call without look attaches nothing, whatever its line says.
-    let (result, _) = answered(tap_line(&path, &[]), &params(false), &exports, BOUND);
+    let (result, _) = answered(tap_line(&path, &[]), &params(false), &exports, &look_image);
     assert!(image_blocks(&result).is_empty(), "{result}");
 }
 
@@ -208,7 +240,7 @@ fn look_517_an_exported_answer_holds_no_image_bytes() {
         tap_line(&path, &[("filler", filler)]),
         &params(true),
         &exports,
-        BOUND,
+        &attach(folder.path(), BOUND),
     );
     assert_eq!(line["overflowed"], true, "written whole: {line}");
     assert_eq!(
@@ -236,11 +268,16 @@ fn look_517_an_exported_answer_holds_no_image_bytes() {
         1,
         "the image still attached: {result}"
     );
+    // Fix round 1 (G6a): the whole base64 is found, of bytes in which no run of 57 recurs.
     let sent = result.to_string();
     assert_eq!(
-        sent.matches(&encoded[..76]).count(),
+        sent.matches(encoded.as_str()).count(),
         1,
         "the image's bytes are sent once, in their block"
+    );
+    assert!(
+        !holds_any_of(&sent.replacen(encoded.as_str(), "", 1), &encoded),
+        "and nowhere else"
     );
 }
 
@@ -253,7 +290,12 @@ fn look_517_an_image_over_its_bound_is_not_attached_and_warned() {
     fs::write(&path, image_bytes()).expect("the image");
     let exports = folder.path().join("exports");
 
-    let (result, line) = answered(tap_line(&path, &[]), &params(true), &exports, 2_999);
+    let (result, line) = answered(
+        tap_line(&path, &[]),
+        &params(true),
+        &exports,
+        &attach(folder.path(), 2_999),
+    );
     assert!(
         image_blocks(&result).is_empty(),
         "no image over the bound: {result}"
@@ -274,14 +316,24 @@ fn look_517_an_image_over_its_bound_is_not_attached_and_warned() {
     assert_eq!(values["limit_bytes"], 2999, "{line}");
 
     // At the bound it is attached.
-    let (result, _) = answered(tap_line(&path, &[]), &params(true), &exports, 3_000);
+    let (result, _) = answered(
+        tap_line(&path, &[]),
+        &params(true),
+        &exports,
+        &attach(folder.path(), 3_000),
+    );
     assert_eq!(image_blocks(&result).len(), 1, "{result}");
 
     // A file that cannot be read: the same warning, its cause the read's failure.
     let gone = folder
         .path()
         .join("look-0000000000004-0123456789abcdef.jpg");
-    let (result, line) = answered(tap_line(&gone, &[]), &params(true), &exports, BOUND);
+    let (result, line) = answered(
+        tap_line(&gone, &[]),
+        &params(true),
+        &exports,
+        &attach(folder.path(), BOUND),
+    );
     assert!(image_blocks(&result).is_empty(), "{result}");
     let warning = &line["warnings"][0]["outcome"];
     assert_eq!(warning["code"], "mcp_look_image_not_attached", "{line}");
@@ -296,6 +348,60 @@ fn look_517_an_image_over_its_bound_is_not_attached_and_warned() {
             .is_some_and(|causes| !causes.is_empty()),
         "the read's failure is its cause: {warning}"
     );
+}
+
+#[test]
+fn look_517_a_file_that_is_not_the_looks_is_not_read() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let look_folder = folder.path().join("look");
+    let elsewhere = folder.path().join("elsewhere");
+    fs::create_dir_all(&look_folder).expect("the look folder");
+    fs::create_dir_all(&elsewhere).expect("another folder");
+    let name = "look-0000000000006-0123456789abcdef.jpg";
+    let outside = elsewhere.join(name);
+    let misnamed = look_folder.join("notes.jpg");
+    let inside = look_folder.join(name);
+    for path in [&outside, &misnamed, &inside] {
+        fs::write(path, image_bytes()).expect("an image");
+    }
+    let exports = folder.path().join("exports");
+    let known = attach(&look_folder, BOUND);
+    let unknown = look::Attach {
+        max_bytes: BOUND,
+        directory: None,
+    };
+
+    for (path, look_image, problem) in [
+        (Path::new(name), &known, "not_absolute"),
+        (outside.as_path(), &known, "unusable"),
+        (misnamed.as_path(), &known, "not_recognised"),
+        (inside.as_path(), &unknown, "unusable"),
+    ] {
+        let (result, line) = answered(tap_line(path, &[]), &params(true), &exports, look_image);
+        assert!(
+            image_blocks(&result).is_empty(),
+            "{}: not read: {result}",
+            path.display()
+        );
+        assert_eq!(
+            line["look"]["path"],
+            path.display().to_string(),
+            "the path stays"
+        );
+        let warnings = line["warnings"].as_array().expect("warnings");
+        assert_eq!(warnings.len(), 1, "{line}");
+        let warning = &warnings[0]["outcome"];
+        assert_eq!(warning["code"], "mcp_look_image_not_attached", "{line}");
+        let values = &warning["values"];
+        assert_eq!(values["path"], path.display().to_string(), "{line}");
+        assert_eq!(values["argument"], "look.path", "{line}");
+        assert_eq!(values["argument_problem"], problem, "{line}");
+        assert!(values.get("actual_bytes").is_none(), "{line}");
+    }
+
+    // The same file in the look folder it names is read.
+    let (result, _) = answered(tap_line(&inside, &[]), &params(true), &exports, &known);
+    assert_eq!(image_blocks(&result).len(), 1, "{result}");
 }
 
 #[test]
@@ -350,12 +456,14 @@ fn look_517_the_image_bound_is_a_start_option() {
         }
         look::asked(row, &params)
     };
-    for row in ["tap", "swipe", "long-tap", "frame"] {
+    for row in ["tap", "swipe", "long-tap"] {
         assert!(asked(row, Some(true)), "{row} with look");
         assert!(!asked(row, Some(false)), "{row} with look false");
         assert!(!asked(row, None), "{row} without look");
     }
     assert!(!asked("do", Some(true)), "do takes no look");
+    // Fix round 1 (G3): nor does frame.
+    assert!(!asked("frame", Some(true)), "frame takes no look");
     let image = LookImage {
         jpeg: vec![1, 2, 3],
     };

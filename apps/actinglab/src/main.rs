@@ -200,7 +200,7 @@ mod layout_cli;
 // Workflow #503 LIST-A3: `package list-check`, the offline check of a list reading over saved
 // frames.
 mod list_check_cli;
-// #517 LOOK: a press and the screen after it, or one frame, with a small JPEG of the screen.
+// #517 LOOK: a press and the screen after it, with a small JPEG of the screen.
 mod look;
 mod maa_task_graph;
 mod monitor_stream;

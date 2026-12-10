@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// #517 LOOK (`contracts/lab-two-entries.md` §9.3, "A look"): the screen after a plain press, or one
-// frame, taken until it is still with no recording (`look_after`), through a fake Runtime (its
+// #517 LOOK (`contracts/lab-two-entries.md` §9.3, "A look"): the screen after a plain press, taken
+// until it is still with no recording (`look_after`), through a fake Runtime (its
 // captures and the caller's clock, `RecordFramePorts`): the fake's clock moves only by its waits
 // and by the time a capture is scripted to take, and the tests read no clock. The look's defaults
 // after a press: the first capture 100 ms after it, one every 200 ms, still after 300 ms unchanged,
@@ -14,8 +14,9 @@
 //   settle: exactly 1 + 3000 / 200 = 16 captures, `still` false, `waited_ms` 3100, the last
 //   capture's PNG kept, and the warning `after_not_still`; a seventeenth capture would fail the
 //   test.
-// - `look_517_without_still_ms_one_capture_is_taken_untested`: `frame --look` without `still_ms`:
-//   no wait but the zero one, one capture, `still` null, `waited_ms` 0, no warning.
+// - `look_517_without_still_ms_one_capture_is_taken_untested`: a press's look with `after_ms` 0
+//   and `still_ms` 0 (both in the recording's ranges): no wait but the zero one, one capture,
+//   `still` null, `waited_ms` 0, no warning.
 // - `look_517_a_capture_that_fails_midway_keeps_the_last_taken`: the third capture fails: the
 //   second's PNG is the look's, `unfinished` true, `still` null, and the capture's own error kept.
 // - `look_517_a_bound_out_of_range_is_refused_before_anything`: `still_max_ms` 60001 and
@@ -190,12 +191,12 @@ fn look_517_a_screen_that_never_settles_is_taken_to_the_bound_and_warned() {
 #[test]
 fn look_517_without_still_ms_one_capture_is_taken_untested() {
     let mut screens = Screens::of(&[Some(SETTLED)]);
-    let frame = AfterCapture {
+    let untested = AfterCapture {
         after_ms: 0,
         still_ms: Some(0),
         ..after_press()
     };
-    let taken = looked(&mut screens, &frame);
+    let taken = looked(&mut screens, &untested);
     assert_eq!(screens.log, ["wait 0", "capture"]);
     assert_eq!(taken.record.captures, 1);
     assert_eq!(taken.record.still, None);

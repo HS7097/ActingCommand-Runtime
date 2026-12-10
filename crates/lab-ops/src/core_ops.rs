@@ -743,24 +743,6 @@ fn served(
             }
         }
         "frame" => {
-            // #517 LOOK: `frame` with `look` is actinglab's (`observe_export::LOOK`); the flags
-            // a look alone takes are refused here as `conflicting`, never ignored.
-            if switch(params, "look") {
-                return Err(cli_line::failure(
-                    &cli_line::usage_invalid(Some(observe_export::LOOK), ArgumentProblem::Unusable),
-                    Some(observe_export::LOOK_ELSEWHERE),
-                ));
-            }
-            for (name, flag) in [
-                ("look_edge", "--look-edge"),
-                ("interval_ms", "--interval-ms"),
-                ("still_ms", "--still-ms"),
-                ("still_max_ms", "--still-max-ms"),
-            ] {
-                if params.contains_key(name) {
-                    return Err(usage(flag, ArgumentProblem::Conflicting));
-                }
-            }
             let alias = alias_of(client, required_text(params, "instance")?)?;
             let frame =
                 observe_export::observe(client, &alias).map_err(|error| client_failed(&error))?;

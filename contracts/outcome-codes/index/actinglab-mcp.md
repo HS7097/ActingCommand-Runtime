@@ -8,5 +8,5 @@ hand. The [summary](README.md) says what each column means. 4 codes.
 |---|---|---|---|---|---|---|---|
 | `mcp_identity_declaration_refused` | warning | none | 0.12.57 | retired | pending | written | Retired (Workflow #434 LAB-6S4a): The identity card actinglab-mcp declared before a write went with DeclareGovernanceIdentity (the coordinator's ruling N8 on… |
 | `mcp_job_started` | info | none | 0.12.57 | active | pending | written | actinglab-mcp serves the call as a job (Workflow #434 LAB-5G3), and the job goes on: the line's handle names it and job_phase says where it is (running, or… |
-| `mcp_look_image_not_attached` | warning | none | 0.12.151 | active | pending | written | A call of ac_tap, ac_swipe, ac_long_tap or ac_frame with look answered its look, but actinglab-mcp did not attach its image to the answer: the JPEG at path… |
+| `mcp_look_image_not_attached` | warning | none | 0.12.151 | active | pending | written | A call of ac_tap, ac_swipe or ac_long_tap with look answered its look, but actinglab-mcp did not attach its image to the answer. |
 | `mcp_operation_unsupported` | error | none | 0.12.57 | active | pending | written | actinglab-mcp lists this tool, the tool of an operation table row, but this build serves no call of it: the call was refused before anything was sent, run or… |

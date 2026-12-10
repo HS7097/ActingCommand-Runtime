@@ -361,22 +361,11 @@ pub static HANDED: [Handed; 16] = [
         &[remedy::COMMAND, remedy::LIFT],
         &[Part::StateRoot, INSTANCE],
     ),
-    // #517 LOOK: the row's look, which the command refuses by name (actinglab serves `frame` with
-    // `look`, `observe_export::LOOK`).
     Handed {
         row: "frame",
         command: &["observe"],
         only_with: Some("out"),
-        parts: &[
-            Part::StateRoot,
-            INSTANCE,
-            flag("out", "--export"),
-            Part::Param("look", Written::Switch("--look")),
-            flag("look_edge", "--look-edge"),
-            flag("interval_ms", "--interval-ms"),
-            flag("still_ms", "--still-ms"),
-            flag("still_max_ms", "--still-max-ms"),
-        ],
+        parts: &[Part::StateRoot, INSTANCE, flag("out", "--export")],
     },
     handed(
         "preset",

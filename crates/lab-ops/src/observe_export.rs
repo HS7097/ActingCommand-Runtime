@@ -58,10 +58,6 @@ pub fn dispatch_on(arguments: &[OsString], connection: Connection<'_>) -> Option
             &Outcome::new(ActingctlCode::InstanceFrameExported),
         ),
         Err(failure @ Failure::Usage { .. }) => cli_line::failure(&failure.outcome(), Some(USAGE)),
-        // #517 LOOK: a look is actinglab's.
-        Err(failure @ Failure::Look { .. }) => {
-            cli_line::failure(&failure.outcome(), Some(LOOK_ELSEWHERE))
-        }
         Err(failure) => cli_line::failure(&failure.outcome(), None),
     })
 }
@@ -140,39 +136,12 @@ struct Parsed {
 }
 
 /// Workflow #434 LAB-5B1: the flags `observe` takes here, each with a value; [`parse`] refuses
-/// any other as `unknown`. #517 LOOK: and the `frame` row's look ([`LOOK`], [`LOOK_ONLY`]), which
-/// it refuses by name: actinglab serves `frame` with `look`.
-pub const FLAGS: [&str; 8] = [
-    "--state-root",
-    "--instance",
-    "--export",
-    LOOK,
-    "--look-edge",
-    "--interval-ms",
-    "--still-ms",
-    "--still-max-ms",
-];
-
-/// #517 LOOK (`contracts/lab-two-entries.md` §9.3, "A look"): the `frame` row's switch that asks
-/// for a look, and the flags it alone takes. actinglab serves `frame` with `look` itself, on its
-/// command line and in its `serve` children (the Lab's MCP server sends `ac_frame` with `look` to
-/// one), since the image it answers is a JPEG this crate does not make; the core rows' code takes
-/// the row without them, and refuses them by name, never ignoring one: `--look` as `unusable`
-/// here, each other one as `conflicting`, needing `--look`.
-pub const LOOK: &str = "--look";
-pub const LOOK_ONLY: [&str; 4] = [
-    "--look-edge",
-    "--interval-ms",
-    "--still-ms",
-    "--still-max-ms",
-];
-/// #517 LOOK: the developer text of a refused `--look`.
-pub const LOOK_ELSEWHERE: &str = "frame --look is served by actinglab (its command line, and its serve children for the Lab's MCP server's ac_frame with look); this command takes frame without it";
+/// any other as `unknown`.
+pub const FLAGS: [&str; 3] = ["--state-root", "--instance", "--export"];
 
 /// `--state-root`, `--instance` and `--export`, each exactly once; any other flag, a repeated
 /// one or a missing value is `actingctl_usage_invalid` with the flag (`argument`) and what is
-/// wrong with it (`argument_problem`). #517 LOOK: `--look` (a switch) is `unusable` and each of
-/// [`LOOK_ONLY`] (with its value) `conflicting`: this command takes no look.
+/// wrong with it (`argument_problem`).
 fn parse(arguments: &[OsString]) -> Result<Parsed, Failure> {
     let (mut state_root, mut selector, mut directory) = (None, None, None);
     let mut rest = arguments[1..].iter();
@@ -180,18 +149,6 @@ fn parse(arguments: &[OsString]) -> Result<Parsed, Failure> {
         // Workflow #434 LAB-5B1: the flags it takes are [`FLAGS`].
         if flag.to_str().is_some_and(|name| !FLAGS.contains(&name)) {
             return Err(Failure::usage(flag, ArgumentProblem::Unknown));
-        }
-        if flag.to_str() == Some(LOOK) {
-            return Err(Failure::Look {
-                argument: LOOK,
-                problem: ArgumentProblem::Unusable,
-            });
-        }
-        if let Some(only) = LOOK_ONLY.iter().find(|only| flag.to_str() == Some(**only)) {
-            return Err(Failure::Look {
-                argument: *only,
-                problem: ArgumentProblem::Conflicting,
-            });
         }
         let (name, slot) = match flag.to_str() {
             Some(name @ "--state-root") => (name, &mut state_root),
@@ -312,12 +269,6 @@ enum Failure {
         argument: String,
         problem: ArgumentProblem,
     },
-    /// #517 LOOK: a flag of the `frame` row's look, which actinglab serves: `--look` itself
-    /// (`unusable`), or a flag it alone takes (`conflicting`).
-    Look {
-        argument: &'static str,
-        problem: ArgumentProblem,
-    },
     Runtime(RuntimeClientError),
     Selector {
         miss: SelectorMiss,
@@ -352,9 +303,6 @@ impl Failure {
         match self {
             Self::Usage { argument, problem } => Outcome::new(ActingctlCode::ActingctlUsageInvalid)
                 .argument(argument.as_str())
-                .argument_problem(*problem),
-            Self::Look { argument, problem } => Outcome::new(ActingctlCode::ActingctlUsageInvalid)
-                .argument(*argument)
                 .argument_problem(*problem),
             Self::Runtime(error) => error.outcome(),
             Self::Selector { miss, selector } => miss.outcome(selector),
