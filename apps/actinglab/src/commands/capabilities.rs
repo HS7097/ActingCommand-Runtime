@@ -95,6 +95,8 @@ pub(crate) fn command_capabilities() -> Vec<Value> {
         command_cap("tap", ["device"], "available"),
         command_cap("swipe", ["device"], "available"),
         command_cap("long-tap", ["device"], "available"),
+        // #517 LOOK-2: one frame of an instance through the Runtime, with a small JPEG of it.
+        command_cap("look", ["device"], "available"),
         command_cap("key", ["device"], "available"),
         command_cap("text", ["device"], "available"),
         command_cap("session status", ["running_runtime"], "available"),

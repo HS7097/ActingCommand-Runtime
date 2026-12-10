@@ -3751,3 +3751,16 @@ tests = [
     "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_517_look::look_517_the_image_bound_is_a_start_option",
 ]
 incident = ["517-LOOK"]
+
+# #517 LOOK-2 (contracts/lab-two-entries.md §9.3, "A look", without a press; contracts/lab-operations.json, the row look; apps/actinglab-mcp/MANUAL.md §6.1): look takes the look of an instance with no press, no lease and no input: by default one capture at once, untested (still null, still_ms 0), through a sealed Runtime host its block that of a press's look but after_ms, its JPEG in the look folder and its frame's Lab pin recorded and released in the ledger; with still_ms the screen taken until still (made-up captures and clock: no wait before the first capture, one every 200 ms, still at the fourth; never settling, 16 captures and after_not_still), every capture's pin released, the look folder kept to the newest 200; a first capture that failed after the Runtime committed it fails the operation with its own code and says in details.look whether its pin was released or kept (look_frame_pin_kept, pins_kept), one that committed nothing fails as it is, and a later one ends the loop with the look standing; look_edge, still_ms, interval_ms and still_max_ms checked before anything (range, wrong_type; interval_ms or still_max_ms without still_ms still_only), after_ms, look, record and a positional instance refused by its read list, a dry run dry_run_unsupported. Through MCP ac_look is one tool of the debugging module, writing and not destructive, its schema instance, look_edge, still_ms, interval_ms and still_max_ms, sending only ObserveReadonly, ReleaseLabPin and QueryEvents; its image is attached beside the line as a press's look's is (one block, never in the text, structuredContent or an exported answer, which keeps its look inline; over the bound or not the look's file: not attached, warned, the path kept); the row frame and ac_frame are as they were.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::runtime_capture_backend::tests::look2_517_one_frame_at_once_is_answered_and_its_pin_released",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_look::look2_517_with_still_ms_the_screen_is_taken_until_still",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_look::look2_517_a_capture_that_failed_after_its_commit_says_what_became_of_its_pin",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_look::look2_517_the_values_of_look_are_checked_before_anything",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_517_look::look2_517_ac_look_attaches_its_image_as_a_press_does",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_517_look::look2_517_ac_look_is_one_tool_and_ac_frame_is_unchanged",
+]
+incident = ["517-LOOK2"]

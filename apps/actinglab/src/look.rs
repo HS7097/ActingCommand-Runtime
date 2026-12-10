@@ -34,12 +34,21 @@
 //!   capture after the first stopped the loop; `warnings` holds `after_not_still` when the screen
 //!   was not still at the bound. A look that could not be taken is `{failure: {code, message},
 //!   frames_released, warnings}`, `pins_kept` with a pin kept.
+//! - **Without a press** (#517 LOOK-2, the row `look`, [`run_look`]): the same look of an instance
+//!   now, nothing pressed, no lease taken: one capture at once, untested (`still` null and
+//!   `still_ms` 0, as a press's look with `--still-ms 0` answers), or with `--still-ms` the
+//!   screen taken until it is still by the same loop (`--interval-ms` and `--still-max-ms` only
+//!   beside it); no `--after-ms`, so its block has no `after_ms`. Its line is `{instance, look}`.
+//!   A first capture that could not be taken is the operation's failure, the capture's own error,
+//!   with what became of the pins of the call as `details.look`, as a press's failure says them.
+//!   Its captures, pins, image and folder are a press's look's ([`look_once`]).
 
 use crate::commands::device_commands::{NOT_A_WHOLE_NUMBER, after_capture_ms, parse_after_ms};
+use crate::flag_args::reads::{FlagReads, ReadPart};
 use crate::runtime_capture_backend::{self, LabPinTarget, RuntimeCaptureEndpoint};
 use crate::{
     CliError, CliOutcome, FlagArgs, GlobalOptions, app_state_root, current_unix_ms, hex_sha256,
-    resolve_instance_id, runtime_state_root,
+    read_user_config, resolve_instance_id, runtime_state_root,
 };
 use actingcommand_lab::{
     AfterCapture, AttachFrameRequest, CapturedFrame, LabResult, LookTaken, RecordFramePorts,
@@ -84,6 +93,27 @@ const PIN_KEPT: &str = "look_frame_pin_kept";
 const NOT_PRUNED: &str = "look_files_not_pruned";
 /// The member of a look's block, or of a press's failure's details, that holds the look.
 const LOOK_MEMBER: &str = "look";
+/// #517 LOOK-2: the command and row of a look without a press, and the reason a timing of the
+/// screen taken until still is refused without `--still-ms`.
+pub(crate) const LOOK_COMMAND: &str = "look";
+const STILL_ONLY: &str = "still_only";
+/// #517 LOOK-2: the member of a press's look's block that a look without a press does not answer
+/// (it waits for no press).
+const AFTER_MS_MEMBER: &str = "after_ms";
+
+/// #517 LOOK-2: the read list of `look`, which parses its command line by it before anything else:
+/// the image's long edge and the three timings of the screen taken until still. No positional (its
+/// instance is actinglab's global `--instance`); every other flag is refused, `--after-ms`,
+/// `--look` and `--record` among them.
+pub(crate) const LOOK_READS: FlagReads = FlagReads {
+    row: LOOK_COMMAND,
+    parts: &[&ReadPart {
+        options: &[LOOK_EDGE, "--still-ms", "--interval-ms", "--still-max-ms"],
+        switches: &[],
+        refused: &[],
+    }],
+    positionals: &[],
+};
 
 /// What a look takes: how its screen is taken, the long edge of its image, and the most bytes the
 /// image may take before it is encoded once more at half that edge.
@@ -120,20 +150,37 @@ impl LookRequest {
             still_max_ms: after_capture_ms(flags, "--still-max-ms", "still_max_ms")?
                 .unwrap_or(STILL_MAX_MS),
         };
-        let edge = match flags.optional(LOOK_EDGE) {
-            Some(value) => Some(value.parse::<u64>().map_err(|_| {
-                CliError::usage(format!(
-                    "{LOOK_EDGE} takes a whole number of pixels, got {value}"
-                ))
-                .with_details(json!({
-                    "argument": "look_edge",
-                    "reason": NOT_A_WHOLE_NUMBER,
-                    "value": value
-                }))
-            })?),
-            None => None,
-        };
+        let edge = look_edge(flags)?;
         Self::checked(after, edge).map(Some)
+    }
+
+    /// #517 LOOK-2: the look of `look`, from its flags (parsed by [`LOOK_READS`]), checked before
+    /// anything is captured: no wait before the first capture (there is no press), and one capture
+    /// untested (`still_ms` 0) unless `--still-ms` is given, which takes the screen until it is
+    /// still as a press's look does, `--interval-ms` (default 200) and `--still-max-ms` (default
+    /// 3000) only beside it (else `validation_failed` with `details{argument, reason:
+    /// "still_only"}`). Every value is read and checked as [`Self::of_press`] reads and checks its
+    /// own (`wrong_type`, then `range`).
+    pub(crate) fn of_look(flags: &FlagArgs) -> CliOutcome<Self> {
+        let still_ms = after_capture_ms(flags, "--still-ms", "still_ms")?;
+        let interval_ms = after_capture_ms(flags, "--interval-ms", "interval_ms")?;
+        let still_max_ms = after_capture_ms(flags, "--still-max-ms", "still_max_ms")?;
+        let edge = look_edge(flags)?;
+        if still_ms.is_none() {
+            if interval_ms.is_some() {
+                return Err(still_only("interval_ms", "--interval-ms"));
+            }
+            if still_max_ms.is_some() {
+                return Err(still_only("still_max_ms", "--still-max-ms"));
+            }
+        }
+        let after = AfterCapture {
+            after_ms: 0,
+            interval_ms: Some(interval_ms.unwrap_or(INTERVAL_MS)),
+            still_ms: Some(still_ms.unwrap_or(0)),
+            still_max_ms: still_max_ms.unwrap_or(STILL_MAX_MS),
+        };
+        Self::checked(after, edge)
     }
 
     /// `after` checked as the recording checks its own, and the edge `edge` (default 960) in 320
@@ -164,12 +211,42 @@ impl LookRequest {
     }
 }
 
+/// `--look-edge` when it is given: a whole number of pixels; anything else is `validation_failed`
+/// with `details{argument: "look_edge", reason: "wrong_type", value}` (its range is
+/// [`LookRequest::checked`]'s).
+fn look_edge(flags: &FlagArgs) -> CliOutcome<Option<u64>> {
+    flags
+        .optional(LOOK_EDGE)
+        .map(|value| {
+            value.parse::<u64>().map_err(|_| {
+                CliError::usage(format!(
+                    "{LOOK_EDGE} takes a whole number of pixels, got {value}"
+                ))
+                .with_details(json!({
+                    "argument": "look_edge",
+                    "reason": NOT_A_WHOLE_NUMBER,
+                    "value": value
+                }))
+            })
+        })
+        .transpose()
+}
+
 /// `validation_failed` for the flag `flag` given without `--look`, which alone takes it.
 fn look_only(argument: &str, flag: &str) -> CliError {
     CliError::usage(format!(
         "{flag} is accepted only with tap, swipe or long-tap --look"
     ))
     .with_details(json!({"argument": argument, "reason": "look_only"}))
+}
+
+/// #517 LOOK-2: `validation_failed` for the timing `flag` of `look` given without `--still-ms`,
+/// without which `look` takes one frame at once and waits for nothing.
+fn still_only(argument: &str, flag: &str) -> CliError {
+    CliError::usage(format!(
+        "{flag} is accepted only with --still-ms: without it look takes one frame at once"
+    ))
+    .with_details(json!({"argument": argument, "reason": STILL_ONLY}))
 }
 
 /// The image's bound an MCP server gives its children ([`IMAGE_MAX_BYTES_VARIABLE`]): `None`
@@ -310,10 +387,62 @@ pub(crate) fn look_after_press(
         Ok(endpoint) => endpoint,
         Err(error) => return failure(&error, &pins),
     };
-    let mut frames = LookFrames::new(&endpoint, pins);
-    let taken =
-        look_after(&mut frames, &request.after).and_then(|taken| block(&taken, &frames, request));
+    let mut source = RuntimeLook::new(&endpoint);
+    let mut frames = LookFrames {
+        source: &mut source,
+        pins,
+    };
+    let taken = look_after(&mut frames, &request.after)
+        .and_then(|taken| block(&taken, &frames.pins, request, look_directory));
     taken.unwrap_or_else(|error| failure(&error, &frames.pins))
+}
+
+/// #517 LOOK-2 (the row `look`): `look`, the look of the instance `--instance` names now, nothing
+/// pressed and no lease taken, answered `{instance, look}` ([`look_once`] through the Runtime's
+/// captures, [`RuntimeLook`]). Its command line is parsed by [`LOOK_READS`] and its values
+/// checked ([`LookRequest::of_look`]) before anything else; a dry run is then refused
+/// (`dry_run_unsupported`, `frame` its read-only alternative): a look releases pins and writes its
+/// image. A refusal of the Runtime's (another member of a device holding it, say) is answered as
+/// the capture answers it, neither retried nor queued.
+pub(crate) fn run_look(global: &GlobalOptions, args: &[String]) -> CliOutcome<Value> {
+    let flags = FlagArgs::parse_reading(args, &LOOK_READS)?;
+    let request = LookRequest::of_look(&flags)?;
+    crate::dry_run_gate::refuse(global, LOOK_COMMAND, Some("frame"), Value::Null)?;
+    let config = read_user_config()?;
+    let instance = resolve_instance_id(global, &config)?;
+    let endpoint = RuntimeCaptureEndpoint::new(instance.clone(), runtime_state_root()?);
+    let mut source = RuntimeLook::new(&endpoint);
+    let look = look_once(&mut source, &request, look_directory)?;
+    Ok(json!({"instance": instance, "look": look}))
+}
+
+/// #517 LOOK-2: the look of `look` through `source` for `request`, its image written into the
+/// folder `directory` names: the block a press's look answers ([`block`]), but `after_ms` (no
+/// press, no wait before the first capture). A first capture that could not be taken, or an image
+/// that could not be made or written, is the operation's failure, its own error; with the pins of
+/// the frames the call took (released or kept, as a press's failure says them, [`with_pins`]) as
+/// `details.look` when it took any. A capture after the first that failed ends the loop, the
+/// block saying so (`unfinished`, `stopped_by`), as a press's look does.
+pub(crate) fn look_once<S: LookSource>(
+    source: &mut S,
+    request: &LookRequest,
+    directory: impl FnOnce() -> CliOutcome<PathBuf>,
+) -> CliOutcome<Value> {
+    let mut frames = LookFrames {
+        source,
+        pins: LookPins::default(),
+    };
+    let looked = look_after(&mut frames, &request.after)
+        .and_then(|taken| block(&taken, &frames.pins, request, directory));
+    let mut look = match looked {
+        Ok(look) => look,
+        Err(error) if frames.pins.is_empty() => return Err(error),
+        Err(error) => return Err(with_pins(error, &frames.pins)),
+    };
+    if let Value::Object(members) = &mut look {
+        members.shift_remove(AFTER_MS_MEMBER);
+    }
+    Ok(look)
 }
 
 /// `{failure: {code, message}, frames_released, warnings}`: the look's own failure, in place of
@@ -325,51 +454,74 @@ pub(crate) fn failure(error: &CliError, pins: &LookPins) -> Value {
     look
 }
 
-/// The Runtime's captures of a look and the caller's clock: each capture one `ObserveReadonly`
-/// read on the endpoint's instance, its Lab pin released and its frame read back verified
-/// (`runtime_capture_backend::capture_runtime_look`); what became of every pin of the call
-/// ([`LookPins`]), a capture's that failed too.
-struct LookFrames<'a> {
-    endpoint: &'a RuntimeCaptureEndpoint,
-    origin: Instant,
-    pins: LookPins,
+/// #517 LOOK-2: one capture of a look as its source answers it: its frame, or why it could not be
+/// taken (the capture's own error); and what became of the Lab pin of the frame it committed:
+/// `None` when it committed none (nothing was pinned), else released (`Ok`) or kept, and why.
+pub(crate) struct LookShot {
+    pub(crate) taken: CliOutcome<CapturedFrame>,
+    pub(crate) pin: Option<Result<(), String>>,
 }
 
-impl<'a> LookFrames<'a> {
-    fn new(endpoint: &'a RuntimeCaptureEndpoint, pins: LookPins) -> Self {
+/// #517 LOOK-2: where the captures of a look come from, and the caller's clock: the Runtime's
+/// ([`RuntimeLook`]), or a test's.
+pub(crate) trait LookSource {
+    /// One capture.
+    fn shot(&mut self) -> LookShot;
+
+    /// Waits `duration` on the caller's clock.
+    fn wait(&mut self, duration: Duration);
+
+    /// The time on the caller's clock since an origin of its own.
+    fn elapsed(&mut self) -> Duration;
+}
+
+/// The Runtime's captures of a look and the caller's clock: each capture one `ObserveReadonly`
+/// read on the endpoint's instance, its Lab pin released and its frame read back verified
+/// (`runtime_capture_backend::capture_runtime_look`).
+pub(crate) struct RuntimeLook<'a> {
+    endpoint: &'a RuntimeCaptureEndpoint,
+    origin: Instant,
+}
+
+impl<'a> RuntimeLook<'a> {
+    pub(crate) fn new(endpoint: &'a RuntimeCaptureEndpoint) -> Self {
         Self {
             endpoint,
             origin: Instant::now(),
-            pins,
         }
     }
 }
 
-impl RecordFramePorts for LookFrames<'_> {
-    fn wait(&mut self, duration: Duration) {
-        std::thread::sleep(duration);
+impl LookSource for RuntimeLook<'_> {
+    fn shot(&mut self) -> LookShot {
+        let looked = runtime_capture_backend::capture_runtime_look(self.endpoint);
+        let taken = looked
+            .taken
+            .map_err(|error| CliError::device(error.to_string()))
+            .and_then(|frame| {
+                let png = frame
+                    .frame
+                    .png_for_artifact()
+                    .map_err(|error| CliError::device(error.to_string()))?;
+                Ok(CapturedFrame {
+                    frame: AttachFrameRequest {
+                        png,
+                        source: "lab_capture".to_owned(),
+                        runtime_artifact: None,
+                        capture_backend: Some(frame.frame.backend_name.as_str().to_owned()),
+                        freshness: None,
+                    },
+                    input_frame: frame.input_frame,
+                })
+            });
+        LookShot {
+            taken,
+            pin: looked.pin,
+        }
     }
 
-    fn capture(&mut self) -> LabResult<CapturedFrame> {
-        let looked = runtime_capture_backend::capture_runtime_look(self.endpoint);
-        self.pins.note(looked.pin);
-        let looked = looked
-            .taken
-            .map_err(|error| CliError::device(error.to_string()))?;
-        let png = looked
-            .frame
-            .png_for_artifact()
-            .map_err(|error| CliError::device(error.to_string()))?;
-        Ok(CapturedFrame {
-            frame: AttachFrameRequest {
-                png,
-                source: "lab_capture".to_owned(),
-                runtime_artifact: None,
-                capture_backend: Some(looked.frame.backend_name.as_str().to_owned()),
-                freshness: None,
-            },
-            input_frame: looked.input_frame,
-        })
+    fn wait(&mut self, duration: Duration) {
+        std::thread::sleep(duration);
     }
 
     fn elapsed(&mut self) -> Duration {
@@ -377,14 +529,43 @@ impl RecordFramePorts for LookFrames<'_> {
     }
 }
 
-/// The look's block of what `taken` took through `frames` for `request`: its image made and
-/// written ([`image_of`], [`write_look_file`], [`prune_look_files`]) and how its screen was taken.
-fn block(taken: &LookTaken, frames: &LookFrames<'_>, request: &LookRequest) -> CliOutcome<Value> {
+/// The captures of a look through its source and the caller's clock, as `look_after` takes them;
+/// what became of every pin of the call ([`LookPins`]), a capture's that failed too.
+struct LookFrames<'s, S> {
+    source: &'s mut S,
+    pins: LookPins,
+}
+
+impl<S: LookSource> RecordFramePorts for LookFrames<'_, S> {
+    fn wait(&mut self, duration: Duration) {
+        self.source.wait(duration);
+    }
+
+    fn capture(&mut self) -> LabResult<CapturedFrame> {
+        let shot = self.source.shot();
+        self.pins.note(shot.pin);
+        shot.taken
+    }
+
+    fn elapsed(&mut self) -> Duration {
+        self.source.elapsed()
+    }
+}
+
+/// The look's block of what `taken` took for `request`, `pins` what became of the pins of the
+/// call: its image made and written into the folder `directory` names ([`image_of`],
+/// [`write_look_file`], [`prune_look_files`]) and how its screen was taken.
+fn block(
+    taken: &LookTaken,
+    pins: &LookPins,
+    request: &LookRequest,
+    directory: impl FnOnce() -> CliOutcome<PathBuf>,
+) -> CliOutcome<Value> {
     let scene = Scene::from_png(&taken.png)
         .map_err(|error| CliError::device(format!("failed to read the look's frame: {error}")))?;
     let image = image_of(&scene, request.edge, request.max_bytes)
         .map_err(|error| CliError::device(format!("failed to encode the look's image: {error}")))?;
-    let directory = look_directory()?;
+    let directory = directory()?;
     let path = write_look_file(&directory, current_unix_ms(), &image.jpeg).map_err(|error| {
         CliError::new(
             crate::ErrorKind::DeviceInstance,
@@ -400,7 +581,7 @@ fn block(taken: &LookTaken, frames: &LookFrames<'_>, request: &LookRequest) -> C
         )
     })?;
     let mut warnings = look_warnings(taken);
-    warnings.extend(frames.pins.warning().map(str::to_owned));
+    warnings.extend(pins.warning().map(str::to_owned));
     // Fix round 1 (G4): one warning for the files the folder kept beyond its bound, with how many.
     let not_pruned = match prune_look_files(&directory, KEPT_FILES) {
         Ok(pruned) if pruned.not_removed == 0 => None,
@@ -435,7 +616,7 @@ fn block(taken: &LookTaken, frames: &LookFrames<'_>, request: &LookRequest) -> C
         "still_max_ms": record.still_max_ms,
         "warnings": warnings,
     });
-    frames.pins.onto(&mut look);
+    pins.onto(&mut look);
     if let Some(not_pruned) = not_pruned {
         look["prune_error"] = not_pruned;
     }

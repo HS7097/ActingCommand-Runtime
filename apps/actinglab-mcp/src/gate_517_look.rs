@@ -33,6 +33,22 @@
 //!   beside `--list-tools` (`conflicting`), and reaches the children's options; the calls that
 //!   ask for a look are `ac_tap`, `ac_swipe` and `ac_long_tap` with `look` true (fix round 1, G3:
 //!   not `ac_frame`).
+//! - `look2_517_ac_look_attaches_its_image_as_a_press_does` (#517 LOOK-2, test 5 of its ruling): a
+//!   child's success line of `look` (`{instance, look}`), its call without any `look` member: one
+//!   image block after the text, the file's bytes in base64, neither in the text nor in
+//!   `structuredContent`; a file over the bound is not attached and warned
+//!   (`mcp_look_image_not_attached`, `actual_bytes`), a relative path is not read (`not_absolute`),
+//!   each with the path kept; a line over the 24 KiB budget is written whole and keeps its `look`
+//!   inline, the file holding none of the image's base64, the image attached once all the same.
+//! - `look2_517_ac_look_is_one_tool_and_ac_frame_is_unchanged` (#517 LOOK-2, test 6, this server's
+//!   half): the row `look` is the debugging module's, writes, is not irreversible, has the `lab`
+//!   entry alone and sends only `ObserveReadonly`, `ReleaseLabPin` and `QueryEvents` (no lease, no
+//!   input); its tool `ac_look` is offered, served by a `serve` child, listed with the debugging
+//!   module, not read-only and not destructive, and takes exactly `instance` (required),
+//!   `look_edge`, `still_ms`, `interval_ms` and `still_max_ms`, integers but the instance; every
+//!   call of it asks for a look. The row `frame` is as it was: the core module's, read-only, on
+//!   both entries, its parameters `instance` and `out`; `ac_frame` read-only, without `look`, and
+//!   no call of it a look.
 
 use crate::after_child;
 use crate::budget;
@@ -40,11 +56,15 @@ use crate::calls;
 use crate::children::{self, Answer};
 use crate::look::{self, LookImage};
 use crate::protocol::{Era, LegacyVersion};
+use crate::tools::{self, Catalog, Listing, Serving};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_lab_ops::budget::Budget;
 use actingcommand_lab_ops::cli_line::{self, Exit};
 use actingcommand_lab_ops::codes::ActingctlCode;
+use actingcommand_lab_ops::locate::AuthoringModule;
+use actingcommand_lab_ops::table::{self, Entry, OperationModule};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
@@ -130,6 +150,18 @@ fn answered(
     exports: &Path,
     look_image: &look::Attach,
 ) -> (Value, Value) {
+    answered_by("tap", "ac_tap", exit, params, exports, look_image)
+}
+
+/// [`answered`] for a call of the row `row`'s tool `tool` (#517 LOOK-2: `look`'s too).
+fn answered_by(
+    row: &str,
+    tool: &str,
+    exit: Exit,
+    params: &Map<String, Value>,
+    exports: &Path,
+    look_image: &look::Attach,
+) -> (Value, Value) {
     let fits = |answer: &Value| budget::fits(answer, ERA);
     let write = |sha256: &str, extension: &str, bytes: &[u8]| {
         budget::write_export(exports, sha256, extension, bytes)
@@ -141,7 +173,7 @@ fn answered(
         answered: true,
     };
     let (exit, image) =
-        after_child::answered("tap", "ac_tap", params, answer, &answer_budget, look_image);
+        after_child::answered(row, tool, params, answer, &answer_budget, look_image);
     let line = exit.line.clone().expect("a line");
     let finished = calls::finished_with(&exit, image);
     let result = calls::sent(&finished, ERA).expect("the answer fits");
@@ -472,4 +504,254 @@ fn look_517_the_image_bound_is_a_start_option() {
         Some(&image),
     );
     assert_eq!(attached["content"][1]["data"], "AQID", "{attached}");
+}
+
+/// #517 LOOK-2: a line of `look` as a child answers it, `{instance, look}`, its look naming `path`
+/// (one capture, untested), and `extra` members.
+fn look_line(path: &Path, extra: &[(&str, Value)]) -> Exit {
+    let mut members = Map::new();
+    members.insert("instance".to_owned(), json!("neutral.a"));
+    members.insert(
+        "look".to_owned(),
+        json!({
+            "path": path.display().to_string(),
+            "bytes": 3000,
+            "width": 960,
+            "height": 540,
+            "device_width": 1280,
+            "device_height": 720,
+            "scale": 1.3333333333333333,
+            "halved": false,
+            "still": null,
+            "waited_ms": 0,
+            "captures": 1,
+            "interval_ms": 200,
+            "still_ms": 0,
+            "still_max_ms": 3000,
+            "warnings": [],
+            "frames_released": 1,
+        }),
+    );
+    for (name, value) in extra {
+        members.insert((*name).to_owned(), value.clone());
+    }
+    cli_line::success(members, &Outcome::new(ActingctlCode::LabOperationCompleted))
+}
+
+/// #517 LOOK-2: the parameters of a call of `ac_look`: the instance alone, no `look` member.
+fn look_params() -> Map<String, Value> {
+    let mut params = Map::new();
+    params.insert("instance".to_owned(), json!("neutral.a"));
+    params
+}
+
+/// A place outside any installation root (the listing names its modules, so it is not read).
+fn unrooted() -> Result<AuthoringModule, Outcome> {
+    Ok(AuthoringModule::Unrooted)
+}
+
+#[test]
+fn look2_517_ac_look_attaches_its_image_as_a_press_does() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let path = folder
+        .path()
+        .join("look-0000000000007-0123456789abcdef.jpg");
+    let bytes = image_bytes();
+    fs::write(&path, &bytes).expect("the image");
+    let exports = folder.path().join("exports");
+    let encoded = look::base64(&bytes);
+    let params = look_params();
+    let look_of = |exit: Exit, bound: u64| {
+        answered_by(
+            "look",
+            "ac_look",
+            exit,
+            &params,
+            &exports,
+            &attach(folder.path(), bound),
+        )
+    };
+
+    // One image block after the text, never in the line.
+    let (result, line) = look_of(look_line(&path, &[]), BOUND);
+    let blocks = image_blocks(&result);
+    assert_eq!(blocks.len(), 1, "one image block: {result}");
+    assert_eq!(blocks[0]["mimeType"], "image/jpeg", "{result}");
+    assert_eq!(
+        blocks[0]["data"],
+        encoded.as_str(),
+        "the file's bytes in base64"
+    );
+    assert_eq!(
+        result["content"][0]["type"], "text",
+        "the text comes first: {result}"
+    );
+    let text = result["content"][0]["text"].as_str().expect("the text");
+    assert!(!holds_any_of(text, &encoded), "the text holds no image");
+    assert!(
+        !holds_any_of(&result["structuredContent"].to_string(), &encoded),
+        "structuredContent holds no image"
+    );
+    assert_eq!(
+        result["structuredContent"], line,
+        "the line as the child answered it"
+    );
+    assert!(line.get("warnings").is_none(), "no warning: {line}");
+
+    // Over its bound: not attached, warned, the path kept.
+    let (result, line) = look_of(look_line(&path, &[]), 2_999);
+    assert!(
+        image_blocks(&result).is_empty(),
+        "no image over the bound: {result}"
+    );
+    assert_eq!(line["look"]["path"], path.display().to_string(), "{line}");
+    let warning = &line["warnings"][0]["outcome"];
+    assert_eq!(warning["code"], "mcp_look_image_not_attached", "{line}");
+    assert_eq!(warning["values"]["actual_bytes"], 3000, "{line}");
+    assert_eq!(warning["values"]["limit_bytes"], 2999, "{line}");
+
+    // A path that is not the look's is not read.
+    let relative = Path::new("look-0000000000007-0123456789abcdef.jpg");
+    let (result, line) = look_of(look_line(relative, &[]), BOUND);
+    assert!(image_blocks(&result).is_empty(), "not read: {result}");
+    assert_eq!(line["look"]["path"], relative.display().to_string());
+    let warning = &line["warnings"][0]["outcome"];
+    assert_eq!(warning["code"], "mcp_look_image_not_attached", "{line}");
+    assert_eq!(warning["values"]["argument"], "look.path", "{line}");
+    assert_eq!(
+        warning["values"]["argument_problem"], "not_absolute",
+        "{line}"
+    );
+
+    // Over the answer budget: written whole, its look kept inline, the image attached once and
+    // never in the file.
+    let filler = json!("z".repeat(30 * 1024));
+    let (result, line) = look_of(look_line(&path, &[("filler", filler)]), BOUND);
+    assert_eq!(line["overflowed"], true, "written whole: {line}");
+    assert_eq!(
+        line["look"]["path"],
+        path.display().to_string(),
+        "the look is kept inline: {line}"
+    );
+    let written = line["export"]["path"].as_str().expect("the export's path");
+    let file = fs::read(written).expect("the export");
+    let text = String::from_utf8_lossy(&file);
+    assert!(
+        text.contains("filler"),
+        "setup: the file is the child's line"
+    );
+    assert!(
+        !holds_any_of(&text, &encoded),
+        "the export holds no base64 of the image"
+    );
+    assert_eq!(
+        image_blocks(&result).len(),
+        1,
+        "the image still attached: {result}"
+    );
+    assert_eq!(
+        result.to_string().matches(encoded.as_str()).count(),
+        1,
+        "the image's bytes are sent once, in their block"
+    );
+}
+
+#[test]
+fn look2_517_ac_look_is_one_tool_and_ac_frame_is_unchanged() {
+    let table = table::operation_table().expect("the operation table this build embeds reads");
+    let row = table.operation("look").expect("the table has the row look");
+    assert_eq!(row.module, OperationModule::Debugging);
+    assert!(row.writes, "it releases pins and writes its image");
+    assert!(!row.irreversible);
+    assert_eq!(row.entries, [Entry::Lab]);
+    let requests = row
+        .requests
+        .iter()
+        .map(|kind| table::request_kind_name(*kind))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        requests,
+        ["ObserveReadonly", "ReleaseLabPin", "QueryEvents"],
+        "only what it sends: no lease, no input"
+    );
+    assert_eq!(tools::tool_name(row), "ac_look");
+    assert_eq!(tools::serving(row), Serving::Child);
+
+    let catalog = Catalog::of(&table).expect("the table's tools are generated");
+    assert!(catalog.offers("ac_look"), "the tool is offered");
+    let debugging = catalog.listed(&Listing::Named(vec![OperationModule::Debugging]), &unrooted);
+    let definition = debugging
+        .iter()
+        .find(|tool| tool["name"] == "ac_look")
+        .expect("ac_look is listed with the debugging module");
+    assert_eq!(
+        definition["annotations"],
+        json!({"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}),
+        "{definition}"
+    );
+    let schema = &definition["inputSchema"];
+    let names = schema["properties"]
+        .as_object()
+        .map(|properties| properties.keys().cloned().collect::<BTreeSet<_>>())
+        .unwrap_or_default();
+    assert_eq!(
+        names,
+        [
+            "instance",
+            "interval_ms",
+            "look_edge",
+            "still_max_ms",
+            "still_ms"
+        ]
+        .map(str::to_owned)
+        .into_iter()
+        .collect::<BTreeSet<_>>(),
+        "{schema}"
+    );
+    assert_eq!(schema["required"], json!(["instance"]), "{schema}");
+    for name in ["look_edge", "still_ms", "interval_ms", "still_max_ms"] {
+        assert_eq!(
+            schema["properties"][name]["type"], "integer",
+            "{name}: {schema}"
+        );
+    }
+    assert!(
+        look::asked("look", &Map::new()),
+        "every call of ac_look is a look"
+    );
+
+    // `frame` and `ac_frame` as they were.
+    let frame = table
+        .operation("frame")
+        .expect("the table has the row frame");
+    assert_eq!(frame.module, OperationModule::Core);
+    assert!(!frame.writes, "frame reads only");
+    assert_eq!(frame.entries, [Entry::Lab, Entry::Ui]);
+    assert_eq!(
+        frame
+            .params
+            .iter()
+            .map(|param| param.name.as_str())
+            .collect::<Vec<_>>(),
+        ["instance", "out"]
+    );
+    let core = catalog.listed(&Listing::Named(vec![OperationModule::Core]), &unrooted);
+    let frame_tool = core
+        .iter()
+        .find(|tool| tool["name"] == "ac_frame")
+        .expect("ac_frame is listed with the core module");
+    assert_eq!(
+        frame_tool["annotations"]["readOnlyHint"], true,
+        "{frame_tool}"
+    );
+    assert!(
+        frame_tool["inputSchema"]["properties"]
+            .get("look")
+            .is_none(),
+        "{frame_tool}"
+    );
+    assert!(
+        !look::asked("frame", &Map::new()),
+        "no call of ac_frame is a look"
+    );
 }

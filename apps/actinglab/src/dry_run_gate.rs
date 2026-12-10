@@ -271,6 +271,8 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     // #402 HS-L: a backend switch has no dry run; `session instance list` reads the backends.
     ("session backend", UNSUPPORTED),
     ("touch-probe", UNSUPPORTED),
+    // #517 LOOK-2: it releases its frames' pins and writes its image; `frame` reads only.
+    ("look", UNSUPPORTED),
     ("record start", UNSUPPORTED),
     ("record step", UNSUPPORTED),
     ("record amend", UNSUPPORTED),

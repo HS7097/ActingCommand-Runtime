@@ -3,7 +3,7 @@
   "source": "apps/actinglab/src/**/*.rs",
   "dispatch_function": "execute",
   "denominator_kind": "top_level_dispatch_arm",
-  "dispatch_arm_count": 47,
+  "dispatch_arm_count": 48,
   "dispatch_arms": [
     "help",
     "version",
@@ -16,6 +16,7 @@
     "tap",
     "swipe",
     "long-tap",
+    "look",
     "key",
     "text",
     "capture",
@@ -53,7 +54,7 @@
     "session <subcommand>",
     "run <subcommand>"
   ],
-  "command_count": 112,
+  "command_count": 113,
   "commands": [
     "help",
     "version",
@@ -66,6 +67,7 @@
     "tap",
     "swipe",
     "long-tap",
+    "look",
     "key",
     "text",
     "capture",

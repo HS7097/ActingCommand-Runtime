@@ -32,22 +32,48 @@
 // - `look_517_a_file_that_cannot_be_removed_stops_no_pruning` (fix round 1, G4): of the five
 //   oldest, one cannot be removed and one another process removed first: the other four are gone,
 //   the one stays, and the pruning counts four removed, one not removed, its failure kept.
+// #517 LOOK-2 (the row `look`: the look of an instance with no press). Its test 1 runs on a sealed
+// Runtime host, beside LOOK's pin test: `runtime_capture_backend::tests::
+// look2_517_one_frame_at_once_is_answered_and_its_pin_released`.
+// - `look2_517_with_still_ms_the_screen_is_taken_until_still` (test 2): through made-up captures
+//   and a clock that moves only by its waits, `look --still-ms 300`: one other screen, the same
+//   screen three times: no wait but the zero one before the first capture (no press), one every
+//   200 ms, still at the fourth (`still` true, `waited_ms` 600), every capture's pin released
+//   (`frames_released` 4), no `after_ms` in the block; its JPEG in the look folder, whose 200 older
+//   files lose their oldest (M5). Screens that never settle: 1 + 3000 / 200 = 16 captures,
+//   `still` false, `waited_ms` 3000, `after_not_still`, 16 pins released.
+// - `look2_517_a_capture_that_failed_after_its_commit_says_what_became_of_its_pin` (test 3): the
+//   one capture of `look` failed after the Runtime committed its frame: the operation's failure is
+//   the capture's own (`device_error`), `details.look` saying its pin was released, or kept with
+//   why and `look_frame_pin_kept`; a capture that committed nothing fails with its error as it is;
+//   no image of a look that failed. With `--still-ms`, a later capture that failed so ends the
+//   loop: the look stands (`unfinished`, `stopped_by`), its pins said (2 released, 1 kept).
+// - `look2_517_the_values_of_look_are_checked_before_anything` (test 4): `--look-edge` 319, 1281
+//   and `abc`, `--still-ms` 5001, `--interval-ms` 19 and `--still-max-ms` 60001 beside
+//   `--still-ms` are `validation_failed` (`range`, `wrong_type`); `--interval-ms` or
+//   `--still-max-ms` without `--still-ms` is `still_only`; `--after-ms`, `--look`, `--record` and a
+//   positional instance are refused by its read list (`unknown`); a dry run is
+//   `dry_run_unsupported`; each before any Runtime connection.
 // No Runtime, no device: an isolated environment whose Runtime state root does not exist, and
 // temporary folders.
 
 use super::env_lock;
 use super::gate_434_lab5b4::{Isolated, printed};
-use crate::CliError;
 use crate::look::{
-    KEPT_FILES, LookPins, Pruned, after_press, failure, image_of, prune_look_files,
-    prune_look_files_by, write_look_file,
+    KEPT_FILES, LOOK_READS, LookPins, LookRequest, LookShot, LookSource, Pruned, after_press,
+    failure, image_of, look_once, prune_look_files, prune_look_files_by, write_look_file,
 };
+use crate::{CliError, FlagArgs};
+use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
+use actingcommand_lab::{AttachFrameRequest, CapturedFrame};
 use actingcommand_recognition::Scene;
 use serde_json::{Value, json};
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::fs;
 use std::io::{Error, ErrorKind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 // What actinglab prints for `line`: its line.
 fn answered(line: &[&str]) -> Value {
@@ -392,4 +418,303 @@ fn look_517_a_file_that_cannot_be_removed_stops_no_pruning() {
             path.display()
         );
     }
+}
+
+/// #517 LOOK-2: the synthetic screens of the made-up captures, 160x90 and of one colour; two that
+/// differ by the frame-change measure.
+const WIDTH: u32 = 160;
+const HEIGHT: u32 = 90;
+const FIRST: [u8; 3] = [200, 40, 40];
+const SETTLED: [u8; 3] = [40, 200, 40];
+
+/// The PNG of a screen of one colour.
+fn screen(color: [u8; 3]) -> Vec<u8> {
+    let pixels = (0..WIDTH * HEIGHT).flat_map(|_| color).collect::<Vec<_>>();
+    Frame::from_pixels(
+        WIDTH,
+        HEIGHT,
+        pixels,
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("a frame")
+    .encode_png_fast()
+    .expect("its PNG")
+}
+
+/// A capture of a screen of `color`, its frame's Lab pin released.
+fn shot(color: [u8; 3]) -> LookShot {
+    LookShot {
+        taken: Ok(CapturedFrame {
+            frame: AttachFrameRequest {
+                png: screen(color),
+                source: "lab_capture".to_owned(),
+                runtime_artifact: None,
+                capture_backend: None,
+                freshness: None,
+            },
+            input_frame: None,
+        }),
+        pin: Some(Ok(())),
+    }
+}
+
+/// A capture that failed, `pin` what became of the pin of the frame it committed (`None`: it
+/// committed none).
+fn failed(pin: Option<Result<(), String>>) -> LookShot {
+    LookShot {
+        taken: Err(CliError::device(
+            "the made-up Runtime's frame could not be read back",
+        )),
+        pin,
+    }
+}
+
+/// A look's made-up captures and the caller's clock: the shots its captures answer, in order, and
+/// the clock, which moves only by the waits it is asked for, each kept in milliseconds.
+struct Shots {
+    shots: VecDeque<LookShot>,
+    now: Duration,
+    waits: Vec<u128>,
+}
+
+impl Shots {
+    fn of(shots: Vec<LookShot>) -> Self {
+        Self {
+            shots: shots.into(),
+            now: Duration::ZERO,
+            waits: Vec::new(),
+        }
+    }
+}
+
+impl LookSource for Shots {
+    fn shot(&mut self) -> LookShot {
+        self.shots
+            .pop_front()
+            .expect("a capture the test did not script")
+    }
+
+    fn wait(&mut self, duration: Duration) {
+        self.now += duration;
+        self.waits.push(duration.as_millis());
+    }
+
+    fn elapsed(&mut self) -> Duration {
+        self.now
+    }
+}
+
+/// The look `look`'s command line `flags` asks for, read as `look` reads it.
+fn look_request(flags: &[&str]) -> LookRequest {
+    let words = flags
+        .iter()
+        .map(|word| (*word).to_owned())
+        .collect::<Vec<_>>();
+    let parsed = FlagArgs::parse_reading(&words, &LOOK_READS).expect("look's flags");
+    LookRequest::of_look(&parsed).expect("look's values")
+}
+
+#[test]
+fn look2_517_with_still_ms_the_screen_is_taken_until_still() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let directory = folder.path().join("look");
+    // M5: the folder already holds 200 images the look wrote; the oldest of them goes.
+    let mut older = Vec::new();
+    for stamp in 1..=200_u64 {
+        let path =
+            write_look_file(&directory, stamp, &stamp.to_le_bytes()).expect("an older image");
+        older.push(path);
+    }
+    let request = look_request(&["--still-ms", "300"]);
+    assert_eq!(request.after.after_ms, 0, "no press, no wait before it");
+
+    let mut shots = Shots::of(vec![
+        shot(FIRST),
+        shot(SETTLED),
+        shot(SETTLED),
+        shot(SETTLED),
+    ]);
+    let look = look_once(&mut shots, &request, || Ok(directory.clone())).expect("the look");
+    // The captures start at 0, 200, 400 and 600; the settled screen's run begins at 200 and is
+    // 400 ms old at 600: still.
+    assert_eq!(shots.waits, [0, 200, 200, 200]);
+    assert!(shots.shots.is_empty(), "every scripted capture was taken");
+    assert_eq!(look["still"], true, "{look}");
+    assert_eq!(look["captures"], 4, "{look}");
+    assert_eq!(look["waited_ms"], 600, "{look}");
+    assert_eq!(look["interval_ms"], 200, "{look}");
+    assert_eq!(look["still_ms"], 300, "{look}");
+    assert_eq!(look["still_max_ms"], 3000, "{look}");
+    assert!(
+        look.get("after_ms").is_none(),
+        "no press, no after_ms: {look}"
+    );
+    assert_eq!(look["frames_released"], 4, "every capture's pin: {look}");
+    assert!(look.get("pins_kept").is_none(), "{look}");
+    assert_eq!(look["warnings"], json!([]), "{look}");
+    // A frame smaller than the edge keeps its size.
+    assert_eq!(look["width"], WIDTH, "{look}");
+    assert_eq!(look["device_width"], WIDTH, "{look}");
+    assert_eq!(look["halved"], false, "{look}");
+    let path = PathBuf::from(look["path"].as_str().expect("the image's path"));
+    assert_eq!(path.parent(), Some(directory.as_path()), "{look}");
+    let image = fs::read(path).expect("the image");
+    assert!(image.starts_with(&[0xff, 0xd8]), "a JPEG");
+    assert_eq!(look["bytes"], image.len(), "{look}");
+    assert!(!older[0].exists(), "the oldest image went");
+    assert!(
+        older[1..].iter().all(|kept| kept.exists()),
+        "the 199 others stay"
+    );
+    assert_eq!(
+        fs::read_dir(&directory).expect("the look folder").count(),
+        KEPT_FILES,
+        "the folder keeps the newest 200"
+    );
+
+    // Screens that never settle: taken to the bound, warned, every pin released.
+    let captures = 1 + 3_000 / 200;
+    let mut shots = Shots::of(
+        (0..captures)
+            .map(|index| shot(if index % 2 == 0 { FIRST } else { SETTLED }))
+            .collect(),
+    );
+    let look = look_once(&mut shots, &request, || Ok(directory.clone())).expect("the look");
+    assert!(shots.shots.is_empty(), "every scripted capture was taken");
+    assert_eq!(look["still"], false, "{look}");
+    assert_eq!(look["captures"], 16, "{look}");
+    assert_eq!(look["waited_ms"], 3000, "{look}");
+    assert_eq!(look["frames_released"], 16, "{look}");
+    assert_eq!(look["warnings"], json!(["after_not_still"]), "{look}");
+}
+
+#[test]
+fn look2_517_a_capture_that_failed_after_its_commit_says_what_became_of_its_pin() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let directory = folder.path().join("look");
+    let once = look_request(&[]);
+    assert_eq!(
+        (once.after.after_ms, once.after.still_ms),
+        (0, Some(0)),
+        "one capture at once, untested"
+    );
+
+    // Committed, its frame not read back, its pin found and released: said in the failure.
+    let mut shots = Shots::of(vec![failed(Some(Ok(())))]);
+    let error =
+        look_once(&mut shots, &once, || Ok(directory.clone())).expect_err("the capture's failure");
+    assert_eq!(error.code, "device_error", "{}", error.message);
+    let details = error.details.expect("its details");
+    assert_eq!(
+        details["look"],
+        json!({"frames_released": 1, "warnings": []}),
+        "{details}"
+    );
+
+    // Its pin could not be released: kept, why, and the warning.
+    let why = "the observation was committed but its records could not be read again";
+    let mut shots = Shots::of(vec![failed(Some(Err(why.to_owned())))]);
+    let error =
+        look_once(&mut shots, &once, || Ok(directory.clone())).expect_err("the capture's failure");
+    assert_eq!(error.code, "device_error", "{}", error.message);
+    let details = error.details.expect("its details");
+    assert_eq!(
+        details["look"],
+        json!({"frames_released": 0, "pins_kept": [why], "warnings": ["look_frame_pin_kept"]}),
+        "{details}"
+    );
+
+    // A capture that committed nothing pinned nothing: its error as it is.
+    let mut shots = Shots::of(vec![failed(None)]);
+    let error =
+        look_once(&mut shots, &once, || Ok(directory.clone())).expect_err("the capture's failure");
+    assert_eq!(error.code, "device_error", "{}", error.message);
+    assert!(error.details.is_none(), "{:?}", error.details);
+    assert!(!directory.exists(), "no image of a look that failed");
+
+    // Until still, a later capture that failed after its commit ends the loop; the look stands.
+    let until_still = look_request(&["--still-ms", "300"]);
+    let mut shots = Shots::of(vec![
+        shot(FIRST),
+        shot(SETTLED),
+        failed(Some(Err(why.to_owned()))),
+    ]);
+    let look = look_once(&mut shots, &until_still, || Ok(directory.clone())).expect("the look");
+    assert_eq!(look["unfinished"], true, "{look}");
+    assert_eq!(look["stopped_by"]["code"], "device_error", "{look}");
+    assert_eq!(look["captures"], 2, "{look}");
+    assert!(look["still"].is_null(), "{look}");
+    assert_eq!(look["frames_released"], 2, "{look}");
+    assert_eq!(look["pins_kept"], json!([why]), "{look}");
+    assert_eq!(look["warnings"], json!(["look_frame_pin_kept"]), "{look}");
+}
+
+#[test]
+fn look2_517_the_values_of_look_are_checked_before_anything() {
+    let _guard = env_lock();
+    let isolated = Isolated::new();
+    for (flags, argument, reason) in [
+        (&["--look-edge", "319"][..], "look_edge", "range"),
+        (&["--look-edge", "1281"][..], "look_edge", "range"),
+        (&["--look-edge", "abc"][..], "look_edge", "wrong_type"),
+        (&["--still-ms", "5001"][..], "still_ms", "range"),
+        (
+            &["--still-ms", "300", "--interval-ms", "19"][..],
+            "interval_ms",
+            "range",
+        ),
+        (
+            &["--still-ms", "300", "--still-max-ms", "60001"][..],
+            "still_max_ms",
+            "range",
+        ),
+        (&["--interval-ms", "100"][..], "interval_ms", "still_only"),
+        (
+            &["--still-max-ms", "1000"][..],
+            "still_max_ms",
+            "still_only",
+        ),
+    ] {
+        let mut line = vec!["--json", "look", "--instance", "neutral.a"];
+        line.extend_from_slice(flags);
+        let shown = answered(&line);
+        assert_eq!(
+            shown["outcome"]["code"], "validation_failed",
+            "{line:?}: {shown}"
+        );
+        assert_eq!(shown["details"]["argument"], argument, "{line:?}: {shown}");
+        assert_eq!(shown["details"]["reason"], reason, "{line:?}: {shown}");
+    }
+    // What `look` does not read: refused by its read list, the word named.
+    for (flags, word) in [
+        (&["--after-ms", "100"][..], "--after-ms"),
+        (&["--look"][..], "--look"),
+        (&["--record"][..], "--record"),
+        (&["neutral.a"][..], "neutral.a"),
+    ] {
+        let mut line = vec!["--json", "look"];
+        line.extend_from_slice(flags);
+        let shown = answered(&line);
+        assert_eq!(
+            shown["outcome"]["code"], "validation_failed",
+            "{line:?}: {shown}"
+        );
+        assert_eq!(
+            shown["details"],
+            json!({"argument": word, "argument_problem": "unknown"}),
+            "{line:?}: {shown}"
+        );
+    }
+    // A dry run: refused once the values are read, before anything is read or sent.
+    let line = ["--json", "--dry-run", "look", "--instance", "neutral.a"];
+    let shown = answered(&line);
+    assert_eq!(
+        shown["outcome"]["code"], "dry_run_unsupported",
+        "{line:?}: {shown}"
+    );
+    assert!(
+        !isolated.runtime.exists(),
+        "a refusal reached the Runtime's state root"
+    );
 }

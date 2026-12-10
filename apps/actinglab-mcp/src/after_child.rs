@@ -85,7 +85,8 @@ const FRAME_PARTS: [&str; 5] = [
 /// exported, as no failure line is.
 const REGRESSION_PARTS: [&str; 1] = ["counts"];
 /// #517 LOOK: the part of a press's success line kept beside its export: its look (the image's
-/// path and how the screen was taken), whose image is attached beside the line.
+/// path and how the screen was taken), whose image is attached beside the line; #517 LOOK-2: and
+/// of a line of `look`.
 const LOOK_PARTS: [&str; 1] = ["look"];
 
 /// What a line written whole to the export keeps inline beside `{req_id, export, overflowed}`.
@@ -123,8 +124,9 @@ struct LabRow {
 /// `record step`, `locate`), of which today's server records a client action after `observe` and
 /// `do` alone, the Lab requests the Runtime records (`lab.request`). #463 RC-1: and `resource
 /// regression` (`ac_resource_regression`), whose answer grows with the cases of a checkout. #517
-/// LOOK: and the rows that take `look` (`tap`, `swipe`, `long-tap`), each keeping its look.
-static LAB_ROWS: [LabRow; 7] = [
+/// LOOK: and the rows that take `look` (`tap`, `swipe`, `long-tap`), each keeping its look; #517
+/// LOOK-2: and the row `look`, keeping its look the same way.
+static LAB_ROWS: [LabRow; 8] = [
     LabRow {
         row: "record stop",
         kept: Kept::Together {
@@ -160,6 +162,11 @@ static LAB_ROWS: [LabRow; 7] = [
     },
     LabRow {
         row: "long-tap",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "look",
         kept: Kept::EachInOrder(&LOOK_PARTS),
         capture_recorded: false,
     },

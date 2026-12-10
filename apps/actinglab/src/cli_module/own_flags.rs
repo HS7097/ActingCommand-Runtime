@@ -113,8 +113,9 @@ pub(crate) const STRICT_ROWS: [&str; 38] = [
 /// LAB-5G4c: `record draft`, whose command that slice built, parsed by its list from the start.
 /// Workflow #449 REC-ARCH: `record archive` and `record reopen` the same. #463 S2-1: `record
 /// ready` too. #463 S2-13: and `record frames`. #463 S2-2: and `record review`. Workflow #392
-/// DA-L0: and `layout probe`, parsed by its list from the start.
-pub(crate) const READ_LIST_ROWS: [&str; 31] = [
+/// DA-L0: and `layout probe`, parsed by its list from the start. #517 LOOK-2: and `look`, the
+/// same.
+pub(crate) const READ_LIST_ROWS: [&str; 32] = [
     "touch-probe",
     "recover",
     "tap-target",
@@ -146,6 +147,7 @@ pub(crate) const READ_LIST_ROWS: [&str; 31] = [
     "is-visible",
     "locate",
     "layout probe",
+    "look",
 ];
 
 /// The table-driven rows: the row's declared words are what reaches the code. The CLI module
@@ -496,6 +498,8 @@ pub(crate) fn reads(row: &str) -> Option<Reads> {
         "locate" => (&navigation_recovery::LOCATE_READS, Some("--template")),
         // Workflow #392 DA-L0.
         "layout probe" => (&layout_cli::LAYOUT_PROBE_READS, None),
+        // #517 LOOK-2.
+        "look" => (&crate::look::LOOK_READS, None),
         _ => return None,
     };
     Some(Reads {
@@ -531,13 +535,15 @@ pub(crate) const UNROWED_READS: [&FlagReads; 4] = [
 /// Workflow #464 P2: `standard-pack build`, against its strict list. Workflow #463 S3-14:
 /// `standard-pack status`, against its strict list. #463 RC-1: `resource regression` the same.
 /// Workflow #392 DA-L0: `layout probe`, by its read list. #463 SEL-F: `package fix-select`, against
-/// its strict list. Workflow #503 LIST-A3: `package list-check`, against its strict list.
-pub(crate) const REFUSING_COMMANDS: [&str; 72] = [
+/// its strict list. Workflow #503 LIST-A3: `package list-check`, against its strict list. #517
+/// LOOK-2: `look`, by its read list.
+pub(crate) const REFUSING_COMMANDS: [&str; 73] = [
     "schema",
     "touch-probe",
     "tap",
     "swipe",
     "long-tap",
+    "look",
     "key",
     "text",
     "capture",

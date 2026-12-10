@@ -3,9 +3,10 @@
 //! #517 LOOK (`contracts/lab-two-entries.md` §9.3, "A look"; `apps/actinglab-mcp/MANUAL.md`): the
 //! image of a look, attached to the call's result beside its line.
 //!
-//! - **Which calls** ([`asked`]): `ac_tap`, `ac_swipe` and `ac_long_tap` with `look` true. Each
-//!   goes to a `serve` child, which writes the image, a JPEG, into the `look` folder of the Lab
-//!   frame directory and answers its path in the line's `look.path`.
+//! - **Which calls** ([`asked`]): `ac_tap`, `ac_swipe` and `ac_long_tap` with `look` true, and
+//!   (#517 LOOK-2) every call of `ac_look`, the look without a press. Each goes to a `serve`
+//!   child, which writes the image, a JPEG, into the `look` folder of the Lab frame directory and
+//!   answers its path in the line's `look.path`.
 //! - **The image** ([`image_of`]): that file, read once the child answered. Fix round 1 (G5):
 //!   only a file the child's look wrote is read: its path absolute and, normalized (every link
 //!   followed), directly in that folder as this server names it ([`Attach`]), its name the look's
@@ -38,8 +39,10 @@ pub(crate) const IMAGE_MAX_BYTES_RANGE: (u64, u64) = (16 * 1024, 16 * 1024 * 102
 /// The variable this server sets on its `serve` children: the image's bound (actinglab's
 /// `look::IMAGE_MAX_BYTES_VARIABLE`).
 pub(crate) const IMAGE_MAX_BYTES_VARIABLE: &str = "ACTINGLAB_LOOK_IMAGE_MAX_BYTES";
-/// The rows whose call may ask for a look, and the members it reads.
-const LOOK_ROWS: [&str; 3] = ["tap", "swipe", "long-tap"];
+/// The rows whose call may ask for a look, and the members it reads: the presses, whose call asks
+/// with `look` true, and (#517 LOOK-2) the row `look`, whose every call is one.
+const LOOK_ROWS: [&str; 4] = ["tap", "swipe", "long-tap", "look"];
+const LOOK_ROW: &str = "look";
 const LOOK: &str = "look";
 const PATH: &str = "path";
 /// The member a refused path is named by in the warning's `argument`.
@@ -87,9 +90,10 @@ impl Attach {
     }
 }
 
-/// Whether a call of the row `row` with `params` asks for a look (`look` true).
+/// Whether a call of the row `row` with `params` asks for a look: a press's with `look` true, and
+/// (#517 LOOK-2) every call of the row `look`.
 pub(crate) fn asked(row: &str, params: &Map<String, Value>) -> bool {
-    LOOK_ROWS.contains(&row) && params.get(LOOK) == Some(&Value::Bool(true))
+    LOOK_ROWS.contains(&row) && (row == LOOK_ROW || params.get(LOOK) == Some(&Value::Bool(true)))
 }
 
 /// The image of the child's line `line` of a call that asked for a look: the file its `look.path`
