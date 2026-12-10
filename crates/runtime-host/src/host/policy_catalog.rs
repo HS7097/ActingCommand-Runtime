@@ -6,7 +6,9 @@ use crate::catalog_plan::{
     decide_catalog_transition,
 };
 use crate::codes::{HostCode, HostLocation};
+use crate::failure_pacing::PairChange;
 use actingcommand_contract::codes::SharedCode;
+use actingcommand_policy::CompiledCatalog;
 
 impl HostShared {
     pub(super) fn active_policy_catalog(&self) -> RuntimeHostResult<Option<CatalogGeneration>> {
@@ -377,6 +379,10 @@ impl HostShared {
                     }
                 }
             };
+            // SETASIDE-KEEP: the catalogue active until now (none before the first), whose bindings
+            // the pairs' tasks are compared with below, and the one becoming active.
+            let before = policy.active_loaded();
+            let after = catalog.clone();
             policy.publish_active(catalog);
             // Workflow #503 FACT-R fix round 1 (review F1): in the same hold of `policy` (a leaf
             // lock under it), the publications' reclamations read the new catalog's set.
@@ -385,18 +391,24 @@ impl HostShared {
                 HostLocation::SwitchActivePolicyCatalog,
             )? = read_facts;
             drop(policy);
-            // Workflow #490 ENTRY-A fix round 4 (the coordinator's addition): the catalogue now
-            // active may bind other packages, so every pair's count of failures at the entry, its
-            // wait and its being set aside start from nothing. The transition is committed, so a
-            // failure here stops the Runtime.
-            if let Err(error) = self.clear_entry_pairs() {
-                let error = error.into_fatal();
-                self.fatal.mark(error.clone())?;
-                return Err(error);
-            }
-            // #503 PACE (register §1.545, ruling 5): so does every pair whose scheduled runs keep
-            // failing, at the same event and for the same reason.
-            if let Err(error) = self.clear_failure_pairs() {
+            // SETASIDE-KEEP (it replaces Workflow #490 ENTRY-A fix round 4's clearing of every
+            // pair, the coordinator's addition, and #503 PACE's at the same event): the catalogue
+            // now active may bind other packages to a pair's task. A pair whose task it binds as
+            // the catalogue before did is kept as it is; one whose task it binds otherwise, or
+            // whose binding before cannot be told, is released with its evidence; one whose task
+            // it holds no more goes. ENTRY-A's pairs and PACE's alike. The transition is
+            // committed, so a failure here stops the Runtime.
+            let change = |_: InstanceId, task_id: &str| {
+                pair_change_at_activation(
+                    before.as_ref().map(LoadedCatalog::compiled),
+                    after.compiled(),
+                    task_id,
+                )
+            };
+            if let Err(error) = self
+                .change_entry_pairs(&change)
+                .and_then(|()| self.change_failure_pairs(&change))
+            {
                 let error = error.into_fatal();
                 self.fatal.mark(error.clone())?;
                 return Err(error);
@@ -429,5 +441,30 @@ impl HostShared {
             self.fatal.mark(error.clone())?;
         }
         result
+    }
+}
+
+/// SETASIDE-KEEP: what a catalogue's activation does to a pair of the task `task_id`, by what the
+/// task binds in `before`, the catalogue active until then (`None` before the first), and in
+/// `after`, the one now active: gone when `after` holds no such task; kept when both bind it alike
+/// (its entry point's operation and its procedure reference, which name the package its runs
+/// take: the binding, not the package's content); released otherwise, a task `before` did not hold
+/// included (its binding before cannot be told). The Runtime's fact refresh task, which no
+/// catalogue declares, binds alike in both.
+fn pair_change_at_activation(
+    before: Option<&CompiledCatalog>,
+    after: &CompiledCatalog,
+    task_id: &str,
+) -> PairChange {
+    let Some(now) = after.dispatch_task(task_id) else {
+        return PairChange::Gone;
+    };
+    match before.and_then(|catalog| catalog.dispatch_task(task_id)) {
+        Some(then)
+            if then.entrypoint == now.entrypoint && then.procedure_ref == now.procedure_ref =>
+        {
+            PairChange::Kept
+        }
+        Some(_) | None => PairChange::Released,
     }
 }

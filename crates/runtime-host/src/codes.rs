@@ -485,9 +485,10 @@ actingcommand_contract::outcome_codes! {
         /// as its gate.
         InstanceEntryTaskSetAside => "instance_entry_task_set_aside": info / none,
         /// Warning (Workflow #490 ENTRY-A fix round 4, ruling 3). A person is told, once per task,
-        /// instance and window (and again when it is set aside again after a catalogue's
-        /// activation, a changed package or a Runtime start cleared the counts; fix round 5,
-        /// ruling 6), that a task is set aside on its instance until its activity window ends
+        /// instance and window (and again when it is set aside again after a release, by a
+        /// catalogue that binds its task otherwise or a changed package of its game, SETASIDE-KEEP,
+        /// or after a Runtime start cleared the counts; fix round 5, ruling 6), that a task is
+        /// set aside on its instance until its activity window ends
         /// (`window_end_unix_ms`): `count` of its failures at the entry in that window came
         /// although the instance had let another scheduled run in since its previous one, which
         /// reached its rule's `escalation_threshold` (`limit_count`); keys `instance_id`, `task_id`,
@@ -526,9 +527,10 @@ actingcommand_contract::outcome_codes! {
         /// `instance_id`, `task_id` as well). The fact refresh names it as its gate.
         InstanceTaskFailureSetAside => "instance_task_failure_set_aside": info / none,
         /// Warning (#503 PACE). A person is told, once per task, instance and window (and again
-        /// when it is set aside again after a catalogue's activation, a changed package, a store
-        /// update task's success on the instance or a Runtime start cleared the counts), that a
-        /// task is set aside on its instance until its activity window ends
+        /// when it is set aside again after a release, by a catalogue that binds its task
+        /// otherwise or a changed package of its game, SETASIDE-KEEP, or after a store update
+        /// task's success on the instance or a Runtime start cleared the counts), that a task is
+        /// set aside on its instance until its activity window ends
         /// (`window_end_unix_ms`): `count` of its failures in a row in that window, each setting
         /// the longest interval as its wait (fix round 2), came although another scheduled run had
         /// succeeded on the instance since its previous one, which reached its rule's

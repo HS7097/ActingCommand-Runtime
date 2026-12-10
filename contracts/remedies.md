@@ -525,8 +525,8 @@ a round is open or a stop is recorded, so a package fixed in place is seen witho
 once Workflow #389 U-3 implements them, at `LoadPack` and `UnloadPack`. #503 PLACE-R (since
 0.12.107, [v012-register.md](v012-register.md) §1.569): in composer mode also at the first
 evaluation after a check of the scheduler workbench that found the files of a game in use's
-packages changed, the check that frees the entry pairs ([policy-suspension.md](policy-suspension.md),
-"A failure at the entry"; [standard-pack-schedule.md](standard-pack-schedule.md), "The workbench
+packages changed, the check that releases that game's entry pairs
+([policy-suspension.md](policy-suspension.md), "A failure at the entry"; [standard-pack-schedule.md](standard-pack-schedule.md), "The workbench
 reads the declarations again"), whether or not that check activates a catalog. So a
 placement that changes a package's declaration (a parameter's options, its default, a remedy,
 `provides`, `store_update`) and not the catalog's hash is read after the workbench's next check,
