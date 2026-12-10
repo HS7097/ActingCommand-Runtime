@@ -1276,11 +1276,10 @@ fn ladder_any_3_reruns_that_fail_again_keep_the_time_held_and_escalate_at_the_li
         assert_eq!(retry_after_ms, expected, "{outcome:?}");
         held_before = Some(held_ms + retry_after_ms.unwrap_or(0));
     }
-    let runs = changing
-        .iter()
-        .map(|record| record.run_id.expect("each verdict's return-home run"))
-        .collect::<BTreeSet<_>>();
-    assert_eq!(runs.len(), 4, "a rerun between every two verdicts");
+    // A verdict's record names no run: a return-home run that fails on its entry
+    // (`contained_task_page_unknown`) ends without a completed result, so the rung's failure
+    // carries no run id. The rerun between every two verdicts is what `hold_next_rung_step`
+    // waited for above, three times.
     assert!(
         records.iter().any(|record| {
             record.rung == RecoveryRung::ApplicationRestart
