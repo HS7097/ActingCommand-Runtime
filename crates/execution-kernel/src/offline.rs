@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt;
+use std::time::{Duration, Instant};
 
 const FIXTURE_EXHAUSTED_CODE: Code = ExecutionKernelCode::OfflineFixtureExhausted.code();
 /// The instance an offline select step's empty fact snapshot names.
@@ -530,6 +531,29 @@ impl OfflineFrames {
     }
 }
 
+/// REPLAY-CLOCK (`contracts/selection-graph.md`, "Offline"): the clock of one offline run. Its
+/// frames are saved and its inputs perform nothing, so no wait needs time to pass: a wait passes
+/// at once and adds its length to the run's skipped time, and the run's clock reads the process's
+/// monotonic clock plus that time. Every limit is compared as on a device, the time recognition
+/// really takes and every declared wait in full, and the clock only moves forward.
+#[derive(Debug, Default)]
+struct OfflineClock {
+    /// The length of every wait of the run so far.
+    skipped: Duration,
+}
+
+impl OfflineClock {
+    /// The run's instant now.
+    fn now(&self) -> Instant {
+        Instant::now() + self.skipped
+    }
+
+    /// A wait of `duration`, passed at once.
+    fn skip(&mut self, duration: Duration) {
+        self.skipped = self.skipped.saturating_add(duration);
+    }
+}
+
 struct OfflineRuntime {
     frames: VecDeque<Frame>,
     capture_count: usize,
@@ -553,6 +577,8 @@ struct OfflineRuntime {
     tables: RunTables,
     /// REPLAY-BIND: the frames the run captured, each bound to its offline identity.
     bound: OfflineFrames,
+    /// REPLAY-CLOCK: the run's clock, which no wait sleeps on.
+    clock: OfflineClock,
 }
 
 impl OfflineRuntime {
@@ -577,6 +603,7 @@ impl OfflineRuntime {
             draw,
             tables: RunTables::default(),
             bound: OfflineFrames::default(),
+            clock: OfflineClock::default(),
         }
     }
 }
@@ -629,6 +656,16 @@ impl ContainedTaskRuntime for OfflineRuntime {
         reference: InputFrameReference,
     ) -> Result<Option<InputFrameContext>, Self::Error> {
         Ok(self.bound.committed(reference))
+    }
+
+    /// REPLAY-CLOCK: the run's own clock ([`OfflineClock`]).
+    fn monotonic_now(&mut self) -> Instant {
+        self.clock.now()
+    }
+
+    /// REPLAY-CLOCK: a wait passes at once and moves the run's clock on by its length.
+    fn pause(&mut self, duration: Duration) {
+        self.clock.skip(duration);
     }
 
     /// Workflow #406 T4: each step's seed from the run's ([`offline_action_seed`]).
@@ -1059,6 +1096,8 @@ struct ReplayRuntime<'t, I> {
     parameters: RunParameters,
     /// REPLAY-BIND: the frames the run captured, each bound to its offline identity.
     bound: OfflineFrames,
+    /// REPLAY-CLOCK: the run's clock, which no wait sleeps on.
+    clock: OfflineClock,
 }
 
 impl<'t, I> ReplayRuntime<'t, I> {
@@ -1088,6 +1127,7 @@ impl<'t, I> ReplayRuntime<'t, I> {
             draw,
             parameters,
             bound: OfflineFrames::default(),
+            clock: OfflineClock::default(),
         }
     }
 }
@@ -1150,6 +1190,17 @@ where
     /// its samples from it.
     fn sampling_supported(&self) -> bool {
         true
+    }
+
+    /// REPLAY-CLOCK: the run's own clock ([`OfflineClock`]).
+    fn monotonic_now(&mut self) -> Instant {
+        self.clock.now()
+    }
+
+    /// REPLAY-CLOCK: a wait passes at once and moves the run's clock on by its length; the next
+    /// capture takes the frame the recording saw after it.
+    fn pause(&mut self, duration: Duration) {
+        self.clock.skip(duration);
     }
 
     /// Workflow #406 T4: each step's seed from the run's ([`offline_action_seed`]).
@@ -1672,6 +1723,350 @@ mod tests {
             panic!("{adapter}: the committed frame of {reference:?}");
         };
         context.map(|context| context.reference())
+    }
+
+    // REPLAY-CLOCK test 1 (`contracts/selection-graph.md`, "Offline"): a whole replay whose
+    // declared waits add up to more than two minutes (a page wait and two confirmations of three
+    // frames each, 15 s apart) passes them at once. Its clock counts every one of them in full,
+    // the process's clock barely moves, and it answers what the same frames answer when each wait
+    // lasts a millisecond.
+    #[test]
+    fn replay_clock_a_whole_replay_passes_its_declared_waits_at_once() {
+        const WAITS: usize = 3;
+        let slow = prepare(&clock_package(15_000));
+        let started = Instant::now();
+        let replayed = replay_contained_task(
+            &slow,
+            saved(route_frames(WAITS)),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+        )
+        .expect("the replay gives a result");
+        let spent = started.elapsed();
+        assert!(spent < Duration::from_secs(60), "the replay took {spent:?}");
+        assert_eq!(
+            replayed.end,
+            OfflineReplayEnd::Completed {
+                final_page: Some("neutral/terminal".to_owned()),
+                executed_steps: 2,
+                scheduling_outcome_key: None,
+            }
+        );
+        let steps = replayed
+            .steps
+            .iter()
+            .map(|step| {
+                (
+                    step.operation_label.as_str(),
+                    step.effects.len(),
+                    step.reached_page.as_deref(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            steps,
+            [
+                ("open_middle", 1, Some("neutral/middle")),
+                ("open_terminal", 1, Some("neutral/terminal")),
+            ]
+        );
+        assert_eq!(replayed.frames_read, 12);
+        assert_eq!(replayed.recognition.len(), 12);
+        let fast = replay_contained_task(
+            &prepare(&clock_package(1)),
+            saved(route_frames(WAITS)),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+        )
+        .expect("the replay gives a result");
+        assert_eq!(replayed, fast);
+
+        let mut runtime = ReplayRuntime::new(
+            &slow,
+            saved(route_frames(WAITS)),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+            OfflineDraw::default(),
+            RunTables::default(),
+            slow.default_run_values(),
+        );
+        slow.run(&mut runtime).expect("the replay completes");
+        assert!(
+            runtime.clock.skipped >= Duration::from_secs(120),
+            "the replay's waits came to {:?}",
+            runtime.clock.skipped
+        );
+    }
+
+    // REPLAY-CLOCK test 2: a step whose destination never comes, the page it tapped repeated on
+    // every later frame, ends as before with `page_confirmation_failed` once its confirmation's
+    // minute is spent, a frame a second, and that minute passes at once.
+    #[test]
+    fn replay_clock_a_destination_that_never_comes_ends_with_its_code_at_once() {
+        let task = prepare(&clock_package(1_000));
+        let home = ROUTE[0].1;
+        let frames = std::iter::once(solid_frame(home, READY))
+            .chain(std::iter::repeat_with(move || solid_frame(home, NOT_READY)).take(100_000))
+            .map(Ok::<_, std::convert::Infallible>);
+        let started = Instant::now();
+        let replayed =
+            replay_contained_task(&task, frames, OfflineReplayFacts::Empty { now_unix_ms: 1 })
+                .expect("the replay gives a result");
+        let spent = started.elapsed();
+        assert!(spent < Duration::from_secs(30), "the replay took {spent:?}");
+        let OfflineReplayEnd::Refused { outcome, .. } = &replayed.end else {
+            panic!("expected a refused end, got {:?}", replayed.end);
+        };
+        assert_eq!(
+            outcome.code().as_str(),
+            ExecutionKernelCode::PageConfirmationFailed.as_str()
+        );
+        let [step] = replayed.steps.as_slice() else {
+            panic!("expected one step, got {:?}", replayed.steps);
+        };
+        assert_eq!(step.operation_label, "open_middle");
+        assert_eq!(step.effects.len(), 1);
+        // The step finishes on the page it tapped: its closing decision saw that page again.
+        assert_eq!(step.reached_page.as_deref(), Some("neutral/home"));
+        assert!(
+            (50..100).contains(&replayed.frames_read),
+            "{} frames read",
+            replayed.frames_read
+        );
+    }
+
+    // REPLAY-CLOCK test 3: the dry run waits as the replay does. Three frames of no page, 15 s
+    // apart, come before its first page: it decides the tap one frame of that page decides, its
+    // clock counts the 45 s and the process's clock barely moves.
+    #[test]
+    fn replay_clock_a_dry_run_passes_its_declared_waits_at_once() {
+        let task = prepare(&clock_package(15_000));
+        let frames = || {
+            let mut frames = (0..3)
+                .map(|_| solid_frame(NO_PAGE, NOT_READY))
+                .collect::<Vec<_>>();
+            frames.push(solid_frame(ROUTE[0].1, READY));
+            frames
+        };
+        let started = Instant::now();
+        let simulated = simulate_contained_task(&task, frames()).expect("offline simulation");
+        let spent = started.elapsed();
+        assert!(
+            spent < Duration::from_secs(20),
+            "the dry run took {spent:?}"
+        );
+        assert!(
+            matches!(
+                &simulated.decision,
+                OfflineDecision::WouldClick {
+                    operation_label,
+                    action: InputAction::Tap { x: 1, y: 0 },
+                    ..
+                } if operation_label == "open_middle"
+            ),
+            "{:?}",
+            simulated.decision
+        );
+        let single = simulate_contained_task(&task, vec![solid_frame(ROUTE[0].1, READY)])
+            .expect("offline simulation");
+        assert_eq!(simulated.decision, single.decision);
+        assert_eq!(simulated.capture_count, 4);
+
+        let mut runtime = OfflineRuntime::new(
+            frames(),
+            None,
+            task.has_select_steps(),
+            task.default_run_values(),
+            OfflineDraw::default(),
+        );
+        let run =
+            task.run_with_options(&mut runtime, ContainedTaskRunOptions::offline_simulation());
+        assert!(matches!(
+            run,
+            Err(
+                ContainedTaskRunError::Boundary(OfflineBoundary::EffectIntercepted)
+                    | ContainedTaskRunError::NonfatalOperation(OfflineBoundary::EffectIntercepted)
+            )
+        ));
+        assert!(
+            runtime.clock.skipped >= Duration::from_secs(45),
+            "the dry run's waits came to {:?}",
+            runtime.clock.skipped
+        );
+    }
+
+    // REPLAY-CLOCK test 4: each offline adapter's clock only moves forward: a wait moves it on by
+    // at least its length, at once, and no later reading, of either clock the kernel reads, is
+    // earlier.
+    #[test]
+    fn replay_clock_an_offline_run_s_clock_moves_on_by_each_wait() {
+        let task = prepare(&package(PackageOptions::default()));
+        let mut dry_run = OfflineRuntime::new(
+            Vec::new(),
+            None,
+            false,
+            task.default_run_values(),
+            OfflineDraw::default(),
+        );
+        moves_on_by_each_wait("the dry run", &mut dry_run);
+        let mut replay = ReplayRuntime::new(
+            &task,
+            saved(Vec::new()),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+            OfflineDraw::default(),
+            RunTables::default(),
+            task.default_run_values(),
+        );
+        moves_on_by_each_wait("the replay", &mut replay);
+    }
+
+    // The readings of `runtime`'s clock around waits of an hour, nothing, a millisecond and a
+    // minute and a half.
+    fn moves_on_by_each_wait<R: ContainedTaskRuntime>(adapter: &str, runtime: &mut R) {
+        let started = Instant::now();
+        let mut last = runtime.monotonic_now();
+        for wait in [
+            Duration::from_secs(3_600),
+            Duration::ZERO,
+            Duration::from_millis(1),
+            Duration::from_secs(90),
+        ] {
+            let before = runtime.monotonic_now();
+            assert!(before >= last, "{adapter}: before a wait of {wait:?}");
+            runtime.pause(wait);
+            let after = runtime.monotonic_now();
+            assert!(
+                after.duration_since(before) >= wait,
+                "{adapter}: a wait of {wait:?}"
+            );
+            let observed = runtime.observation_now();
+            assert!(observed >= after, "{adapter}: after a wait of {wait:?}");
+            last = observed;
+        }
+        let spent = started.elapsed();
+        assert!(
+            spent < Duration::from_secs(60),
+            "{adapter}: the waits took {spent:?}"
+        );
+    }
+
+    // REPLAY-CLOCK: the pages of `clock_package` in the order its operations go, each with the
+    // colour of its left pixel; a frame of `NO_PAGE` shows none of them. The right pixel is the
+    // guard's: `READY` lets a tap through.
+    const ROUTE: [(&str, [u8; 3]); 3] = [
+        ("home", [255, 0, 0]),
+        ("middle", [255, 255, 0]),
+        ("terminal", [0, 0, 255]),
+    ];
+    const NO_PAGE: [u8; 3] = [128, 128, 128];
+    const READY: [u8; 3] = [0, 255, 0];
+    const NOT_READY: [u8; 3] = [0, 0, 0];
+
+    // A saved frame sequence of `frames`.
+    fn saved(frames: Vec<Frame>) -> impl Iterator<Item = Result<Frame, std::convert::Infallible>> {
+        frames.into_iter().map(Ok)
+    }
+
+    // `waits` frames of no page; then each page of `ROUTE` but the last, ready, followed by
+    // `waits` frames of it after its tap; then the last page.
+    fn route_frames(waits: usize) -> Vec<Frame> {
+        let mut frames = (0..waits)
+            .map(|_| solid_frame(NO_PAGE, NOT_READY))
+            .collect::<Vec<_>>();
+        let (last, tapped) = ROUTE.split_last().expect("a route");
+        for (_, colour) in tapped {
+            frames.push(solid_frame(*colour, READY));
+            frames.extend((0..waits).map(|_| solid_frame(*colour, NOT_READY)));
+        }
+        frames.push(solid_frame(last.1, NOT_READY));
+        frames
+    }
+
+    // REPLAY-CLOCK: a package whose operations go along `ROUTE`, each a tap on the right pixel
+    // guarded by it; each wait lasts `interval_ms`, a page wait and a confirmation at most the
+    // step's minute, and the run at most ten minutes.
+    fn clock_package(interval_ms: u64) -> Vec<u8> {
+        let target = |id: String, x: u32, expected: [u8; 3]| {
+            json!({"type": "color", "id": id,
+                   "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
+        };
+        let operations = ROUTE
+            .windows(2)
+            .map(|pair| {
+                let (from, to) = (pair[0].0, pair[1].0);
+                json!({
+                    "id": format!("open_{to}"),
+                    "from": from,
+                    "to": to,
+                    "click": {"kind": "point", "x": 1, "y": 0},
+                    "guard": {
+                        "page_id": from,
+                        "target_id": "guard/ready",
+                        "expected_rect": {"x": 1, "y": 0, "width": 1, "height": 1},
+                        "color_probe": "guard/ready"
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut targets = ROUTE
+            .iter()
+            .map(|(page, colour)| target(format!("page/{page}"), 0, *colour))
+            .collect::<Vec<_>>();
+        targets.push(target("guard/ready".to_owned(), 1, READY));
+        let pages = ROUTE
+            .iter()
+            .map(|(page, _)| {
+                json!({"id": format!("neutral/{page}"), "required": [format!("page/{page}")],
+                       "optional": [], "forbidden": []})
+            })
+            .collect::<Vec<_>>();
+        zip_entries(&[
+            (
+                "control.json",
+                json!({
+                    "schema_version": "Lab-1y.control.v1",
+                    "package_id": "neutral.semantic.clock",
+                    "execution_mode": "navigable_route",
+                    "game": "neutral",
+                    "server": "test",
+                    "resolution": {"width": 2, "height": 1},
+                    "entry_task_id": "task",
+                    "capture_interval_ms": interval_ms,
+                    "step_timeout_ms": 60_000,
+                    "timeout_ms": 600_000,
+                    "max_steps": 10
+                }),
+            ),
+            (
+                "resources/manifest.json",
+                json!({"schema_version": "0.3", "entry_task_id": "task"}),
+            ),
+            (
+                "resources/operations/task/task.json",
+                json!({
+                    "schema_version": "0.6",
+                    "task_id": "task",
+                    "game": "neutral",
+                    "server_scope": ["test"],
+                    "coordinate_space": {"width": 2, "height": 1},
+                    "entry_page": "home",
+                    "target_page": "terminal",
+                    "operations": operations
+                }),
+            ),
+            (
+                "resources/recognition/neutral.test.pack.json",
+                json!({
+                    "schema_version": "0.3",
+                    "game": "neutral",
+                    "server": "test",
+                    "coordinate_space": {"width": 2, "height": 1},
+                    "defaults": {"color_max_distance": 0.0},
+                    "targets": targets
+                }),
+            ),
+            (
+                "resources/recognition/neutral.test.pages.json",
+                json!({"schema_version": "0.3", "pages": pages}),
+            ),
+        ])
     }
 
     #[test]

@@ -1682,6 +1682,12 @@ nothing and answers each viewport's `frame_id` null as before. A whole replay's 
 beside its outcome, the kernel's detail text of the failure (`end.detail`), as the dry run's refused
 decision carries `detail`; it is absent when the failure gave none.
 
+REPLAY-CLOCK: `package dry-run` sleeps through none of its waits: each passes at once and moves the
+run's clock on by its full declared length, while the time recognition takes counts as it passes,
+so every limit falls where it would on a device. A whole `replay` keeps time the same way, and a
+time its answer reports, such as an outcome's `remaining_ms`, is read on that clock, every declared
+wait counted in full.
+
 `actinglab replay --package <path> --frames <directory> --select <operation> --scan <file>
 [--facts <file>]` (Workflow #308 SEL-L6b) replays the scan of the select step `<operation>`
 through the kernel's own scan path (`dry_run_scan`) instead of the whole package. The frames are
