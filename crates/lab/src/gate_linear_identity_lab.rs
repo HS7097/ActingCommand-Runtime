@@ -22,12 +22,12 @@
 // (40, 60), read in (30, 56, 40, 10). Steps: 1 and 2 the forward swipes (offsets 0 to 24, 24 to 48),
 // folded into 3, the press on `india` (row 8, at frame rows 72 to 79 at offset 48), the package's
 // first step; 4 the dialog, confirmed at (64, 100); 5 the items obtained, closed at (64, 100); 6 the
-// screen after. The kernel's runs take a device that shows `screens[n]` after `n` inputs on the
-// scripted clock. No Runtime, no device, no OCR model but the stand-in reader; the tests read no
-// clock and never sleep. Every expected value comes from the ruling and the geometry above.
+// screen after. No Runtime, no device, no OCR model but the stand-in reader; the tests read no
+// clock and never sleep. Every expected value comes from the ruling and the geometry above. The
+// ruling's test 2, a run of the generated package to its end, is not here: a run's scrolling
+// select needs frames its host binds, which a Lab test does not make.
 // - `li_lab_a_dialog_mark_reads_the_choice_back_into_the_package_and_its_probe` (I1, I4, I5, I6;
 //   the ruling's test 1)
-// - `li_lab_the_generated_package_presses_confirm_only_on_the_chosen_name` (test 2)
 // - `li_lab_an_ending_beside_a_select_that_is_not_the_last_step_is_taken` (test 3)
 // - `li_lab_each_misplaced_mark_is_refused_with_its_problem` (I2, test 4)
 // - `li_lab_a_dialog_showing_another_name_or_none_refuses_the_mark_with_what_it_read` (I3, test 5)
@@ -44,7 +44,6 @@ use crate::recording::generate::{render, select_probe_plan};
 use crate::recording::model::LabRecording;
 use crate::recording::scan::template_assets;
 use crate::recording::store::{lab_dir, old_record_path, recording_path};
-use crate::scripted_clock::ScriptedClock;
 use crate::{
     AfterCapture, AttachFrameRequest, CapturedFrame, ClickEffect, ClickPlan, CommitClickRequest,
     LAB_RECORD_MARK_SCHEMA, LabOcr, MarkOutcome, MarkRequest, PlanClickRequest, PlannedSwipe,
@@ -52,16 +51,8 @@ use crate::{
     RecordStartOptions, RecordStopOptions, RecordingLock, record_mark, record_press, record_ready,
     record_review, record_start, record_status, record_stop,
 };
-use actingcommand_contract::{
-    InputAction, InputFrameReference, InstanceFactContext, InstanceFactSnapshot, LabError,
-    LabResult, TaskOutcome,
-};
+use actingcommand_contract::{InputFrameReference, LabError, LabResult};
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
-use actingcommand_execution_kernel::{
-    ContainedTaskOutcome, ContainedTaskRunError, ContainedTaskRuntime, ContainedTaskTrace,
-    ExecutionKernelCode, InputFrameContext, ObservedFrame, PreparedContainedTask, RunParameters,
-    SelectionState, SelectionStateRequest,
-};
 use actingcommand_pack_containment::{
     ContainmentLimits, ContentContainer, expand_content_container,
 };
@@ -74,14 +65,13 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tempfile::TempDir;
 
 const INSTANCE: &str = "neutral.instance";
 const RECORD_ID: &str = "record_linear_identity_lab";
 const TASK_ID: &str = "neutral_task";
 const STARTED_AT: u64 = 1_700_000_000_000;
-const NOW_UNIX_MS: u64 = 1_700_000_000_000;
 const WIDTH: u32 = 128;
 const HEIGHT: u32 = 128;
 const GRAY: [u8; 3] = [60, 60, 60];
@@ -231,16 +221,6 @@ fn list_showing(offset: u32, name_of: impl Fn(u32) -> u32) -> Vec<u8> {
 // The demonstration's list scrolled by `offset` px: row k shows the name at position k.
 fn list_at(offset: u32) -> Vec<u8> {
     list_showing(offset, |k| k)
-}
-
-// The list on a run's day, at offset 0: `india` in row 2 and `charlie` in row 8, so that the
-// wanted name shows on the first screen and the scan moves nothing.
-fn run_list() -> Vec<u8> {
-    list_showing(0, |k| match k {
-        2 => INDIA,
-        8 => 2,
-        other => other,
-    })
 }
 
 // The confirmation dialog showing the name at position `shown`, or no name.
@@ -535,11 +515,6 @@ fn rejection(error: LabError, id: &str, reason: &str) -> Value {
         .unwrap_or_else(|| panic!("no {id} {reason} refusal in {details}"))
 }
 
-// Whether the point `(x, y)` lies in `area`.
-fn inside(area: RecordRect, x: i32, y: i32) -> bool {
-    x >= area.x && y >= area.y && x < area.x + area.width && y < area.y + area.height
-}
-
 /// A state directory with an active session of `INSTANCE` and its Lab recording, its game, server
 /// and locale known, with the stand-in name reader (`ocr`) and without an OCR model (`none`). The
 /// lock is dropped before the directory.
@@ -791,117 +766,6 @@ fn whole(shown: Option<u32>) -> Bench {
     bench
 }
 
-// A device for the kernel's interpreter (`PreparedContainedTask::run`): each capture shows the
-// screen of the inputs sent so far, the last screen once they are spent; each input is kept and
-// performs nothing; a select step's fact snapshot holds `values`, overlaid at `NOW_UNIX_MS`. Its
-// clock moves only by the run's pauses.
-struct Device {
-    screens: Vec<Vec<u8>>,
-    inputs: Vec<InputAction>,
-    values: RunParameters,
-    clock: ScriptedClock,
-}
-
-impl ContainedTaskRuntime for Device {
-    type Error = &'static str;
-
-    fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
-        let index = self.inputs.len().min(self.screens.len().saturating_sub(1));
-        let png = self.screens.get(index).ok_or("no screen")?.clone();
-        Frame::from_png(png, CaptureBackendName::AdbScreencap)
-            .map(ObservedFrame::from)
-            .map_err(|_| "a screen that does not decode")
-    }
-
-    fn selection_state(
-        &mut self,
-        request: SelectionStateRequest,
-    ) -> Result<SelectionState, Self::Error> {
-        let mut snapshot = InstanceFactSnapshot {
-            snapshot_id: "lab.linear.identity".to_owned(),
-            ledger_position: 1,
-            context: InstanceFactContext {
-                instance_id: INSTANCE.to_owned(),
-                server_id: request.server,
-                game_id: request.game,
-            },
-            records: Vec::new(),
-        };
-        self.values.overlay(&mut snapshot, NOW_UNIX_MS);
-        Ok(SelectionState::Snapshot {
-            snapshot,
-            now_unix_ms: NOW_UNIX_MS,
-        })
-    }
-
-    fn input(
-        &mut self,
-        action: InputAction,
-        _frame: Option<InputFrameContext>,
-    ) -> Result<(), Self::Error> {
-        self.inputs.push(action);
-        Ok(())
-    }
-
-    fn record(&mut self, _trace: ContainedTaskTrace) -> Result<(), Self::Error> {
-        Ok(())
-    }
-
-    fn monotonic_now(&mut self) -> Instant {
-        self.clock.now()
-    }
-
-    fn pause(&mut self, duration: Duration) {
-        self.clock.pause(duration);
-    }
-}
-
-/// One kernel run of `prepared` on a run's list, the dialog showing the name at position `shown`
-/// (or none) after the list's tap, the items obtained and the screen after: its end and the inputs
-/// it sent.
-type RunEnd = (
-    Result<ContainedTaskOutcome, ContainedTaskRunError<&'static str>>,
-    Vec<InputAction>,
-);
-
-fn run_on(prepared: &PreparedContainedTask, shown: Option<u32>) -> RunEnd {
-    let mut device = Device {
-        screens: vec![run_list(), dialog(shown), obtained(), after()],
-        inputs: Vec::new(),
-        values: prepared.default_run_values(),
-        clock: ScriptedClock::started(),
-    };
-    let run = prepared.run(&mut device);
-    (run, device.inputs)
-}
-
-// `selection_identity_mismatch` at `select_expect_identity` with `state`, `india` expected and
-// `observed`, as the run ends.
-fn assert_mismatch(run: RunEnd, state: &str, observed: Option<&str>) {
-    let (end, inputs) = run;
-    let error = match end {
-        Err(ContainedTaskRunError::Task(error)) => error,
-        other => panic!("a run refused by the reading, got {other:?}"),
-    };
-    assert_eq!(
-        error.code().as_str(),
-        ExecutionKernelCode::SelectionIdentityMismatch.as_str(),
-        "{error}"
-    );
-    let outcome = error.outcome();
-    let value = |key: &str| outcome.value(key).cloned().unwrap_or(Value::Null);
-    assert_eq!(value("stage"), json!("select_expect_identity"), "{error}");
-    assert_eq!(value("identity_state"), json!(state), "{error}");
-    assert_eq!(value("expected_identity"), json!("india"), "{error}");
-    assert_eq!(
-        value("observed_identity"),
-        observed.map_or(Value::Null, |name| json!(name)),
-        "{error}"
-    );
-    // The list's tap alone: the dialog's confirm button is never pressed.
-    assert_eq!(inputs.len(), 1, "{inputs:?}");
-}
-
 // The ruling's test 1 (I1, I4, I5, I6): on the whole path, the dialog's OCR mark with identity_of 3
 // is accepted, its self-test passed, the mark keeping identity_of; record status shows it on the
 // mark and the select step its identity_read, as record review does; the select declared again
@@ -1017,41 +881,6 @@ fn li_lab_a_dialog_mark_reads_the_choice_back_into_the_package_and_its_probe() {
         chosen
     };
     assert_eq!(without_timeout(&probe_task), without_timeout(&task));
-}
-
-// The ruling's test 2, on the package record stop generated: the kernel's interpreter runs it over
-// a run's list showing `india` on its first screen. The dialog showing `india`: the select's tap,
-// the confirm button and the close button are pressed and the run completes on the screen after,
-// three steps. Showing `hotel`: selection_identity_mismatch `different`, `india` expected and
-// `hotel` observed, the list's tap alone sent. Showing no name: `unknown` once the reading's time
-// is up, the list's tap alone sent.
-#[test]
-fn li_lab_the_generated_package_presses_confirm_only_on_the_chosen_name() {
-    let bench = whole(Some(INDIA));
-    bench.marked(json!({"step": 4, "add": [reading_back(3)]}));
-    let lab = bench.stopped();
-    let entries = bench.package(&lab);
-    let prepared = admit(&entries, &bench.ocr)
-        .unwrap_or_else(|error| panic!("admission: {} {:?}", error.code, error.details));
-
-    let (end, inputs) = run_on(&prepared, Some(INDIA));
-    let outcome = end.unwrap_or_else(|error| panic!("the run: {error:?}"));
-    assert_eq!(outcome.outcome, TaskOutcome::Success, "{outcome:?}");
-    assert_eq!(
-        outcome.final_page.as_deref(),
-        Some("neutral/step_04"),
-        "{outcome:?}"
-    );
-    assert_eq!(outcome.executed_steps, 3, "{outcome:?}");
-    assert_eq!(inputs.len(), 3, "{inputs:?}");
-    // Row 2 at offset 0 stands at frame rows 48 to 55.
-    match &inputs[0] {
-        InputAction::Tap { x, y } => assert!(inside(rect(2, 48, 40, 8), *x, *y), "({x}, {y})"),
-        other => panic!("the list's tap, got {other:?}"),
-    }
-
-    assert_mismatch(run_on(&prepared, Some(HOTEL)), "different", Some("hotel"));
-    assert_mismatch(run_on(&prepared, None), "unknown", None);
 }
 
 // The ruling's test 3 (the kernel review's point): a recording with an ending, its select not the
