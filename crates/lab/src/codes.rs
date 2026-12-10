@@ -642,6 +642,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// #463 KR-1: a step that presses a key gets no guard (`record_key_invalid`,
         /// `guard_missing`; fix round 1: by a click step's rule, its page gives none).
         KeyGuardMissing => "key_guard_missing",
+        /// LINEAR-IDENTITY: a mark that reads a select step's choice back (`identity_of`) no longer
+        /// stands where the kernel admits that reading (`record_mark_rejected`,
+        /// `identity_of_invalid`, its `problem`).
+        IdentityOfInvalid => "identity_of_invalid",
     }
 }
 

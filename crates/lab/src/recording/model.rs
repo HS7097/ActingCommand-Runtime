@@ -1241,6 +1241,12 @@ pub struct RecordedMark {
     /// without one is byte-identical to one an earlier build wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<ReadingSpec>,
+    /// LINEAR-IDENTITY (`contracts/lab-recording.md`, "Reading the choice back on the next step"):
+    /// on an OCR mark of the step right after a select step, that select step's serial number: the
+    /// mark reads, once the select's tap arrived, the name the select chose. Absent on every other
+    /// mark, so that a recording without one is byte-identical to one an earlier build wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_of: Option<u32>,
     pub self_test: SelfTest,
     pub created_at_unix_ms: u64,
     /// Workflow #434 LAB-2 (`contracts/lab-two-entries.md` §4.2, §4.3 "Recordings"): the initiator
@@ -1275,6 +1281,12 @@ impl RecordedMark {
     /// #463 L2: an OCR mark that declares `locate`, which a click may follow.
     pub fn locates_text(&self) -> bool {
         self.family == MarkFamily::Ocr && self.ocr.as_ref().is_some_and(|ocr| ocr.locate.is_some())
+    }
+
+    /// LINEAR-IDENTITY: an OCR mark that reads a select step's choice back (`identity_of`), which
+    /// is no mark of its step's page.
+    pub fn reads_choice_back(&self) -> bool {
+        self.identity_of.is_some()
     }
 }
 
@@ -2501,6 +2513,11 @@ pub struct MarkSpec {
     /// #482 R1: an OCR mark's reading (`contracts/lab-recording.md`, "Reading a number").
     #[serde(default)]
     pub reading: Option<ReadingSpec>,
+    /// LINEAR-IDENTITY: an OCR mark of the step right after a select step names that select step's
+    /// serial number, the mark then reading its choice back (`contracts/lab-recording.md`,
+    /// "Reading the choice back on the next step"). Request form only.
+    #[serde(default)]
+    pub identity_of: Option<u32>,
 }
 
 impl MarkSpec {
@@ -2536,6 +2553,7 @@ impl MarkSpec {
             op: None,
             right: None,
             reading: None,
+            identity_of: None,
         }
     }
 }
@@ -2900,6 +2918,19 @@ pub struct MarkView {
     /// changing only its names gives again (`region`, `unique`, the OCR fields with `locate`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub located_text: Option<RecordedMark>,
+    /// LINEAR-IDENTITY: on a mark that reads a select step's choice back, that step's serial
+    /// number; absent on every other mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_of: Option<u32>,
+}
+
+/// LINEAR-IDENTITY (`contracts/lab-recording.md`, "Reading the choice back on the next step"): on a
+/// select step, the mark that reads its choice back once its tap arrived (`mark_id`) and the step
+/// whose own mark it is (`step`, its serial number), as `record status` and `record review` show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IdentityReadView {
+    pub mark_id: String,
+    pub step: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2945,6 +2976,10 @@ pub struct StepView {
     /// #463 R1: the step's select as the recording holds it, on a step that has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub select: Option<StepSelect>,
+    /// LINEAR-IDENTITY: on a select step whose choice a mark of the next step reads back, that mark
+    /// and its step; absent on every other step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_read: Option<IdentityReadView>,
     /// #463 S2-6: the step's choice mark, on a step marked as holding a choice (refined when the
     /// step has a select too; `record ready` lists one that is not, `select_unrefined`).
     #[serde(skip_serializing_if = "Option::is_none")]

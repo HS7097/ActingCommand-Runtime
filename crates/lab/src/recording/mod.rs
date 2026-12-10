@@ -30,6 +30,8 @@ pub(crate) mod generate;
 // #463 S1-7: what a recording holds (the instance's scheduling pause), as its session header keeps
 // it, and what `record status` shows of it.
 pub(crate) mod hold;
+// LINEAR-IDENTITY: a mark of the step after a select step that reads the select's choice back.
+pub(crate) mod identity;
 // #463 R4: an optional step a stopped recording inserts after one of its steps, from a frame.
 pub(crate) mod inserted;
 // #463 KR-1: a step that presses the back key in place of a click, declared after the fact.

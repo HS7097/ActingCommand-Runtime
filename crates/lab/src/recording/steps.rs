@@ -19,6 +19,7 @@ use super::frames::{
     read_stored_frame, rect_inside, scaled_to_recording,
 };
 use super::generate::{effective_steps, page_required, required_ids};
+use super::identity::{identity_frames, proposed_refusals};
 use super::inserted::{
     insert_before_invalid, insert_before_recording_active, optional_after_invalid,
     recording_active as inserted_recording_active,
@@ -2126,6 +2127,15 @@ pub(crate) fn apply_marks(
     check_select_rules(effective_step(&session.recording, target)?)?;
     // #463 KR-1: a key stays the step's one effect whatever this command changed.
     check_key_step(effective_step(&session.recording, target)?)?;
+    // LINEAR-IDENTITY: a mark that reads a select's choice back and that this command touches
+    // stands where the kernel admits the reading, judged on the recording as the command leaves it.
+    rejections.extend(proposed_refusals(
+        &session.recording,
+        target,
+        &batch.own,
+        &batch.reused,
+        &forbidden,
+    ));
 
     // #463 S2-5: the step's page as this command leaves it, which the self-test below and the
     // check of each capture stage one stored (fix round 2: one function, `page_check`) test.
@@ -2326,6 +2336,24 @@ fn page_check(
         // #463 SC-1: and the other way round, the select's page on the frames of the step before
         // it (fix round 1).
         refusals.extend(select_page_on_other_frames(session, page, &own, ocr)?);
+    }
+    // LINEAR-IDENTITY: once nothing is refused, each mark of the step that reads a select's choice
+    // back reads, on every frame, the name that select pressed.
+    if !refused_before && refusals.is_empty() && own.iter().any(RecordedMark::reads_choice_back) {
+        let evaluated = frames
+            .iter()
+            .map(|entry| {
+                session
+                    .cache
+                    .get(&entry.sha256)
+                    .map(|frame| EvalFrame {
+                        id: entry.frame_id.as_str(),
+                        frame,
+                    })
+                    .ok_or_else(|| invalid("validation_failed", "frame was not loaded"))
+            })
+            .collect::<LabResult<Vec<_>>>()?;
+        refusals.extend(identity_frames(&session.recording, &own, &evaluated, ocr)?);
     }
     Ok(PageCheck {
         own,

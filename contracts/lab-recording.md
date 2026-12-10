@@ -579,7 +579,7 @@ samples, not superseded frames). The result is `passed`, `failed` or `not_evalua
 | template | `region` (crop), `search?` (must contain it and lie in the frame; Workflow #390 LAB-2: by default the crop grown by 48 px on each side and clamped to the frame, never the crop alone where the frame leaves room, so a control that moved a little still matches; `--template <id>=x,y,w,h@x,y,w,h` or the request's `search` replaces it), `threshold?`; Workflow #396 REC-4: `scales?` (`{"factors_milli"}`, REC-5; `--scales f,…` gives every `--template` of the command these factors), `mask?` (`{"type": "range", "lower", "upper"}`, REC-7), `unique?` (`{"margin_milli"}`, REC-2), as the task's `verify_templates[]` declares them, never added on their own | the crop from the primary frame is matched in `search` with the recording metric; every frame needs score ≥ threshold; `min_score`, `margin` = min score − threshold, `matched_rect`, `location_ambiguous` (a match elsewhere than the crop still passes). A mark with `scales`, `mask` or `unique` is evaluated on every frame as the Runtime evaluates the target the package declares for it (a recognition pack `0.7` template target; a declaration its rules refuse is `validation_failed`): with `scales`, `matched_scales_milli` lists the factors it passed at, and an own mark must pass at every factor on at least one frame of its step (put a sample of each zoom in the step); with `unique`, a second place within the margin fails the frame and the failure gives it as `uniqueness{score_milli, second_score_milli, margin_milli, second_rect}`, so the author can set the margin |
 | color | `region`, `max_distance?` | `expected` is the mean color of `region` on the primary frame; every frame's mean color must be within the distance; `margin` = limit − largest distance |
 | color_digest | `region`, `columns`, `rows`, `max_mean_milli`, `max_cell?`, `exclude_cells?` (no defaults) | `cells` from the primary frame (`color_digest.v1`); every frame must pass; `margin` = `{mean_milli, max_cell}` limits minus the worst values |
-| ocr | `region`, `languages`, `timeout_ms`, `match_mode` (`exact`/`contains`), `expected`, `case_sensitive`, `minimum_confidence`, `model_ref`, `model_sha256`, all required; #463 L2: `locate?` (`normalize`, `blocks`, `line_merge`, `cells?`, as the task's `ocr_targets[].locate` declares them) and, with it, `unique?` (`{"margin_milli"}`), never added on their own; #482 R1: `reading?`, without `locate` ("Reading a number") | the OCR target the package declares for the mark is evaluated on every frame with the Lab's OCR provider (see "OCR in the Lab"); every frame must pass; a provider or evaluation error is `failed` with `self_test_error`. Without an OCR model it is `not_evaluated` (`lab_ocr_unavailable`), and not evaluated is never reported as passed. #463 L2: a located-text mark passes a frame when one of its names is found there (in a cell when `cells` is declared, alone within the margin when `unique` is declared); a frame on which it does not is `self_test_failed` with the evaluation's typed reason as `failure` (`text_locate_not_found`, `text_locate_outside_cells`, `target_match_not_unique` with the second place as `uniqueness`), and an evaluation error (`text_read_blocks_truncated` among them) is `self_test_error` with its outcome as `failure`; a declaration the Runtime refuses is `validation_failed` (see "Following a located text") |
+| ocr | `region`, `languages`, `timeout_ms`, `match_mode` (`exact`/`contains`), `expected`, `case_sensitive`, `minimum_confidence`, `model_ref`, `model_sha256`, all required; #463 L2: `locate?` (`normalize`, `blocks`, `line_merge`, `cells?`, as the task's `ocr_targets[].locate` declares them) and, with it, `unique?` (`{"margin_milli"}`), never added on their own; #482 R1: `reading?`, without `locate` ("Reading a number"); LINEAR-IDENTITY: `identity_of?`, a select step's serial number ("Reading the choice back on the next step") | the OCR target the package declares for the mark is evaluated on every frame with the Lab's OCR provider (see "OCR in the Lab"); every frame must pass; a provider or evaluation error is `failed` with `self_test_error`. Without an OCR model it is `not_evaluated` (`lab_ocr_unavailable`), and not evaluated is never reported as passed. #463 L2: a located-text mark passes a frame when one of its names is found there (in a cell when `cells` is declared, alone within the margin when `unique` is declared); a frame on which it does not is `self_test_failed` with the evaluation's typed reason as `failure` (`text_locate_not_found`, `text_locate_outside_cells`, `target_match_not_unique` with the second place as `uniqueness`), and an evaluation error (`text_read_blocks_truncated` among them) is `self_test_error` with its outcome as `failure`; a declaration the Runtime refuses is `validation_failed` (see "Following a located text") |
 | check | `all_of` or `any_of`: 2..8 distinct marks of the step, no checks | derived: all_of fails on any failed member and passes when all pass; any_of passes on any passed member and fails when all fail; otherwise not evaluated |
 | `value_test` | `left`, `op`, `right?` (each side an OCR read: `region`, `languages`, `timeout_ms`, `minimum_confidence`, `model_ref`, `model_sha256`, `trim`, `value`, `part?`; the right side may be `{const}` or a side with `mul` and `add`) | the value test the package declares for the mark is evaluated on every frame with the Lab's OCR provider; every frame must hold; `value_test_unresolved` / `value_test_not_met` are the failure's details; without an OCR model it is `not_evaluated` (`lab_ocr_unavailable`) |
 
@@ -1173,6 +1173,60 @@ select step, above), so a bundle that holds it declares `package` 14
 `standard-pack build` counts; `standard-pack adopt` copies `control.json` as it is. #463 SEL-F: a
 package whose every select fixes its item declares no `variables`, and needs 13 for its select
 steps alone.
+
+### Reading the choice back on the next step
+
+LINEAR-IDENTITY (the coordinator's ruling). A select whose tap opens a confirmation dialog may
+have the dialog's name read back before the dialog is confirmed ([linear-steps.md](linear-steps.md),
+"Reading the choice back"): an OCR mark of the request form on the step right after the select
+step, the dialog's, declares `"identity_of": <the select step's serial number>`. There is no
+shortcut flag, and a request without the member is byte for byte what it was.
+
+- **The mark.** Its region is where the dialog shows the chosen item's name; its OCR members are
+  the author's, as any OCR mark's. It is no mark of its step's page (as a followed located text
+  is none): the page rule does not list it, and the step's other marks recognize the page; a step
+  whose only marks read a choice back has no recognition (`record_step_without_recognition` at
+  `record stop`, `page_recognition` in `record ready`). Its own `expected` and `match_mode` decide
+  nothing: its self-test is the reading below. `identity_of` on a mark of another family, on a
+  mark of a page transition (`details.reason` `on_transition`) or of an ending (`on_ending`), or
+  beside a `reading` (`with_reading`), is `validation_failed` (exit 2).
+- **Where it stands.** Where the kernel admits the reading, judged on every `record mark` that
+  touches the mark (one of its step's, its select's, or one of a step that names it), else
+  `record_mark_rejected` with the reason `identity_of_invalid` and its `problem`, nothing written:
+  `not_select` (`identity_of` names no select step), `not_next_step` (the mark's step is not the
+  next step of the path: it comes before, or a required step stands between),
+  `expect_identity_optional` (the mark's step is optional, or optional steps stand between),
+  `expect_identity_ending` (the mark's step is the last and the recording holds an ending),
+  `followed` (the step's click follows it), `with_locate` (it declares `locate`), `other_gate`
+  (it is a click guard, a check's member, or a mark another page reuses or forbids),
+  `on_loop_page` (its step takes a loop's page, whose own marks are not generated) and
+  `second_mark` (another mark already reads that select back); the details name `select_step`,
+  `step` and, where steps stand between, `between`. A recording that changes shape later (an
+  optional step inserted after the select, an ending taken, a loop declared, the select taken
+  off) keeps the mark: `record ready` lists it (`identity_of_invalid`) and `record stop` refuses
+  with the same refusal; the mark is never dropped silently.
+- **The self-test.** On every live frame of its step the mark's target is read (its own OCR
+  target, with the Lab's OCR provider) and its text mapped by the select's own identity
+  declaration (its names and aliases, `max_distance`, `minimum_margin` and confidence, as the
+  kernel maps it); the result must be the name the select pressed in this recording. A frame on
+  which it is another name or none is `record_mark_rejected`, reason `identity_mismatch`, with
+  `frame_id`, `select_step` and the kernel's words: `identity_state` (`different` with
+  `observed_identity`, or `unknown`), `expected_identity`, and `read`, what the mapping says of the
+  text (the text, its confidence, why it names no key, the nearest name). Without an OCR model it
+  is `not_evaluated`, never passed.
+- **The package.** `record stop` writes the mark as an `ocr_targets[]` entry named by no page rule,
+  and the select operation's `expect_after.expect_identity` `{"choice_of": <the select operation>,
+  "target_id": <the mark>}`; the mark-time probe of the select holds it too, so the probe's
+  operation and the package's differ only by `expect_after.timeout_ms`. The default task timeout
+  adds the arrival timeout for such a select. A package with it needs `package` 43
+  ([component-interfaces.md](component-interfaces.md), row 43), which `standard-pack build`
+  counts. `record stop`'s cross-check reads the mark again on every live frame of its step with
+  the admitted package ("Self-checks", item 4).
+- **What shows it.** `record status` gives the mark its `identity_of` and the select step
+  `identity_read{mark_id, step}`; `record review` gives the select step `identity_read` too.
+- **Its limits** are the kernel's: the list and the dialog share one identity declaration; a name
+  the dialog wraps or cuts short may read as unknown or as a shorter name; where both drop the same
+  part of a name the reading does not catch it.
 
 ### A select the package fixes
 
@@ -5276,6 +5330,7 @@ and, once no pre-check fails, with the self-checks' failures (#463 S2-1c):
 | `scan_without_select` | #463 S2-8': a press step whose recorded swipes are folded into its scrolling search declares no scrolling select yet ("Folding swipes into a scrolling search"); listed by its step, after its select items | `record_scan_invalid` (`scan_not_selected`) |
 | `scan_end_not_recorded` | #463 S2-9a: a scrolling select that reads its list to its end declares no end mark: the demonstration never reached the list's end; record again and scroll to the end once ("A scrolling choice: reading the list to its end"); listed by its step, after `scan_without_select` | `record_scan_invalid` (`end_not_recorded`) |
 | `key_guard_missing` | #463 KR-1: a step that presses a key gets no guard ("Key steps"; fix round 1: by a click step's rule, so only on a page of text or value-test marks alone with no value-test mark named); listed by its step, after its select items and `scan_end_not_recorded`; its hint `record mark --step k --template <id>=x,y,w,h` | `record_key_invalid` (`guard_missing`) |
+| `identity_of_invalid` | LINEAR-IDENTITY: a mark that reads a select step's choice back no longer stands where the kernel admits the reading, after a later change of the recording ("Reading the choice back on the next step"); listed by the mark's step, after the select items; `details.marks` names it with its `problem` | `record_mark_rejected` (`identity_of_invalid`) |
 
   The select and ending rules are those `record mark` holds when it takes a select or an ending,
   checked again where the package is generated ("Selecting in a list", "Endings"); the refusal's
@@ -5738,6 +5793,17 @@ guard execution still requires the corresponding frames, provider and Runtime ev
      step in `located_text_guards[{step, record_index, mark_id, frames[{frame_id, result:
      "found" | "not_found" | "undetermined"}]}]`. The first decision (item 3) evaluates step 1's
      guard before, on the same frames, and refuses a frame on which the names are not found.
+   - **Choices read back** (LINEAR-IDENTITY, "Reading the choice back on the next step"). The mark
+     that reads a select's choice back is no mark of a page either: on every live frame of its
+     step its target, evaluated by the admitted evaluator, is mapped by the identity declaration
+     the select's layout declares, as the kernel maps it after the select's arrival, and must be
+     the name the select pressed. Another name or none on a frame is `record_step_self_mismatch`
+     (3, `details{step, record_index, mark_id, frame_id, select_step, reason: "identity_mismatch",
+     identity_state, expected_identity, observed_identity?, read}`), which `record ready` lists.
+     Without an OCR model it is undetermined, the status `partially_evaluated` and
+     `identities_not_evaluated` lists those steps. The result lists each in
+     `identity_reads[{step, record_index, mark_id, select_step, pressed, frames[{frame_id, result:
+     "pressed" | "undetermined"}]}]`.
    - **Arrival gate.** After the effect of step k the run first waits for its gate: the page
      transition, or page k+1; without a page transition, the gate of a step followed by a run
      of optional steps is the run's skip target N, and an optional step's gate is checked in
@@ -5758,9 +5824,11 @@ guard execution still requires the corresponding frames, provider and Runtime ev
      recorded_point, frames_without_names?}]`, present only when a step is.
    - The result is `cross_check{status: "passed" | "partially_evaluated", self, gates,
      margins, single_sample_steps, names_changed_after_press?, located_text_guards?,
-     guards_not_evaluated?}`, also in the package provenance; `located_text_guards` is present
-     only when a step's click follows a located-text mark, `guards_not_evaluated` only when such
-     a guard was undetermined.
+     guards_not_evaluated?, identity_reads?, identities_not_evaluated?}`, also in the package
+     provenance; `located_text_guards` is present only when a step's click follows a located-text
+     mark, `guards_not_evaluated` only when such a guard was undetermined, `identity_reads` only
+     when a select's choice is read back and `identities_not_evaluated` only when such a mark was
+     undetermined.
 5. **Entry overlay.** Step 1's page is evaluated on its live frames with every channel times
    0.45, rounded down. When it still matches, the warning `entry_overlay_insensitive` asks for
    a `--color` or color digest mark on a fixed bright area: a darkening pop-up over step 1

@@ -46,11 +46,12 @@ use super::archive::{PERFORMED, display, outcome_of, step_kind, stored_frame_pat
 use super::around::{FRAME_FILE_MISSING, RecordFramesWarning, Stored, located, sequence_of};
 use super::boxes::box_mark_id;
 use super::generate::effective_steps;
+use super::identity::identity_read_of;
 use super::looped::empty_ends_loop_at;
 use super::model::FoldDirection;
 use super::model::{
-    AfterCaptureRecord, ClickGesture, LabRecording, RecordPoint, RecordRect, RecordedFrame,
-    RecordedMark, RecordingStep, StepChoice, StepClick, StepPresses,
+    AfterCaptureRecord, ClickGesture, IdentityReadView, LabRecording, RecordPoint, RecordRect,
+    RecordedFrame, RecordedMark, RecordingStep, StepChoice, StepClick, StepPresses,
 };
 use super::preview::{
     Colour, Glyph, MARK_COLOUR, Overlay, PRESS_BOX_COLOUR, PreviewRuler, RECOGNIZE_BOX_COLOUR,
@@ -149,6 +150,11 @@ pub struct RecordReviewStep {
     /// offline entry's decision, as the select's self-test left them; absent on every other step.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scan: Option<RecordReviewScan>,
+    /// LINEAR-IDENTITY (`contracts/lab-recording.md`, "Reading the choice back on the next step"): on
+    /// a select step whose choice a mark of the next step reads back after its tap, that mark and
+    /// its step; absent on every other step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_read: Option<IdentityReadView>,
     /// The step's items of `record ready`, as `record ready` answers them: the pre-checks' items
     /// that name this step (#463 S2-6's `select_unrefined` among them) or, once none fails, every
     /// self-check's failure that names it (#463 S2-1c); an item that names no step is no step's.
@@ -382,6 +388,7 @@ pub(crate) fn review_outcome(
             choice: step.choice.clone(),
             folded,
             scan: super::scan::review_sheet(step, &recording.task_id, opening == Some(step.index)),
+            identity_read: identity_read_of(recording, step),
             missing: ready
                 .missing
                 .iter()

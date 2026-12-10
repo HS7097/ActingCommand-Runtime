@@ -12,8 +12,10 @@ use super::ending::ending_invalid;
 use super::follow::followed_evaluation_box;
 use super::frames::LoadedFrame;
 use super::generate::{
-    Plan, PlanEnding, PlanStep, follows_located_text, guard_marks, select_policy_document,
+    Plan, PlanEnding, PlanStep, SELECT_FEATURE, follows_located_text, guard_marks,
+    select_policy_document,
 };
+use super::identity::{IDENTITY_MISMATCH, read_against};
 use super::model::{
     ClickFollow, ClickGesture, MarkFamily, RecordRect, RecordedFrame, RecordedKey, SelectDecision,
     SelectFrameDecision, SelectSelfTest, SelectSpec, SelectWantedSpec, StepSelect,
@@ -2188,6 +2190,42 @@ fn guard_mismatch(
     )
 }
 
+/// LINEAR-IDENTITY: on one of its step's own frames, the mark `mark_id` of `step` that reads the
+/// choice of the select step `chooser` back reads another name than the one it pressed, or none
+/// (`detail`: `identity_state`, `expected_identity`, `observed_identity` and `read`, as
+/// [`read_against`] gives them).
+fn identity_mismatch(
+    (step, chooser): (&PlanStep, &PlanStep),
+    mark_id: &str,
+    frame: &RecordedFrame,
+    detail: Value,
+) -> LabError {
+    let mut details = json!({
+        "step": step.number,
+        "record_index": step.step.index,
+        "mark_id": mark_id,
+        "frame_id": frame.frame_id,
+        "select_step": chooser.number,
+        "reason": IDENTITY_MISMATCH
+    });
+    if let (Some(object), Some(extra)) = (details.as_object_mut(), detail.as_object()) {
+        for (key, value) in extra {
+            object.insert(key.clone(), value.clone());
+        }
+    }
+    with_details(
+        blocked(
+            "record_step_self_mismatch",
+            format!(
+                "the mark '{mark_id}' of step {} does not read, on its own frame {}, the name step \
+                 {} pressed",
+                step.step.index, frame.frame_id, chooser.step.index
+            ),
+        ),
+        details,
+    )
+}
+
 /// What a page gave on the frames of a screen it must not pass on: the frames it matches on, the
 /// frames it is undetermined on and (#463 RM-1), over the frames it does not match on because one
 /// template mark it requires alone fails there ([`PageResult::held_apart_by`]), that mark's score
@@ -2774,6 +2812,84 @@ pub(crate) fn cross_check(
         }));
     }
 
+    // LINEAR-IDENTITY: the mark that reads a select's choice back is no mark of a page either: on
+    // every live frame of its step, its target's text mapped by the select's identity declaration
+    // as the admitted package's layout declares it is the name the select pressed. A frame on which
+    // it is another name or none is the mark's step's mismatch.
+    let mut identity_reads = Vec::new();
+    let mut identities_not_evaluated = Vec::new();
+    for chooser in &plan.steps {
+        let (Some(select), Some(reader)) = (&chooser.step.select, plan.identity_mark_of(chooser))
+        else {
+            continue;
+        };
+        let Some(step) = plan
+            .steps
+            .iter()
+            .find(|step| step.step.marks.iter().any(|mark| mark.id == reader.id))
+        else {
+            continue;
+        };
+        let pressed = select.declaration.pressed_name();
+        let layout = plan.select_layout_id(chooser);
+        let declaration = evaluator
+            .candidate_layout(&layout)
+            .and_then(|declared| {
+                declared
+                    .features
+                    .iter()
+                    .find(|feature| feature.name == SELECT_FEATURE)
+            })
+            .and_then(|feature| feature.identity.as_ref())
+            .ok_or_else(|| {
+                admission_failed(
+                    "cross_check",
+                    format!(
+                        "the layout '{layout}' of step {} declares no identity to read its choice \
+                         back by",
+                        chooser.step.index
+                    ),
+                    json!({"layout": layout}),
+                )
+            })?;
+        let mut results = Vec::new();
+        let mut undetermined = false;
+        for frame in step.live_frames() {
+            let scene = &cached(cache, frame)?.scene;
+            let result = match evaluation.located_guard(scene, &reader.id)? {
+                None => {
+                    undetermined = true;
+                    "undetermined"
+                }
+                Some(read) => match read_against(declaration, &read, pressed) {
+                    None => "pressed",
+                    Some(detail) => {
+                        failures.fail(
+                            Locus::on_step(step)
+                                .with_frame(frame)
+                                .with_target(&reader.id),
+                            identity_mismatch((step, chooser), &reader.id, frame, detail),
+                        )?;
+                        continue;
+                    }
+                },
+            };
+            results.push(json!({"frame_id": frame.frame_id, "result": result}));
+        }
+        if undetermined {
+            partial = true;
+            identities_not_evaluated.push(step.number);
+        }
+        identity_reads.push(json!({
+            "step": step.number,
+            "record_index": step.step.index,
+            "mark_id": reader.id,
+            "select_step": chooser.number,
+            "pressed": pressed,
+            "frames": results
+        }));
+    }
+
     // Workflow #339 section 4.7: the optional steps, refusals before any warning.
     let optional = optional_checks(&evaluation, plan, cache, bound, failures)?;
     partial |= optional.partial;
@@ -2976,6 +3092,17 @@ pub(crate) fn cross_check(
         cross_check.insert(
             "guards_not_evaluated".to_string(),
             json!(guards_not_evaluated),
+        );
+    }
+    // LINEAR-IDENTITY: the marks that read a select's choice back, and the steps whose mark was not
+    // evaluated (no OCR model), present only when a select's choice is read back.
+    if !identity_reads.is_empty() {
+        cross_check.insert("identity_reads".to_string(), json!(identity_reads));
+    }
+    if !identities_not_evaluated.is_empty() {
+        cross_check.insert(
+            "identities_not_evaluated".to_string(),
+            json!(identities_not_evaluated),
         );
     }
     Ok(CrossCheck {

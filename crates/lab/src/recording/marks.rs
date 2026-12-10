@@ -3,6 +3,7 @@
 //! The six mark families (template, color, color digest, OCR, check and, #411 Lab B-9, value
 //! test), their shape rules and the mark-time self-test on every live frame of the step.
 
+use super::ending::ENDING_MARK_STEP;
 use super::frames::{LoadedFrame, crop_png, rect_contains, rect_inside};
 use super::model::{
     LAB_RECORDING_DEFAULT_SEARCH_MARGIN, MarkCrop, MarkFamily, MarkSpec, OcrSpec, ReadingSpec,
@@ -188,7 +189,7 @@ fn not_digest(spec: &MarkSpec) -> [(&'static str, bool); 5] {
     ]
 }
 
-fn not_ocr(spec: &MarkSpec) -> [(&'static str, bool); 10] {
+fn not_ocr(spec: &MarkSpec) -> [(&'static str, bool); 11] {
     [
         ("languages", spec.languages.is_some()),
         ("timeout_ms", spec.timeout_ms.is_some()),
@@ -202,6 +203,8 @@ fn not_ocr(spec: &MarkSpec) -> [(&'static str, bool); 10] {
         ("locate", spec.locate.is_some()),
         // #482 R1: only an OCR mark declares a reading.
         ("reading", spec.reading.is_some()),
+        // LINEAR-IDENTITY: only an OCR mark reads a select's choice back.
+        ("identity_of", spec.identity_of.is_some()),
     ]
 }
 
@@ -257,6 +260,7 @@ fn empty_mark(spec: &MarkSpec, step: u32, transition_of: Option<u32>, now: u64) 
         unique: None,
         value_test: None,
         reading: None,
+        identity_of: None,
         self_test: SelfTest {
             status: SelfTestStatus::NotEvaluated,
             reason: None,
@@ -557,6 +561,11 @@ pub(crate) fn prepare_mark(
                 )?;
                 mark.reading = Some(reading.clone());
             }
+            // LINEAR-IDENTITY: a mark that reads a select's choice back stands on a step's page.
+            if let Some(select_step) = spec.identity_of {
+                identity_shape(&spec.id, step, transition_of, spec.reading.is_some())?;
+                mark.identity_of = Some(select_step);
+            }
             if spec.locate.is_some() {
                 mark.unique = spec.unique;
                 // #463 L2: the Runtime's declaration rules of a locate target, applied when the
@@ -606,6 +615,7 @@ pub(crate) fn declares_mark(spec: &MarkSpec, mark: &RecordedMark) -> bool {
         && mark.ocr == ocr_spec(spec).ok()
         && mark.value_test == value_test_spec(spec).ok()
         && mark.reading == spec.reading
+        && mark.identity_of == spec.identity_of
 }
 
 /// #482 R1: the reason of a mark whose reading does not read on a live frame of its step, inside
@@ -707,6 +717,48 @@ fn reading_shape(
                 json!({"mark": id, "reading_code": code.as_str()}),
             )
         })
+}
+
+/// LINEAR-IDENTITY (`contracts/lab-recording.md`, "Reading the choice back on the next step"): the
+/// rules of `identity_of` that the mark alone decides, `validation_failed` (exit 2) as a reading's
+/// shape: the mark of a page transition, which a run only passes through
+/// (`details.reason` `on_transition`), and an ending's, whose page no select's tap reaches
+/// (`on_ending`), read nothing back; and a mark that declares a reading is a mark its page requires,
+/// which a mark that reads a choice back never is (`with_reading`). Where the mark stands among the
+/// steps is judged with the recording (`super::identity`).
+fn identity_shape(id: &str, step: u32, transition_of: Option<u32>, reading: bool) -> LabResult<()> {
+    let refusal = if transition_of.is_some() {
+        Some((
+            "on_transition",
+            "is a mark of a page transition, which a run only passes through",
+        ))
+    } else if step == ENDING_MARK_STEP {
+        Some((
+            "on_ending",
+            "is a mark of an ending, whose page no select's tap reaches",
+        ))
+    } else if reading {
+        Some((
+            "with_reading",
+            "declares a reading, whose mark its page requires; a mark that reads a choice back is \
+             no mark of its page",
+        ))
+    } else {
+        None
+    };
+    match refusal {
+        Some((reason, what)) => Err(with_details(
+            invalid(
+                "validation_failed",
+                format!(
+                    "ocr '{id}' declares identity_of and {what}; declare it on an OCR mark of the \
+                     step right after the select step"
+                ),
+            ),
+            json!({"mark": id, "reason": reason}),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// #482 R1 (`contracts/lab-recording.md`, "Reading a number"): the reading of an OCR mark read on
@@ -1549,6 +1601,11 @@ fn evaluate_ocr(
         )
     })?;
     let locates = spec.locate.is_some();
+    // LINEAR-IDENTITY: a mark that reads a select's choice back is judged by the name its text maps
+    // to, never by its own `expected` (no page rule names it, and the kernel's reading takes its
+    // text alone); that judgement is `super::identity::identity_frames`. An evaluation error still
+    // fails it here.
+    let reads_back = mark.reads_choice_back();
     let mut test = self_test(SelfTestStatus::Passed, count);
     let Some(primary) = frames.first() else {
         return Ok((test, None));
@@ -1557,7 +1614,7 @@ fn evaluate_ocr(
     let mut failure = None;
     for eval in frames {
         match evaluator.evaluate_target(&eval.frame.scene, &mark.id) {
-            Ok(evaluation) if evaluation.passed => {}
+            Ok(evaluation) if evaluation.passed || reads_back => {}
             Ok(evaluation) if locates => {
                 test.status = SelfTestStatus::Failed;
                 test.reason = Some("self_test_failed".to_string());

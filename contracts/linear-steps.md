@@ -447,6 +447,8 @@ short reads as unknown or as a shorter known name within the declaration's dista
 of that shorter name could pass; and where the list and the dialog drop or cut the same part of a
 name, this reading does not catch it. A poll whose capture fails (a black picture among them) ends
 the run as on the page graph, with no input. It is a second piece of evidence, not a guarantee.
+A Lab recording generates it from an OCR mark of the dialog's step that declares `identity_of`
+([lab-recording.md](lab-recording.md), "Reading the choice back on the next step").
 
 **A list without its end** (Workflow #463 K-c, since 0.12.70, `package` revision 18; the owner's
 ruling on board #463, option A of question 221). A select that knows the item it wants scrolls

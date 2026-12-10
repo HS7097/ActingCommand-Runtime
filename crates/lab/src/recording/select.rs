@@ -179,8 +179,9 @@ fn click_gesture(click: &ClickSpec) -> bool {
         || click.path_drag.is_some()
 }
 
-/// The identity declaration the layout of a select declares for its names.
-fn identity(select: &SelectSpec) -> CandidateIdentityDeclaration {
+/// The identity declaration the layout of a select declares for its names; LINEAR-IDENTITY: and by
+/// which a mark of the next step that reads its choice back is mapped (`super::identity`).
+pub(crate) fn identity(select: &SelectSpec) -> CandidateIdentityDeclaration {
     CandidateIdentityDeclaration {
         entries: select
             .names
