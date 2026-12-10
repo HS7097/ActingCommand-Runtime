@@ -34,6 +34,7 @@
 //!   fit even so is the job's, as every line over the budget is (LAB-5G3, point 10).
 
 use crate::children::Answer;
+use crate::look::{self, LookImage};
 use crate::runtime;
 use actingcommand_contract::ClientActionValue;
 use actingcommand_contract::outcome::Outcome;
@@ -83,6 +84,9 @@ const FRAME_PARTS: [&str; 5] = [
 /// failing run's line lists at most its operation's bound of rows, so it fits and is never
 /// exported, as no failure line is.
 const REGRESSION_PARTS: [&str; 1] = ["counts"];
+/// #517 LOOK: the part of a press's success line kept beside its export: its look (the image's
+/// path and how the screen was taken), whose image is attached beside the line.
+const LOOK_PARTS: [&str; 1] = ["look"];
 
 /// What a line written whole to the export keeps inline beside `{req_id, export, overflowed}`.
 #[derive(Debug, Clone, Copy)]
@@ -118,8 +122,9 @@ struct LabRow {
 /// an export; and seven of its rows take `capture` (`observe`, `do`, `recover`, `ensure`, `wait`,
 /// `record step`, `locate`), of which today's server records a client action after `observe` and
 /// `do` alone, the Lab requests the Runtime records (`lab.request`). #463 RC-1: and `resource
-/// regression` (`ac_resource_regression`), whose answer grows with the cases of a checkout.
-static LAB_ROWS: [LabRow; 4] = [
+/// regression` (`ac_resource_regression`), whose answer grows with the cases of a checkout. #517
+/// LOOK: and the rows that take `look` (`tap`, `swipe`, `long-tap`), each keeping its look.
+static LAB_ROWS: [LabRow; 7] = [
     LabRow {
         row: "record stop",
         kept: Kept::Together {
@@ -143,6 +148,21 @@ static LAB_ROWS: [LabRow; 4] = [
         kept: Kept::EachInOrder(&REGRESSION_PARTS),
         capture_recorded: false,
     },
+    LabRow {
+        row: "tap",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "swipe",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "long-tap",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
 ];
 
 /// The entry of [`LAB_ROWS`] of the row `row`, if it has one.
@@ -155,14 +175,19 @@ fn lab_row(row: &str) -> Option<&'static LabRow> {
 /// measure in the call's era and its export writer): the client action after a capture
 /// ([`client_action`]), its warnings joined after the line's own, then the Lab overflow rule
 /// ([`overflow_rule`]). A call no child answered (refused past `--children`, or a child that gave
-/// no answer) is answered as it is: no Lab command ran, nothing is recorded or exported.
+/// no answer) is answered as it is: no Lab command ran, nothing is recorded or exported. #517
+/// LOOK: of a success line of a call that asked for a look, the image its `look.path` names
+/// (`look::image_of`), within `look_image` (its bound and, fix round 1, G5, the folder its file
+/// must lie in), answered beside the line and never in it (so never in an export either); one not
+/// attached is the warning `mcp_look_image_not_attached`, joined after the line's own.
 pub(crate) fn answered(
     row: &str,
     tool: &str,
     params: &Map<String, Value>,
     answer: Answer,
     budget: &Budget<'_>,
-) -> Exit {
+    look_image: &look::Attach,
+) -> (Exit, Option<LookImage>) {
     let Answer {
         exit,
         req_id,
@@ -176,24 +201,38 @@ pub(crate) fn answered(
     let child_line = match line {
         Ok(Value::Object(child_line)) if answered => child_line,
         line => {
-            return Exit {
+            let exit = Exit {
                 line,
                 developer,
                 code,
             };
+            return (exit, None);
         }
     };
-    let added = if records_capture(row, params) {
+    let mut added = if records_capture(row, params) {
         client_action(tool, params, req_id.as_deref())
     } else {
         Vec::new()
     };
+    let image = if code == 0 && look::asked(row, params) {
+        match look::image_of(&child_line, look_image) {
+            Some(Ok(image)) => Some(image),
+            Some(Err(not_attached)) => {
+                added.push(not_attached);
+                None
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
     let line = overflow_rule(row, child_line, code, req_id.as_deref(), added, budget);
-    Exit {
+    let exit = Exit {
         line: Ok(line),
         developer,
         code,
-    }
+    };
+    (exit, image)
 }
 
 /// Whether a call of the row `row` with `params` records the client action once its child

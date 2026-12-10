@@ -388,6 +388,10 @@ mod gate_506_s5;
 // pack of either mode, and nothing else so.
 #[path = "gate_500_seek.rs"]
 mod gate_500_seek;
+// #517 LOOK: a press and the screen after it, with a small JPEG: its flags, a press that was not
+// sent, the pins of a look that failed, the image's halving and the look folder's bound.
+#[path = "gate_517_look.rs"]
+mod gate_517_look;
 // The drag within a sought page: the revision table counts a seek's `within_page` as `package` 42,
 // in a pack of either mode, and nothing else so.
 #[path = "gate_seek_within.rs"]

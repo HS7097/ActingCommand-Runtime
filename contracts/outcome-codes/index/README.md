@@ -22,9 +22,9 @@ here.
 
 | Status | Codes |
 |---|---:|
-| active | 4017 |
+| active | 4018 |
 | retired | 138 |
-| all | 4155 |
+| all | 4156 |
 
 ## Active codes by category
 
@@ -32,7 +32,7 @@ here.
 |---|---:|
 | success | 123 |
 | info | 259 |
-| warning | 218 |
+| warning | 219 |
 | error | 3402 |
 | fatal | 15 |
 
@@ -40,12 +40,12 @@ here.
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 971 |
+| `common_causes` and `handling` both written | 972 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3042 |
 | `settled` | 153 |
-| `pending` | 3864 |
-| all active codes | 4017 |
+| `pending` | 3865 |
+| all active codes | 4018 |
 
 ## By owner
 
@@ -54,7 +54,7 @@ here.
 | [actingctl](actingctl.md) | 210 | 205 | 43 | 8 |
 | [actingd](actingd.md) | 157 | 151 | 97 | 84 |
 | [actinglab](actinglab.md) | 48 | 47 | 47 | 0 |
-| [actinglab-mcp](actinglab-mcp.md) | 3 | 2 | 2 | 0 |
+| [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
 | [contract](contract.md) | 933 | 902 | 168 | 32 |
@@ -81,4 +81,4 @@ here.
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4155 | 4017 | 971 | 153 |
+| all | 4156 | 4018 | 972 | 153 |

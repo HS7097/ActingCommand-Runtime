@@ -1372,6 +1372,46 @@ sentence fails that test.
   - Not completed: a file, path, directory, key, id, number, duration, JSON or free text, and an
     own command's own flags.
 
+#### A look (#517 LOOK)
+
+- **What.** `tap`, `swipe` and `long-tap` with `look` (`--look`; never with `record` or a dry run,
+  `validation_failed` `conflicting`) press as without it and, once the press was sent, take the
+  screen after it until it is still by the recording's own loop with no recording: `after_ms`
+  (default 100), `interval_ms` (200), `still_ms` (300), `still_max_ms` (3000), in the recording's
+  ranges. A press that was not sent answers as without `look`: nothing is captured, no image is
+  made. A press that was sent always answers it; a look that could not be taken is
+  `look.failure`, beside `frames_released` and `warnings`.
+- **The answer.** The command's own, with `look {path, bytes, width, height, device_width,
+  device_height, scale, halved, still, waited_ms, captures, after_ms, interval_ms, still_ms,
+  still_max_ms, frames_released, warnings}`: the image is a JPEG (quality 75) whose long edge is
+  `look_edge` (320 to 1280, default 960; a smaller frame keeps its size), `scale` the device pixels
+  per image pixel; `warnings` holds `after_not_still` when the screen was not still at the bound,
+  `look_frame_pin_kept` (with `pins_kept`) when a frame's Lab pin was not released, and
+  `look_files_not_pruned` (with `prune_error`) when old files of the `look` folder could not be
+  removed.
+- **The image.** Written into the `look` folder of the Lab frame directory, which keeps the newest
+  200 files the look wrote (a file that cannot be removed is passed over, the others removed);
+  nothing of it enters the ledger. The Lab's MCP server attaches it to the call's result beside
+  the line, one content block `{type: "image", mimeType: "image/jpeg", data}`, never inside the
+  line: not in `structuredContent`, not in the summary text, not in an answer written whole to the
+  export directory, and outside the 24 KiB budget. It reads only a file of the look (an absolute
+  path directly in that folder, links followed, with the look's name). Its own bound is the
+  server's start option `--look-image-max-bytes` (default 204800), which its children carry so
+  that an image over it is encoded once more at half its long edge (`halved`); one still over it,
+  unreadable, or no file of the look is not attached: `mcp_look_image_not_attached`, the path
+  kept.
+- **The frames.** Each capture is one `ObserveReadonly` read, a ledger record and a frame like any
+  Lab capture; its Lab pin is released at once (`ReleaseLabPin`, the pin the observation's own
+  records name; for a capture that failed after the Runtime committed it, read again by its
+  correlation, `QueryEvents`), so a look's frames take the ordinary retention of frames. On an
+  input that presses only on a frame, the frame the press is sent on is the call's too: its pin is
+  released once the press answered, and a press that was not sent says so in `details.look`.
+- **Privacy and the scheduler.** The image is the screen, the account's on it: it goes only to the
+  caller on this machine (the MCP server's standard output and the file), never into the ledger or
+  a public projection. The press holds its instance only while it is sent: between calls the
+  scheduler may dispatch a task to it, whose screen a look then shows. Pause the instance before
+  playing it by hand.
+
 ### 9.4 Changing the table
 
 A slice that builds, changes or opens an operation edits its row in the same pull request. A

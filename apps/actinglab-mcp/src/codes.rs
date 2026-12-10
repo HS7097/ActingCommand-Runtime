@@ -12,5 +12,8 @@ actingcommand_contract::outcome_codes! {
         // the identity card declared before a write.
         // Workflow #434 LAB-5G3: the call goes on as a job of this server, named by its handle.
         JobStarted => "mcp_job_started": info / none,
+        // #517 LOOK: a look's image was not attached to the answer (over the image's bound, or
+        // unreadable); the line keeps its path.
+        LookImageNotAttached => "mcp_look_image_not_attached": warning / none,
     }
 }

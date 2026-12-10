@@ -42,10 +42,11 @@
 //! 1024, today's 64) how many are kept. Workflow #434 LAB-5G4b ([`children`]; ruling 20):
 //! `--children <n>` (1 to 64, default 8) is how many `serve` children live at once and
 //! `--child-idle <seconds>` (0 to 600, default 10) how long one may stay idle before its input is
-//! closed. `--list-tools`
+//! closed. #517 LOOK ([`look`]): `--look-image-max-bytes <bytes>` (16384 to 16777216, default
+//! 204800) is the most a look's image attached to an answer may take. `--list-tools`
 //! prints the `tools/list` result and exits, and takes no `--workers`, `--jobs`, `--kept-jobs`,
-//! `--children` or `--child-idle` (a `--call-budget` beside it sets the waits the list
-//! describes). `--tier`, today's server's
+//! `--children`, `--child-idle` or `--look-image-max-bytes` (a `--call-budget` beside it sets the
+//! waits the list describes). `--tier`, today's server's
 //! option, is refused: this server has no tiers. Nothing else is taken. stdout is the protocol, or the printed list; a start that
 //! fails writes its developer line on stderr and exits by its outcome's category, as
 //! `actingctl mcp-serve` does.
@@ -56,6 +57,8 @@ mod calls;
 mod children;
 mod codes;
 mod jobs;
+// #517 LOOK: a look's image, attached to the answer beside its line.
+mod look;
 mod protocol;
 mod rescue_export;
 mod runtime;
@@ -112,6 +115,10 @@ mod gate_392_dal0;
 // where `package edit`'s is (`self_t11_package_fix_select_is_offered_where_package_edit_is`).
 #[cfg(test)]
 mod gate_463_self;
+// Test-only: #517 LOOK, a look's image attached beside the line and never in it, its bound and
+// its start option.
+#[cfg(test)]
+mod gate_517_look;
 // Test-only: Workflow #503 LIST-A3, the offline list check's row is offered as
 // `ac_package_list_check`, served by a `serve` child
 // (`list_a3_the_list_check_is_offered_as_ac_package_list_check`).
@@ -132,9 +139,9 @@ use tools::{Catalog, Listing};
 
 /// The program's name in its developer lines and its `serverInfo`.
 const PROGRAM: &str = "actinglab-mcp";
-const USAGE: &str = "usage: actinglab-mcp [--list <module>[,<module>...]] [--workers <n>] [--call-budget <seconds>] [--jobs <n>] [--kept-jobs <n>] [--children <n>] [--child-idle <seconds>] | actinglab-mcp --list-tools [--list <module>[,<module>...]] [--call-budget <seconds>]; <module>: core, debugging, authoring, rescue; --workers 1 to 64, default 8; --call-budget 1 to 300, default 25; --jobs 1 to 64, default 8; --kept-jobs 1 to 1024, default 64; --children 1 to 64, default 8; --child-idle 0 to 600, default 10";
+const USAGE: &str = "usage: actinglab-mcp [--list <module>[,<module>...]] [--workers <n>] [--call-budget <seconds>] [--jobs <n>] [--kept-jobs <n>] [--children <n>] [--child-idle <seconds>] [--look-image-max-bytes <bytes>] | actinglab-mcp --list-tools [--list <module>[,<module>...]] [--call-budget <seconds>]; <module>: core, debugging, authoring, rescue; --workers 1 to 64, default 8; --call-budget 1 to 300, default 25; --jobs 1 to 64, default 8; --kept-jobs 1 to 1024, default 64; --children 1 to 64, default 8; --child-idle 0 to 600, default 10; --look-image-max-bytes 16384 to 16777216, default 204800";
 /// The developer text of a refused `--tier`.
-const NO_TIERS: &str = "actinglab-mcp has no tiers: tools/list lists every tool of the modules --list names, by default every installed module; usage: actinglab-mcp [--list <module>[,<module>...]] [--workers <n>] [--call-budget <seconds>] [--jobs <n>] [--kept-jobs <n>] [--children <n>] [--child-idle <seconds>] | actinglab-mcp --list-tools [--list <module>[,<module>...]] [--call-budget <seconds>]";
+const NO_TIERS: &str = "actinglab-mcp has no tiers: tools/list lists every tool of the modules --list names, by default every installed module; usage: actinglab-mcp [--list <module>[,<module>...]] [--workers <n>] [--call-budget <seconds>] [--jobs <n>] [--kept-jobs <n>] [--children <n>] [--child-idle <seconds>] [--look-image-max-bytes <bytes>] | actinglab-mcp --list-tools [--list <module>[,<module>...]] [--call-budget <seconds>]";
 const LIST: &str = "--list";
 const LIST_TOOLS: &str = "--list-tools";
 const WORKERS: &str = "--workers";
@@ -166,6 +173,9 @@ const DEFAULT_CHILDREN: usize = 8;
 const CHILDREN_RANGE: (u64, u64) = (1, 64);
 const DEFAULT_CHILD_IDLE_S: u64 = 10;
 const CHILD_IDLE_RANGE: (u64, u64) = (0, 600);
+/// #517 LOOK (the ruling: the image's bound is a start option with a default): the most bytes a
+/// look's image attached to an answer may take ([`look`]), 16 KiB to 16 MiB, default 200 KiB.
+const LOOK_IMAGE_MAX_BYTES: &str = "--look-image-max-bytes";
 
 /// Why the program ended without serving (Workflow #378 A5, model v2.2 §7.3): one outcome, and
 /// the developer text of its line (the usage line of a usage error). Nothing is printed on
@@ -311,6 +321,7 @@ fn parse_every(
     let mut kept: Option<u64> = None;
     let mut child_count: Option<u64> = None;
     let mut child_idle: Option<u64> = None;
+    let mut look_image_max_bytes: Option<u64> = None;
     let mut index = 0;
     while index < arguments.len() {
         let word = arguments[index]
@@ -364,8 +375,16 @@ fn parse_every(
                     CHILD_IDLE_RANGE,
                 )?);
             }
+            LOOK_IMAGE_MAX_BYTES if look_image_max_bytes.is_none() => {
+                index += 1;
+                look_image_max_bytes = Some(whole_number(
+                    option_value(arguments, index, word)?,
+                    LOOK_IMAGE_MAX_BYTES,
+                    look::IMAGE_MAX_BYTES_RANGE,
+                )?);
+            }
             LIST | LIST_TOOLS | WORKERS | CALL_BUDGET | JOBS | KEPT_JOBS | CHILDREN
-            | CHILD_IDLE => {
+            | CHILD_IDLE | LOOK_IMAGE_MAX_BYTES => {
                 return Err(usage(ArgumentProblem::Repeated, Some(word)));
             }
             // Today's server's tiers: this one has none, and says so.
@@ -397,6 +416,13 @@ fn parse_every(
     if list_tools && child_idle.is_some() {
         return Err(usage(ArgumentProblem::Conflicting, Some(CHILD_IDLE)));
     }
+    // #517 LOOK: nor would the image's bound.
+    if list_tools && look_image_max_bytes.is_some() {
+        return Err(usage(
+            ArgumentProblem::Conflicting,
+            Some(LOOK_IMAGE_MAX_BYTES),
+        ));
+    }
     let limits = jobs::Limits {
         running: count(running, DEFAULT_JOBS, JOBS, JOBS_RANGE)?,
         kept: count(kept, DEFAULT_KEPT_JOBS, KEPT_JOBS, KEPT_JOBS_RANGE)?,
@@ -408,6 +434,7 @@ fn parse_every(
     let child_options = children::Options {
         children: count(child_count, DEFAULT_CHILDREN, CHILDREN, CHILDREN_RANGE)?,
         idle: Duration::from_secs(child_idle.unwrap_or(DEFAULT_CHILD_IDLE_S)),
+        look_image_max_bytes: look_image_max_bytes.unwrap_or(look::DEFAULT_IMAGE_MAX_BYTES),
     };
     let invocation = Invocation {
         list,

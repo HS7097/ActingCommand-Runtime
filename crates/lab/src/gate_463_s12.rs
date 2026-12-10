@@ -1100,3 +1100,89 @@ fn s12_fix_record_after_frame_refuses_a_bound_out_of_range_before_anything() {
         assert_eq!(bench.files(), before, "{case}: a file changed");
     }
 }
+
+// #517 LOOK (`contracts/lab-two-entries.md` §9.3, "A look"): the look takes the recording's own
+// after loop, with no recording. For the same captures after the press, the screen after a recorded
+// press and a look with the press's parameters take the same captures at the same times and answer
+// the same record of the loop (`after_ms`, `interval_ms`, `still_ms`, `still_max_ms`, `still`,
+// `waited_ms`, `captures`, `kept`), the same last screen and the same warnings: an animation that
+// settles, captures of 400 ms, and a screen that never settles (bound 1000 ms at 50).
+#[test]
+fn s12_look_takes_the_recordings_after_loop() {
+    use crate::{look_after, look_warnings};
+    for (case, after_shots, after) in [
+        (
+            "an animation that settles",
+            vec![
+                shot(ANIMATION),
+                shot(ANIMATION_LATER),
+                shot(SETTLED),
+                shot(SETTLED_AGAIN),
+                shot(SETTLED),
+                shot(SETTLED_AGAIN),
+            ],
+            AfterCapture::for_press(None),
+        ),
+        (
+            "captures of 400 ms",
+            vec![
+                slow(ANIMATION, 400),
+                slow(SETTLED, 400),
+                slow(SETTLED_AGAIN, 400),
+            ],
+            AfterCapture::for_press(None),
+        ),
+        (
+            "a screen that never settles",
+            (0..21)
+                .map(|index| shot(if index % 2 == 0 { ANIMATION } else { SETTLED }))
+                .collect(),
+            AfterCapture {
+                interval_ms: Some(50),
+                still_max_ms: 1_000,
+                ..AfterCapture::for_press(None)
+            },
+        ),
+    ] {
+        let bench = Bench::new();
+        let mut shots = vec![shot(BEFORE)];
+        shots.extend(after_shots.iter().copied());
+        let (outcome, recorded_log) = bench.press(&tap_request(after), &shots);
+        let recorded = serde_json::to_value(&outcome).expect("the record");
+
+        let log = RefCell::new(Vec::new());
+        let mut device = FakeDevice {
+            shots: after_shots.iter().copied().collect(),
+            log: &log,
+            now: Duration::ZERO,
+            frozen: false,
+        };
+        let looked = look_after(&mut device, &after)
+            .unwrap_or_else(|error| panic!("{case}: the look: {}: {}", error.code, error.message));
+        let looked_log = log.into_inner();
+
+        // The same waits and captures after the press, in the same order.
+        assert_eq!(
+            recorded_log.get(..2),
+            Some(&["capture".to_owned(), "press".to_owned()][..]),
+            "{case}: setup: the recorded press's log begins with the capture before and the press"
+        );
+        assert_eq!(looked_log, recorded_log[2..], "{case}");
+        // The same record of the loop: every member of the look's is the recorded press's.
+        let looked_record = serde_json::to_value(&looked.record).expect("the look's record");
+        for (member, value) in looked_record.as_object().expect("the look's record") {
+            assert_eq!(
+                recorded["after"][member], *value,
+                "{case}: {member}: {recorded}"
+            );
+        }
+        // The same last screen and the same warnings.
+        let last = after_shots
+            .last()
+            .and_then(|shot| shot.screen)
+            .expect("a last screen");
+        assert_eq!(looked.png, screen(last), "{case}");
+        assert_eq!(recorded["after"]["sha256"], sha(last), "{case}");
+        assert_eq!(look_warnings(&looked), outcome.warnings, "{case}");
+    }
+}

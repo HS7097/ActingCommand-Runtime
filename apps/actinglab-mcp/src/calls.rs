@@ -36,6 +36,7 @@
 use crate::after_child;
 use crate::budget;
 use crate::children::{self, Children};
+use crate::look::{self, LookImage};
 use crate::protocol::Era;
 use crate::rescue_export;
 use crate::runtime::{self, Runtime};
@@ -61,24 +62,31 @@ pub(crate) struct Service {
     runtime: Runtime,
     exports: PathBuf,
     children: Children,
+    /// #517 LOOK: what a look's image attached to an answer may take (`--look-image-max-bytes`)
+    /// and (fix round 1, G5) the folder its file must lie in.
+    look: look::Attach,
 }
 
 impl Service {
     /// A service whose exports go to `exports` (`budget::export_directory` in the server), with
     /// the children's default options and no child kept idle.
     pub(crate) fn new(exports: PathBuf) -> Self {
+        let options = children::Options::default();
         Self {
             runtime: Runtime::new(),
             exports,
-            children: Children::new(children::Options::default()),
+            children: Children::new(options),
+            look: look::Attach::of(options.look_image_max_bytes),
         }
     }
 
     /// Workflow #434 LAB-5G4b: this service with the children the start options ask for
     /// (`--children`, `--child-idle`), whose idle ones a thread of their own ends; a thread the
-    /// OS refuses is `mcp_server_start_failed`.
+    /// OS refuses is `mcp_server_start_failed`. #517 LOOK: and the bound of a look's image
+    /// (`--look-image-max-bytes`), which the children carry too.
     pub(crate) fn with_children(mut self, options: children::Options) -> Result<Self, Outcome> {
         self.children = Children::started(options)?;
+        self.look = look::Attach::of(options.look_image_max_bytes);
         Ok(self)
     }
 
@@ -110,32 +118,55 @@ impl Service {
         arguments: &Map<String, Value>,
         era: Era,
     ) -> Exit {
+        self.line_and_image(operation, tool, arguments, era).0
+    }
+
+    /// #517 LOOK: [`Self::line`], and the image of a look the call asked for, which its answer
+    /// attaches beside the line ([`finished_with`], [`sent`]); none for every other call. The rows
+    /// that take `look` are the device commands, which `serve` children serve.
+    pub(crate) fn line_and_image(
+        &self,
+        operation: &Operation,
+        tool: &str,
+        arguments: &Map<String, Value>,
+        era: Era,
+    ) -> (Exit, Option<LookImage>) {
         let serving = tools::serving(operation);
         if serving == Serving::Refused {
-            return cli_line::failure(&tools::unsupported(tool), None);
+            return (cli_line::failure(&tools::unsupported(tool), None), None);
         }
         match prepare(operation, arguments, &self.exports) {
-            Ok(params) if serving == Serving::Rescue => self.rescue(operation, &params, era),
+            Ok(params) if serving == Serving::Rescue => {
+                (self.rescue(operation, &params, era), None)
+            }
             Ok(params) if serving == Serving::Child => self.child(operation, tool, &params, era),
-            Ok(params) => self.core(operation, &params, era),
-            Err(refused) => cli_line::failure(&refused.outcome, refused.text),
+            Ok(params) => (self.core(operation, &params, era), None),
+            Err(refused) => (cli_line::failure(&refused.outcome, refused.text), None),
         }
     }
 
     /// Workflow #434 LAB-5G4b: a row a `serve` child serves: the child's answer
     /// (`children::Children::line`), then (the slice's second part) what this server does with it
     /// before it answers (`after_child::answered`): the client action after a capture, and the Lab
-    /// overflow rule within this server's budget in `era`.
+    /// overflow rule within this server's budget in `era`. #517 LOOK: and the image of a look the
+    /// call asked for, within its own bound.
     fn child(
         &self,
         operation: &Operation,
         tool: &str,
         params: &Map<String, Value>,
         era: Era,
-    ) -> Exit {
+    ) -> (Exit, Option<LookImage>) {
         let answer = self.children.line(operation, params);
         self.within_budget(era, |answer_budget| {
-            after_child::answered(&operation.name, tool, params, answer, answer_budget)
+            after_child::answered(
+                &operation.name,
+                tool,
+                params,
+                answer,
+                answer_budget,
+                &self.look,
+            )
         })
     }
 
@@ -541,6 +572,13 @@ pub(crate) fn call_result(exit: &Exit, era: Era) -> Value {
 /// `actingctl_output_failed`, as `serve` answers it, and the developer line goes to stderr, as
 /// `serve` writes it.
 pub(crate) fn finished(exit: &Exit) -> Finished {
+    finished_with(exit, None)
+}
+
+/// #517 LOOK: [`finished`] with the image of a look the call asked for (`image`), attached beside
+/// the line when it is sent ([`sent`]); a line that did not encode carries none.
+pub(crate) fn finished_with(exit: &Exit, image: Option<LookImage>) -> Finished {
+    let image = exit.line.as_ref().ok().and(image);
     let line = match &exit.line {
         Ok(line) => {
             if let Some(developer) = &exit.developer {
@@ -559,13 +597,17 @@ pub(crate) fn finished(exit: &Exit) -> Finished {
     Finished {
         line,
         is_error: exit.code != 0,
+        image,
     }
 }
 
 /// Workflow #434 LAB-5G3: the `tools/call` result carrying `finished` in `era` within the limit
-/// (`budget::carried`), or, when it fits neither way, the bytes it takes as sent.
+/// (`budget::carried`), or, when it fits neither way, the bytes it takes as sent. #517 LOOK: the
+/// line is measured without the image of a look, which is attached after it, one image block
+/// (`look::attached`); a line that fits neither way carries no image.
 pub(crate) fn sent(finished: &Finished, era: Era) -> Result<Value, usize> {
     budget::carried(&finished.line, era, finished.is_error)
+        .map(|result| look::attached(result, finished.image.as_ref()))
 }
 
 /// The `tools/call` result of a call `refusal` answers: the line of a refusal, `{outcome}`, as
@@ -591,10 +633,12 @@ const CURSOR_FLAG: &str = "--cursor";
 
 /// Workflow #434 LAB-5G3: a call's line once its job ended, as it is answered ([`finished`]): the
 /// line, and whether the command line would exit non-zero for it.
+/// #517 LOOK: and the image of a look the call asked for, attached beside the line when it is sent.
 #[derive(Debug, Clone)]
 pub(crate) struct Finished {
     pub(crate) line: Value,
     pub(crate) is_error: bool,
+    pub(crate) image: Option<LookImage>,
 }
 
 /// Workflow #434 LAB-5G3: the members the front adds to a row's tool beside its parameters
