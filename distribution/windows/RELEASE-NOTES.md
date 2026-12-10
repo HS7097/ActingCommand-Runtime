@@ -9,6 +9,27 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.153
+
+本版是 v0.12.152 之后的 2 张 PR：游戏在维护时把这一台的任务推后 #2143；离线整包回放和 dry run 给每张截图绑一个帧号 #2142。
+接口：`package` 升到 [3, 44]（只有在 `interrupts.json` 里写了下面那个新结果词的游戏根要 44）；`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 22] 不变。
+新的码和词：`interrupts.json` 的 `result` 多一个词 `maintenance`；三个新码 `contained_task_maintenance`（warning）、`maintenance_pending`（info）、`maintenance_key_reserved`（error）；一个只由 Runtime 写的实例事实 `health.application.maintenance`；默认的 `scheduling.rerun.condition_codes` 多 `contained_task_maintenance`（改默认值，没有新配置键）；整包回放被拒的结局多一个可选成员 `end.detail`。没有新账本词。
+**使用中的安装会碰到的**：
+- **还没有包写 `maintenance` 这个词以前，调度的行为和 v0.12.152 一样。** 下面第一条要等游戏根跟着改了才生效。
+- **游戏在维护时，这一台的任务自动推后，隔一段时间冷启动试一次。** 游戏根的 `interrupts.json` 里，认「正在维护」那一页的条目可以写 `"result": "maintenance"`（`then` 只能是 `end_run`，可以不带 handler）。一趟运行碰到这一页：
+  - 这一趟以 `contained_task_maintenance` 结束（带 `page_id`）。Runtime 不按这一页上的任何按钮。
+  - 结束以前，这台实例的 `health.application.maintenance` 记成「连着第几次碰到」，观察时刻是这一次；声明了启动包的实例，应用被停掉。
+  - 这一台的候选全部推后，说明里是 `maintenance_pending`，带第几次、最近一次碰到的时刻和下一次的时刻。等多久照 `scheduling.unavailable_probe` 的间隔按次数取：默认 1、2、4、8、16 分钟，之后每次 30 分钟。时刻每轮从事实现算，重启不变，改了间隔立即照新值。
+  - 到点以后照常派。因为应用停着，被派的那一趟在运行前切换里先冷启动、跑启动包（被空闲动作关掉的实例由空闲的醒来跑启动包）：又碰到维护页就再记一次、再推后；进得去就照常跑。
+  - 不伤任务：这样结束的调度运行按条件结束，给回次数、不加连败，也不计入每个窗口的条件次数上限（同一对连着碰多少次都一样）；运行前切换在启动包那一步以这个码失败的，同样按条件结束；失败退避、入口失败的计数、放下的证据、读数刷新的连续失败、切换提醒的连续失败都不动。敏感任务只有在自己一步都没执行（切换里或入口处）时才这样结算，执行过以后碰到的照旧算普通失败。
+  - 不爬恢复阶梯：阶梯某一级的运行碰到维护页，阶梯停在那一级、不再往上；这台要是正被入口失败挡着，挡住一起结束。
+  - 这台上一趟不是启动包、也不是阶梯某一级的运行成功以后，计数归零。启动包成功不归零。
+  - 包自己声明了这一页的（启动包、回主页包把它当成自己的页或结局），共享中断对它不起作用；要用这个词，先把这一页从那些包里拿掉。
+- **没有声明启动包的实例**：碰到维护页不停应用（停了以后没有任何自动的路能把游戏拉起来），其余一样。到点的那一趟看到的是留在屏上的那一页；这种实例要自己恢复，得靠这一条中断的 handler 把框关掉，或者给实例配启动包。
+- **退回旧版的限制。** 敏感任务在切换里或入口处以维护结束时，账本里的那条执行记录带条件、`sensitive` 为 false。账本里有了这种记录以后，退回 v0.12.152 或更早的版本会在启动重放它时以 `policy_execution_record_mismatch` 停下。没有包写这个词，就不会有这种记录。
+- **离线整包回放和 `package dry-run` 给每张截图绑一个帧号。** 带滚动列表挑选的包，以前离线会停在挑选那一步（`selection_evaluation_failed`：决定记录要每一屏和确认帧的帧号，离线没有）；现在能建出决定记录、接着走到按下。帧号是 `frame_` 加十六个 0 再加第几次截图的十六位十六进制，同一份输入每次都一样，Runtime 的发行器发不出这种号；它只出现在命令自己的回答里，两个命令都不写账本。同一次采样里尺寸和第一张不同的帧，现在离线也会被判成几何变了，和在 Runtime 上一致。`replay --select --scan`、录制自检和 `list check` 不变，各屏的 `frame_id` 仍是 null。
+- **整包回放被拒时带上细节。** `replay` 的回答里，被拒的结局除了码，多了内核给的细节文字（`end.detail`），和 dry run 被拒的决定带的一样；没有细节时不出现这个成员。
+
 ## v0.12.152
 
 本版是 v0.12.151 之后的 3 张 PR：放下一个调度对的证据不再随放包、启用目录整表丢掉 #2138；Lab 录制时标出确认框里的名字、生成的包自己带到达核对 #2139；Lab 多一个只看不按、带回小图的操作 `look` #2140。
