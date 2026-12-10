@@ -357,11 +357,14 @@ impl Plan {
 
     /// LINEAR-IDENTITY: the mark that reads the choice of the select step `step` back, on the step
     /// after it (`identity_of`, its serial number); `None` for a step without a select or one whose
-    /// choice no mark reads back. The pre-checks keep at most one, on the next step.
+    /// choice no mark reads back. The pre-checks keep at most one, on the next step. Only the
+    /// steps' own marks are looked at, as `record status` and the pre-checks look at them: a mark of
+    /// a page transition or of an ending never reads a choice back.
     pub(crate) fn identity_mark_of(&self, step: &PlanStep) -> Option<&RecordedMark> {
         step.step.select.as_ref()?;
-        self.marks
-            .values()
+        self.steps
+            .iter()
+            .flat_map(|other| other.step.marks.iter())
             .find(|mark| mark.identity_of == Some(step.step.index))
     }
 
@@ -3275,13 +3278,18 @@ pub(crate) fn select_probe_plan(
     });
     // LINEAR-IDENTITY: the mark of the next step that reads the select's choice back, whose target
     // the select's operation names (`expect_identity`) as `record stop` generates it; it is no mark
-    // of the step's page.
-    if probe.select.is_some()
-        && let Some(reader) = effective_steps(recording)
+    // of the step's page. It stands on the probe's destination step, as on the package's next
+    // step, where `Plan::identity_mark_of` finds it.
+    let reader = if probe.select.is_some() {
+        effective_steps(recording)
             .into_iter()
             .flat_map(|other| other.marks.iter())
             .find(|mark| mark.identity_of == Some(probe.index))
-    {
+            .cloned()
+    } else {
+        None
+    };
+    if let Some(reader) = &reader {
         by_id
             .entry(reader.id.clone())
             .or_insert_with(|| reader.clone());
@@ -3327,7 +3335,7 @@ pub(crate) fn select_probe_plan(
         dropped: false,
         converted_to_transition: false,
         frames: Vec::new(),
-        marks: Vec::new(),
+        marks: reader.into_iter().collect(),
         reused: Vec::new(),
         click: None,
         click_guard: None,

@@ -5592,6 +5592,11 @@ fn to_transition(recording: &mut LabRecording, index: u32) -> LabResult<()> {
     if step.marks.iter().any(|mark| mark.reading.is_some()) {
         return Err(to_transition_invalid(index, "mark_declares_reading"));
     }
+    // LINEAR-IDENTITY: nor a mark that reads a select's choice back, which only a step's own marks
+    // hold; moved into a transition it would read the page after the transition instead.
+    if step.marks.iter().any(RecordedMark::reads_choice_back) {
+        return Err(to_transition_invalid(index, "mark_reads_choice_back"));
+    }
     let ids = step
         .marks
         .iter()

@@ -2193,7 +2193,8 @@ fn guard_mismatch(
 /// LINEAR-IDENTITY: on one of its step's own frames, the mark `mark_id` of `step` that reads the
 /// choice of the select step `chooser` back reads another name than the one it pressed, or none
 /// (`detail`: `identity_state`, `expected_identity`, `observed_identity` and `read`, as
-/// [`read_against`] gives them).
+/// [`read_against`] gives them). As the cross-check's other details, `step` and `select_step` are
+/// the steps' numbers in the package, `record_index` and `select_record_index` their serial numbers.
 fn identity_mismatch(
     (step, chooser): (&PlanStep, &PlanStep),
     mark_id: &str,
@@ -2206,6 +2207,7 @@ fn identity_mismatch(
         "mark_id": mark_id,
         "frame_id": frame.frame_id,
         "select_step": chooser.number,
+        "select_record_index": chooser.step.index,
         "reason": IDENTITY_MISMATCH
     });
     if let (Some(object), Some(extra)) = (details.as_object_mut(), detail.as_object()) {
@@ -2823,13 +2825,21 @@ pub(crate) fn cross_check(
         else {
             continue;
         };
-        let Some(step) = plan
+        let step = plan
             .steps
             .iter()
             .find(|step| step.step.marks.iter().any(|mark| mark.id == reader.id))
-        else {
-            continue;
-        };
+            .ok_or_else(|| {
+                admission_failed(
+                    "cross_check",
+                    format!(
+                        "the mark '{}' reads the choice of step {} back, and no step of the \
+                         package holds it as its own mark",
+                        reader.id, chooser.step.index
+                    ),
+                    json!({"mark_id": reader.id, "select_record_index": chooser.step.index}),
+                )
+            })?;
         let pressed = select.declaration.pressed_name();
         let layout = plan.select_layout_id(chooser);
         let declaration = evaluator
@@ -2885,6 +2895,7 @@ pub(crate) fn cross_check(
             "record_index": step.step.index,
             "mark_id": reader.id,
             "select_step": chooser.number,
+            "select_record_index": chooser.step.index,
             "pressed": pressed,
             "frames": results
         }));

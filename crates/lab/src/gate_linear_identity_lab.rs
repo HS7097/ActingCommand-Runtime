@@ -34,6 +34,10 @@
 // - `li_lab_without_identity_of_the_package_is_the_one_generated_before` (test 6)
 // - `li_lab_a_shape_changed_after_the_mark_is_listed_by_ready_and_refused_by_stop` (I2's last
 //   sentence, test 7)
+// - `li_lab_a_dialog_step_that_reads_the_choice_back_is_not_turned_into_a_transition` (the
+//   ruling's revision of I2)
+// - `li_lab_a_mark_taken_without_a_model_is_refused_by_the_cross_check_when_it_reads_no_name`
+//   (the ruling's revision of I5)
 
 use crate::recording::crosscheck::admit;
 use crate::recording::generate::{render, select_probe_plan};
@@ -974,6 +978,7 @@ fn li_lab_a_dialog_mark_reads_the_choice_back_into_the_package_and_its_probe() {
     assert_eq!(reads[0]["record_index"], 4, "{lab}");
     assert_eq!(reads[0]["mark_id"], NAME_MARK, "{lab}");
     assert_eq!(reads[0]["select_step"], 1, "{lab}");
+    assert_eq!(reads[0]["select_record_index"], 3, "{lab}");
     assert_eq!(reads[0]["pressed"], "india", "{lab}");
     let frames = reads[0]["frames"].as_array().expect("the frames read");
     assert!(!frames.is_empty(), "{lab}");
@@ -1285,5 +1290,89 @@ fn li_lab_a_shape_changed_after_the_mark_is_listed_by_ready_and_refused_by_stop(
     let refused = rejection(error, NAME_MARK, "identity_of_invalid");
     assert_eq!(refused["problem"], "expect_identity_optional", "{refused}");
     assert_eq!(refused["between"], json!([popup_step]), "{refused}");
+    assert_eq!(bench.files(), before, "nothing written");
+}
+
+// The ruling's revision of I2: a mark that reads a choice back never reaches the package as a mark
+// of a page transition. On the dialog still open (showing india), its square and the mark declared
+// together, accepted; `to_transition` of the dialog's step is record_to_transition_invalid with the
+// reason mark_reads_choice_back, nothing written, and the mark stays the step's own: record status
+// still shows it on step 4 and on the select step.
+#[test]
+fn li_lab_a_dialog_step_that_reads_the_choice_back_is_not_turned_into_a_transition() {
+    let open = opened(Some(INDIA));
+    open.marked(json!({"step": 4, "add": [color("ui/dialog", SQUARE), reading_back(3)]}));
+
+    let error = open.refused(json!({"step_action": {"kind": "to_transition", "step": 4}}));
+    assert_eq!(
+        error.code, "record_to_transition_invalid",
+        "{}: {:?}",
+        error.message, error.details
+    );
+    let details = error.details.expect("details");
+    assert_eq!(details["reason"], "mark_reads_choice_back", "{details}");
+    assert_eq!(details["step"], 4, "{details}");
+
+    let status = open.status();
+    let step = |index: u32| {
+        status["steps"]
+            .as_array()
+            .and_then(|steps| steps.iter().find(|step| step["index"] == index))
+            .cloned()
+            .unwrap_or_else(|| panic!("no step {index} in {status}"))
+    };
+    assert_eq!(
+        step(3)["identity_read"],
+        json!({"mark_id": NAME_MARK, "step": 4}),
+        "{status}"
+    );
+    assert_eq!(step(4)["converted_to_transition"], false, "{status}");
+}
+
+// The ruling's revision of I5: the cross-check's refusal. On the whole path whose dialog shows no
+// name, the dialog's mark declared without an OCR model is accepted, its self-test not_evaluated.
+// With the stand-in reader, record ready lists the cross-check's failures alone, each on step 4
+// (the package's step 2) about the mark, record_step_self_mismatch; record stop refuses with it,
+// the reason identity_mismatch, identity_state unknown, india expected and no name observed, the
+// mark's step 2 (serial 4) and the select's step 1 (serial 3); nothing written.
+#[test]
+fn li_lab_a_mark_taken_without_a_model_is_refused_by_the_cross_check_when_it_reads_no_name() {
+    let bench = whole(None);
+    let marked = bench
+        .mark_with(json!({"step": 4, "add": [reading_back(3)]}), &bench.none)
+        .unwrap_or_else(|error| panic!("record mark: {} {:?}", error.code, error.details));
+    let added = serde_json::to_value(&marked.marks).expect("marks JSON");
+    assert_eq!(added[0]["id"], NAME_MARK, "{added}");
+    assert_eq!(added[0]["self_test"]["status"], "not_evaluated", "{added}");
+
+    let ready = bench.ready();
+    assert_eq!(ready["status"], "draft", "{ready}");
+    let missing = ready["missing"].as_array().expect("the items missing");
+    assert!(!missing.is_empty(), "{ready}");
+    for item in missing {
+        assert_eq!(item["what"], "cross_check", "{item}");
+        assert_eq!(item["code"], "record_step_self_mismatch", "{item}");
+        assert_eq!(item["step"], 4, "{item}");
+        assert_eq!(item["artifact_step"], 2, "{item}");
+        assert_eq!(item["details"]["target"], NAME_MARK, "{item}");
+    }
+
+    let before = bench.files();
+    let error = bench.stop().expect_err("a dialog that shows no name");
+    assert_eq!(
+        error.code, "record_step_self_mismatch",
+        "{}: {:?}",
+        error.message, error.details
+    );
+    let details = error.details.expect("details");
+    assert_eq!(details["reason"], "identity_mismatch", "{details}");
+    assert_eq!(details["identity_state"], "unknown", "{details}");
+    assert_eq!(details["expected_identity"], "india", "{details}");
+    assert_eq!(details.get("observed_identity"), None, "{details}");
+    assert_eq!(details["mark_id"], NAME_MARK, "{details}");
+    assert_eq!(details["step"], 2, "{details}");
+    assert_eq!(details["record_index"], 4, "{details}");
+    assert_eq!(details["select_step"], 1, "{details}");
+    assert_eq!(details["select_record_index"], 3, "{details}");
     assert_eq!(bench.files(), before, "nothing written");
 }

@@ -1186,10 +1186,14 @@ shortcut flag, and a request without the member is byte for byte what it was.
   the author's, as any OCR mark's. It is no mark of its step's page (as a followed located text
   is none): the page rule does not list it, and the step's other marks recognize the page; a step
   whose only marks read a choice back has no recognition (`record_step_without_recognition` at
-  `record stop`, `page_recognition` in `record ready`). Its own `expected` and `match_mode` decide
-  nothing: its self-test is the reading below. `identity_of` on a mark of another family, on a
-  mark of a page transition (`details.reason` `on_transition`) or of an ending (`on_ending`), or
-  beside a `reading` (`with_reading`), is `validation_failed` (exit 2).
+  `record stop`, `page_recognition` in `record ready`). Its own `expected` and `match_mode` are
+  required as every OCR mark's are, and decide nothing: its self-test is the reading below.
+  `identity_of` on a mark of another family, on a mark of a page transition (`details.reason`
+  `on_transition`) or of an ending (`on_ending`), or beside a `reading` (`with_reading`), is
+  `validation_failed` (exit 2). A step that holds such a mark is not converted into a page
+  transition (`record_to_transition_invalid`, reason `mark_reads_choice_back`, nothing written), so
+  the mark never becomes a transition's; the package reads a choice back only by a mark of a
+  step's own.
 - **Where it stands.** Where the kernel admits the reading, judged on every `record mark` that
   touches the mark (one of its step's, its select's, or one of a step that names it), else
   `record_mark_rejected` with the reason `identity_of_invalid` and its `problem`, nothing written:
@@ -1200,17 +1204,20 @@ shortcut flag, and a request without the member is byte for byte what it was.
   `followed` (the step's click follows it), `with_locate` (it declares `locate`), `other_gate`
   (it is a click guard, a check's member, or a mark another page reuses or forbids),
   `on_loop_page` (its step takes a loop's page, whose own marks are not generated) and
-  `second_mark` (another mark already reads that select back); the details name `select_step`,
-  `step` and, where steps stand between, `between`. A recording that changes shape later (an
-  optional step inserted after the select, an ending taken, a loop declared, the select taken
-  off) keeps the mark: `record ready` lists it (`identity_of_invalid`) and `record stop` refuses
-  with the same refusal; the mark is never dropped silently.
+  `second_mark` (another mark already reads that select back); the details name `select_step`
+  and `step`, serial numbers as `identity_of` is, and, where steps stand between, `between`.
+  Taking the select off (`clear_select`) while a mark reads it back is refused at once
+  (`identity_of_invalid`, `not_select`): take the mark off first. A recording that changes shape
+  later by an optional step inserted after the select, an ending taken or a loop declared keeps
+  the mark: `record ready` lists it (`identity_of_invalid`) and `record stop` refuses with the
+  same refusal; the mark is never dropped silently.
 - **The self-test.** On every live frame of its step the mark's target is read (its own OCR
   target, with the Lab's OCR provider) and its text mapped by the select's own identity
   declaration (its names and aliases, `max_distance`, `minimum_margin` and confidence, as the
   kernel maps it); the result must be the name the select pressed in this recording. A frame on
   which it is another name or none is `record_mark_rejected`, reason `identity_mismatch`, with
-  `frame_id`, `select_step` and the kernel's words: `identity_state` (`different` with
+  `frame_id`, `select_step` (the select step's serial number) and the kernel's words:
+  `identity_state` (`different` with
   `observed_identity`, or `unknown`), `expected_identity`, and `read`, what the mapping says of the
   text (the text, its confidence, why it names no key, the nearest name). Without an OCR model it
   is `not_evaluated`, never passed.
@@ -1225,8 +1232,12 @@ shortcut flag, and a request without the member is byte for byte what it was.
 - **What shows it.** `record status` gives the mark its `identity_of` and the select step
   `identity_read{mark_id, step}`; `record review` gives the select step `identity_read` too.
 - **Its limits** are the kernel's: the list and the dialog share one identity declaration; a name
-  the dialog wraps or cuts short may read as unknown or as a shorter name; where both drop the same
-  part of a name the reading does not catch it.
+  the dialog wraps over two lines mostly reads as unknown; a name it cuts short reads as unknown or
+  as a shorter known name within the declaration's distance, so a choice of that shorter name could
+  pass; where both drop or cut the same part of a name the reading does not catch it. It is a
+  second piece of evidence, not a guarantee. A reading that is not the chosen name ends the run
+  before any later input: the dialog stays on the screen and nothing presses its cancel, so the
+  next run starts with the dialog open.
 
 ### A select the package fixes
 
@@ -5798,12 +5809,16 @@ guard execution still requires the corresponding frames, provider and Runtime ev
      step its target, evaluated by the admitted evaluator, is mapped by the identity declaration
      the select's layout declares, as the kernel maps it after the select's arrival, and must be
      the name the select pressed. Another name or none on a frame is `record_step_self_mismatch`
-     (3, `details{step, record_index, mark_id, frame_id, select_step, reason: "identity_mismatch",
-     identity_state, expected_identity, observed_identity?, read}`), which `record ready` lists.
-     Without an OCR model it is undetermined, the status `partially_evaluated` and
-     `identities_not_evaluated` lists those steps. The result lists each in
-     `identity_reads[{step, record_index, mark_id, select_step, pressed, frames[{frame_id, result:
-     "pressed" | "undetermined"}]}]`.
+     (3, `details{step, record_index, mark_id, frame_id, select_step, select_record_index, reason:
+     "identity_mismatch", identity_state, expected_identity, observed_identity?, read}`), which
+     `record ready` lists. As in the other items, `step` (the mark's) and `select_step` are steps'
+     numbers in the package, `record_index` and `select_record_index` their serial numbers, the
+     numbers `record mark` takes (where `select_step` of a refused mark is one). A mark of the
+     select that no step of the package holds as its own is `record_artifact_admission_failed`
+     (`stage: cross_check`), never skipped. Without an OCR model it is undetermined, the status
+     `partially_evaluated` and `identities_not_evaluated` lists those steps. The result lists each
+     in `identity_reads[{step, record_index, mark_id, select_step, select_record_index, pressed,
+     frames[{frame_id, result: "pressed" | "undetermined"}]}]`.
    - **Arrival gate.** After the effect of step k the run first waits for its gate: the page
      transition, or page k+1; without a page transition, the gate of a step followed by a run
      of optional steps is the run's skip target N, and an optional step's gate is checked in
