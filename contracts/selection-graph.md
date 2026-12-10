@@ -897,7 +897,9 @@ entry names a template target of the pack (`template=not_template`) that no othe
 (`template=out_of_domain`), a target whose effective threshold is above 0
 (`template=threshold_zero`) and whose region is a `rect` (`template=region_not_rect`), the same
 rect for every entry (`template=regions_differ`). Each refusal is `contained_task_select_invalid`
-with the detail token shown.
+with the detail token shown. A `linear_steps` package admits only a select step's own (`choice_of`
+naming the declaring step) on top of these rules (LINEAR-IDENTITY, `package` 43;
+[linear-steps.md](linear-steps.md), "Select steps").
 
 Workflow #448 SBUD-1 (since 0.12.57; [v012-register.md](v012-register.md) §1.333): admission also
 compares the candidate projection's provider need of every select step with the step's limit,
@@ -1581,6 +1583,16 @@ is unchanged. There is no retry and no fallback. A target whose evaluation fails
 `contained_task_recognition_failed`, or, when the vision provider failed or answered invalidly,
 with `contained_task_vision_provider_failed` (#469 D4b, since 0.12.63), the evaluation's error as
 the detail in both; so on the template path below.
+
+LINEAR-IDENTITY (`package` revision 43; [linear-steps.md](linear-steps.md), "Select steps",
+"Reading the choice back"): a `linear_steps` select step may declare its own `expect_identity`,
+`choice_of` naming itself, read the same way once its arrival passed on its one destination page
+(each poll recognized against that page alone) and compared with what its own tap chose in this
+attempt; a mismatch ends the run before any later input and leaves the dialog open. Where the
+destination is a confirmation dialog, its name is mapped through the list's one identity
+declaration; a name wrapped over two lines or cut short reads as unknown and fails the run without
+the press, and a part of a name both the list and the dialog drop is not caught: the reading is a
+second piece of evidence, not a guarantee.
 
 Workflow #308 SEL-L4b-T: the template path reads the identity where the destination shows it as
 an image. The neutral example below is not a value:
