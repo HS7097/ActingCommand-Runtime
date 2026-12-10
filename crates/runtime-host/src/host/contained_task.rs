@@ -11678,17 +11678,25 @@ impl HostShared {
                     task_error = task_error.with_native_detail(detail.to_owned());
                 }
                 // REC-CONTENT (test 6), tests only: the detail ends with a control character, as a
-                // detail that carried a screen's text could.
+                // detail that carried a screen's text could. NATIVE-DETAIL (N7): a constructor
+                // cleans that character, so the detail is one read back as a record holds it.
                 #[cfg(test)]
                 if detailed
                     && self
                         .linear_detail_refusal_for_test
                         .swap(false, Ordering::AcqRel)
                 {
-                    task_error = task_error.with_native_detail(format!(
-                        "{}\u{7}",
-                        error.detail().unwrap_or("linear failure")
-                    ));
+                    let tainted: actingcommand_contract::LifecycleNativeDetail =
+                        serde_json::from_value(serde_json::json!({
+                            "text": format!(
+                                "{}\u{7}",
+                                error.detail().unwrap_or("linear failure")
+                            ),
+                            "truncated": false,
+                            "declared_sensitivity": "sensitive"
+                        }))
+                        .expect("a native detail as a record holds it");
+                    task_error = task_error.with_native_failure_detail(tainted);
                 }
                 let mut failure = RequestFailure::request(
                     task_error,

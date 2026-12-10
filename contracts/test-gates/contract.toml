@@ -1115,3 +1115,17 @@ tests = [
     "actingcommand-runtime-client::lib::tests::gate_c2::run_lease_end_t5_a_run_whose_lease_ended_without_a_terminal_is_interrupted_unterminated",
 ]
 incident = ["RUN-LEASE-END"]
+
+# NATIVE-DETAIL (contracts/backend-open-observation.md, the native detail's sentence; contracts/runtime-outcomes.md, "Not through that exit"; no new code, key or interface revision): a native detail is cleaned where it is made (LifecycleNativeDetail::new, which bounded takes), so a constructed one passes the check unless empty. Each secret's word of the one table, at the start, in the middle, at the end, in mixed case and twice: the text before the first word, then [redacted], truncated, nothing after the word kept (1); NUL, ESC, BEL, DEL and U+0085, and controls among \n \r \t: each U+FFFD, the three kept, truncated as given (2); texts the check takes today (ASCII, Chinese, Japanese, \n \r \t, exactly 1024 bytes, a quoted "token", tokens, secretary, token = spaced) are byte for byte the value read back of them, through new and bounded (3); 1025 bytes, a cut inside a character, controls grown past 1 KiB, a word past the first 1 KiB (no word, no placeholder), a word across that line (the value the check took before) and a word just inside it (the placeholder whole within 1024 bytes) (4); new holds a long text to 1 KiB, bounded("") is none and new("") stays empty and refused (5); dirty text makes a backend open report (an attempt's error, the screen size, the warnings) and a lifecycle failure (its text, its cause's two, its cleanup's) that pass, the secret's value nowhere (6); the check refuses each word of the table read back alone, in any case (7).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::payload::gate_native_detail::nd_1_a_secret_word_drops_the_text_from_its_start_and_leaves_the_placeholder",
+    "actingcommand-contract::lib::event::payload::gate_native_detail::nd_2_a_control_character_becomes_the_replacement_character",
+    "actingcommand-contract::lib::event::payload::gate_native_detail::nd_3_a_text_the_check_takes_is_kept_byte_for_byte",
+    "actingcommand-contract::lib::event::payload::gate_native_detail::nd_4_the_text_ends_within_one_kib_on_a_character_boundary",
+    "actingcommand-contract::lib::event::payload::gate_native_detail::nd_5_new_holds_a_long_text_to_one_kib_and_an_empty_text_stays_empty",
+    "actingcommand-contract::lib::event::payload::gate_native_detail::nd_6_dirty_device_text_makes_records_that_pass_the_check",
+    "actingcommand-contract::lib::event::payload::gate_native_detail::nd_7_the_check_refuses_each_word_of_the_table_the_cleaning_reads",
+]
+incident = ["NATIVE-DETAIL"]

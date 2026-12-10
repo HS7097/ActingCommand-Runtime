@@ -530,10 +530,11 @@ a contained run's do now too, on the run's path (`host/contained_task.rs`):
   declaration, not the screen or the device); the lifecycle record of a run-ending select record
   (its own check ran first). The capture backend's open observations and a capture failure's
   observations, and the lifecycle records after a capture failure and after a failed geometry
-  read, carry the device's own text: a control character in it, or a word of a secret
-  (`authorization:`, `token:`, ...), has them refused, which stops the Runtime. That text is to be
-  replaced where it enters a record (the native detail's bound), in a later slice; from then on the
-  device's text no longer has these refused. Still the Runtime's: the run's terminal and capture
+  read, carry the device's own text, which is cleaned where its native detail is made (since
+  NATIVE-DETAIL): a control character in it becomes U+FFFD, and from a word of a secret
+  (`authorization:`, `token:`, ...) on it is dropped for `[redacted]`, so neither has these records
+  refused any more. What else the check refuses in them has them refused, which stops the Runtime.
+  Still the Runtime's: the run's terminal and capture
   summary (and the summary built again at the terminal), the breach warning itself, an artifact's
   own record (`artifact_event_sanitize_failed`), the ledger's own rules of a run (one
   `task.operation_capped` per run, `task.effect_refused` after its `task.effect_completed`), which
