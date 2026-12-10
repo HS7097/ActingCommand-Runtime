@@ -155,7 +155,7 @@ pub(super) fn run_replay(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome
     payload["production_global_ledger_written"] = json!(false);
     match &result.end {
         OfflineReplayEnd::Completed { .. } => Ok(payload),
-        OfflineReplayEnd::Refused { outcome } => Err(CliError::new(
+        OfflineReplayEnd::Refused { outcome, .. } => Err(CliError::new(
             ErrorKind::UsageValidation,
             ActinglabCode::ReplayRunRefused.as_str(),
             format!(

@@ -13,8 +13,8 @@ use crate::{
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Detail, Outcome, StateProblem};
 use actingcommand_contract::{
-    InputAction, InputSamplingEvidence, InstanceFactContext, InstanceFactSnapshot, OcrFieldPrivacy,
-    OcrFieldsReport,
+    InputAction, InputFrameReference, InputSamplingEvidence, InstanceFactContext,
+    InstanceFactSnapshot, OcrFieldPrivacy, OcrFieldsReport, OfflineFrameIssuer,
 };
 use actingcommand_device::Frame;
 use actingcommand_pack_containment::Sha256Hash;
@@ -493,6 +493,43 @@ struct PlannedEffect {
     guard: ContainedTaskGuardOutcome,
 }
 
+/// REPLAY-BIND (`contracts/selection-graph.md`, "Offline"): the input frames an offline run binds
+/// itself, as a Runtime binds a frame it committed, so that a record naming its frames (a select
+/// over a scan: each viewport and the confirmation frame) can be written. Each capture takes the
+/// next identity of the run's own [`OfflineFrameIssuer`]: the `n`-th capture, the run's
+/// `capture_count` or `frames_read` once it counts it, is the `n`-th offline identity. Only a frame
+/// this run captured is answered as committed, never another, and none has a device geometry.
+#[derive(Default)]
+struct OfflineFrames {
+    issuer: OfflineFrameIssuer,
+    captured: Vec<InputFrameReference>,
+}
+
+impl OfflineFrames {
+    /// `frame`, the run's latest capture, with its input reference; an identity the issuer cannot
+    /// mint is its code.
+    fn bind(&mut self, frame: Frame) -> Result<ObservedFrame, Code> {
+        let frame_id = self.issuer.mint_frame_id().map_err(|error| error.code())?;
+        let reference = InputFrameReference {
+            frame_id,
+            width: frame.width,
+            height: frame.height,
+        };
+        self.captured.push(reference);
+        let mut observed = ObservedFrame::from(frame);
+        observed.input_reference = Some(reference);
+        Ok(observed)
+    }
+
+    /// The committed context of `reference` when this run captured that frame; `None` for any
+    /// other reference.
+    fn committed(&self, reference: InputFrameReference) -> Option<InputFrameContext> {
+        self.captured
+            .contains(&reference)
+            .then(|| InputFrameContext::offline(reference))
+    }
+}
+
 struct OfflineRuntime {
     frames: VecDeque<Frame>,
     capture_count: usize,
@@ -514,6 +551,8 @@ struct OfflineRuntime {
     draw: OfflineDraw,
     /// Workflow #357 DB-2: the shared tables bound from the dry run's root.
     tables: RunTables,
+    /// REPLAY-BIND: the frames the run captured, each bound to its offline identity.
+    bound: OfflineFrames,
 }
 
 impl OfflineRuntime {
@@ -537,6 +576,7 @@ impl OfflineRuntime {
             run_parameters,
             draw,
             tables: RunTables::default(),
+            bound: OfflineFrames::default(),
         }
     }
 }
@@ -579,7 +619,16 @@ impl ContainedTaskRuntime for OfflineRuntime {
             frame
         };
         self.capture_count += 1;
-        Ok(frame.into())
+        // REPLAY-BIND: the `capture_count`-th offline identity, a repeated frame's included.
+        self.bound.bind(frame).map_err(OfflineBoundary::Invariant)
+    }
+
+    /// REPLAY-BIND: the frames this run captured, and no other.
+    fn committed_input_frame(
+        &mut self,
+        reference: InputFrameReference,
+    ) -> Result<Option<InputFrameContext>, Self::Error> {
+        Ok(self.bound.committed(reference))
     }
 
     /// Workflow #406 T4: each step's seed from the run's ([`offline_action_seed`]).
@@ -765,7 +814,21 @@ pub enum OfflineReplayEnd {
     Refused {
         #[serde(serialize_with = "full_envelope")]
         outcome: Outcome,
+        /// REPLAY-BIND: the kernel's detail text of the failure, as the dry run's refused
+        /// decision carries it; absent when the failure gave none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
+}
+
+impl OfflineReplayEnd {
+    /// REPLAY-BIND: the end of a run that failed with `error`: its outcome and its detail text.
+    fn refused(error: &crate::ContainedTaskError) -> Self {
+        Self::Refused {
+            outcome: error.outcome(),
+            detail: error.detail().map(str::to_owned),
+        }
+    }
 }
 
 /// An outcome in its full interface form: the replay is read by the person or the CI job that
@@ -913,23 +976,7 @@ where
     I: Iterator<Item = Result<Frame, E>>,
 {
     let missing = task.refuse_missing_variable(&parameters).err();
-    let mut runtime = ReplayRuntime {
-        tables,
-        task,
-        frames,
-        facts,
-        frames_read: 0,
-        entry: None,
-        recognition: Vec::new(),
-        steps: Vec::new(),
-        pending_action: None,
-        selection_now_unix_ms: None,
-        reading_frames: VecDeque::new(),
-        readings: Vec::new(),
-        fields: None,
-        draw,
-        parameters,
-    };
+    let mut runtime = ReplayRuntime::new(task, frames, facts, draw, tables, parameters);
     let run = match missing {
         Some(error) => Err(ContainedTaskRunError::Task(error)),
         None => task.run(&mut runtime),
@@ -940,19 +987,16 @@ where
             executed_steps: outcome.executed_steps,
             scheduling_outcome_key: outcome.selected_scheduling_outcome,
         },
-        Err(ContainedTaskRunError::Task(error)) => OfflineReplayEnd::Refused {
-            outcome: error.outcome(),
-        },
+        Err(ContainedTaskRunError::Task(error)) => OfflineReplayEnd::refused(&error),
         Err(
             ContainedTaskRunError::Boundary(boundary)
             | ContainedTaskRunError::NonfatalOperation(boundary),
         ) => match boundary {
             ReplayBoundary::FramesExhausted => OfflineReplayEnd::Refused {
                 outcome: Outcome::new(FIXTURE_EXHAUSTED_CODE),
+                detail: None,
             },
-            ReplayBoundary::Step(error) => OfflineReplayEnd::Refused {
-                outcome: error.outcome(),
-            },
+            ReplayBoundary::Step(error) => OfflineReplayEnd::refused(&error),
             ReplayBoundary::Frames(error) => return Err(OfflineReplayError::Frames(error)),
             ReplayBoundary::Invariant(code) => {
                 return Err(OfflineReplayError::Invariant(OfflineSimulationError::new(
@@ -1013,6 +1057,39 @@ struct ReplayRuntime<'t, I> {
     /// #411 B15 R5 and #463 V2: the declared defaults, each value the replay is given replacing
     /// its default).
     parameters: RunParameters,
+    /// REPLAY-BIND: the frames the run captured, each bound to its offline identity.
+    bound: OfflineFrames,
+}
+
+impl<'t, I> ReplayRuntime<'t, I> {
+    /// The replay of `task` over `frames`, before its first capture.
+    fn new(
+        task: &'t PreparedContainedTask,
+        frames: I,
+        facts: OfflineReplayFacts,
+        draw: OfflineDraw,
+        tables: RunTables,
+        parameters: RunParameters,
+    ) -> Self {
+        Self {
+            tables,
+            task,
+            frames,
+            facts,
+            frames_read: 0,
+            entry: None,
+            recognition: Vec::new(),
+            steps: Vec::new(),
+            pending_action: None,
+            selection_now_unix_ms: None,
+            reading_frames: VecDeque::new(),
+            readings: Vec::new(),
+            fields: None,
+            draw,
+            parameters,
+            bound: OfflineFrames::default(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -1056,7 +1133,17 @@ where
             .ok_or(ReplayBoundary::FramesExhausted)?
             .map_err(ReplayBoundary::Frames)?;
         self.frames_read += 1;
-        Ok(frame.into())
+        // REPLAY-BIND: the `frames_read`-th offline identity, the frame's position in the
+        // sequence.
+        self.bound.bind(frame).map_err(ReplayBoundary::Invariant)
+    }
+
+    /// REPLAY-BIND: the frames this run captured, and no other.
+    fn committed_input_frame(
+        &mut self,
+        reference: InputFrameReference,
+    ) -> Result<Option<InputFrameContext>, Self::Error> {
+        Ok(self.bound.committed(reference))
     }
 
     /// A saved sequence holds every sample the recording took, so a multi-frame consensus takes
@@ -1476,6 +1563,115 @@ mod tests {
         let no_op = simulate_contained_task(&prepare(&recognize_only), vec![home_frame(true)])
             .expect("no-op simulation");
         assert!(matches!(no_op.decision, OfflineDecision::NoOp { .. }));
+    }
+
+    // REPLAY-BIND test 5 (`contracts/selection-graph.md`, "Offline"): each offline adapter, the
+    // dry run's and the whole replay's, binds every frame it captures to the next offline frame
+    // identity, and answers a frame as committed only for a reference of its own capture: never
+    // for an identity a Runtime's issuer minted, an offline identity it has not captured yet, or
+    // its own identity at another size.
+    #[test]
+    fn replay_bind_an_offline_run_answers_only_the_frames_it_captured() {
+        let task = prepare(&package(PackageOptions::default()));
+        let mut dry_run = OfflineRuntime::new(
+            vec![home_frame(true), home_frame(true)],
+            None,
+            false,
+            task.default_run_values(),
+            OfflineDraw::default(),
+        );
+        answers_only_its_own("the dry run", &mut dry_run);
+        let mut replay = ReplayRuntime::new(
+            &task,
+            vec![home_frame(true), home_frame(true)]
+                .into_iter()
+                .map(Ok::<_, std::convert::Infallible>),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+            OfflineDraw::default(),
+            RunTables::default(),
+            task.default_run_values(),
+        );
+        answers_only_its_own("the replay", &mut replay);
+    }
+
+    // The two captures of `runtime`, an offline adapter over two 2 x 1 frames, and what it answers
+    // as committed after each.
+    fn answers_only_its_own<R: ContainedTaskRuntime>(adapter: &str, runtime: &mut R) {
+        let mut offline = OfflineFrameIssuer::default();
+        let first_id = offline.mint_frame_id().expect("the first offline identity");
+        let second_id = offline
+            .mint_frame_id()
+            .expect("the second offline identity");
+        let runtime_ids = actingcommand_contract::IdentifierIssuer::new().expect("an issuer");
+        let first = captured(adapter, runtime);
+        assert_eq!(
+            first,
+            InputFrameReference {
+                frame_id: first_id,
+                width: 2,
+                height: 1
+            },
+            "{adapter}"
+        );
+        assert_eq!(committed(adapter, runtime, first), Some(first), "{adapter}");
+        let others = [
+            InputFrameReference {
+                frame_id: *runtime_ids
+                    .mint_frame_id()
+                    .expect("a Runtime's frame id")
+                    .transport(),
+                ..first
+            },
+            InputFrameReference {
+                frame_id: second_id,
+                ..first
+            },
+            InputFrameReference { width: 4, ..first },
+        ];
+        for other in others {
+            assert_eq!(
+                committed(adapter, runtime, other),
+                None,
+                "{adapter}: {other:?}"
+            );
+        }
+        let second = captured(adapter, runtime);
+        assert_eq!(
+            second,
+            InputFrameReference {
+                frame_id: second_id,
+                ..first
+            },
+            "{adapter}"
+        );
+        assert_eq!(
+            committed(adapter, runtime, second),
+            Some(second),
+            "{adapter}"
+        );
+        assert_eq!(committed(adapter, runtime, first), Some(first), "{adapter}");
+    }
+
+    // The input reference of `runtime`'s next capture.
+    fn captured<R: ContainedTaskRuntime>(adapter: &str, runtime: &mut R) -> InputFrameReference {
+        let Ok(observed) = runtime.capture() else {
+            panic!("{adapter}: a capture");
+        };
+        observed
+            .input_reference
+            .unwrap_or_else(|| panic!("{adapter}: a capture without its input reference"))
+    }
+
+    // The reference of the committed context `runtime` answers for `reference`, if any.
+    fn committed<R: ContainedTaskRuntime>(
+        adapter: &str,
+        runtime: &mut R,
+        reference: InputFrameReference,
+    ) -> Option<InputFrameReference> {
+        let Ok(context) = runtime.committed_input_frame(reference) else {
+            panic!("{adapter}: the committed frame of {reference:?}");
+        };
+        context.map(|context| context.reference())
     }
 
     #[test]
