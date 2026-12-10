@@ -1125,9 +1125,10 @@ fn sel2l_rows_the_generated_package_is_admitted_at_package_20_and_refused_below(
     // first that declares `on_empty`, Workflow #479 APP-SYS and PERSON to [3, 41], a server's
     // application per device system and an interrupt page's result `person_required`, the drag
     // within a sought page and OCR-BAND to [3, 42], a seek's `within_page` and a band of one line
-    // of a shared read's lines, and LINEAR-IDENTITY to [3, 43], a select step's own
-    // `expect_identity` in a step plan; [20, 20] stays within it.
-    assert_eq!(own, [3, 43]);
+    // of a shared read's lines, LINEAR-IDENTITY to [3, 43], a select step's own
+    // `expect_identity` in a step plan, and MAINT-HOLD to [3, 44], an interrupt page's result
+    // `maintenance`; [20, 20] stays within it.
+    assert_eq!(own, [3, 44]);
     assert!(package_edge_holds(own, [20, 20]));
     assert!(!package_edge_holds([3, 19], [20, 20]));
 }

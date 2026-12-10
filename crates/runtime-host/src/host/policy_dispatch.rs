@@ -2324,6 +2324,9 @@ impl HostShared {
         // stage as this cycle starts, read under the performance lock alone, before the policy
         // lock.
         let rerun_settings = self.rerun_gate_settings()?;
+        // MAINT-HOLD: `scheduling.unavailable_probe` in effect as this cycle starts, whose
+        // intervals the maintenance deferral reads.
+        let maintenance_probe = self.unavailable_probe_config()?;
         let rerun_stages = remedy_aliases
             .iter()
             .map(|alias| Ok(((*alias).to_owned(), self.effective_pacing_stage(alias)?)))
@@ -2420,6 +2423,7 @@ impl HostShared {
                     idle_sleepers: &idle_sleepers,
                     entry_blocked: &entry_blocked,
                     failure_paced: &failure_paced,
+                    maintenance_probe,
                 },
             )?;
             let returned = crate::policy_host::lap_instant();

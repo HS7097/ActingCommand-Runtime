@@ -314,6 +314,13 @@ fn closure_gate(reason: &Outcome) -> Option<(Code, GateClass)> {
             GateClass::QueueWait,
         ));
     }
+    // MAINT-HOLD: so is an instance a maintenance page defers, with the deferral's end its wake.
+    if reason.is(crate::codes::MaintenanceCode::Pending) {
+        return Some((
+            crate::codes::MaintenanceCode::Pending.code(),
+            GateClass::QueueWait,
+        ));
+    }
     let code = HostCode::ALL
         .iter()
         .copied()

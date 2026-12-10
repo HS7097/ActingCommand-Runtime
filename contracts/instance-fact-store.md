@@ -1102,6 +1102,7 @@ bound (`crates/runtime-host/src/fact_store.rs`), contract constants, not setting
 | run-duration samples | `health.run_duration` | 1 (one record of at most 256 package rows; "Run duration facts" below) | SCH-M ED-2 |
 | application update | `health.application.update_required` | 1 ("Application update facts" below; seeded at the start) | UPD-1 (0.12.30) |
 | person required | `health.application.person_required` | ≤ 1 ("Person required facts" below; not seeded) | #479 PERSON (0.12.116) |
+| maintenance | `health.application.maintenance` | 1 ("Maintenance facts" below; seeded at the start) | MAINT-HOLD (0.12.153) |
 | instruction lines (reserved) | `session.instructions` | ≤ 1 | GOAL-1 |
 | display facts | `display.frame_extent`, `.rotation`, `.orientation`, `.aspect` | 4 for an instance bound to a device ("Display facts" above); 0 otherwise | DA-A (#392) |
 | selector identities (#308 SEL-L2) | — | 0: the business identity domain is package data, not a fact | — |
@@ -1575,6 +1576,33 @@ resumed the instance since.
   stop leave it as it is; an ordinary evaluation fact, read by the person's wait
   ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"). `ac_facts` shows the
   record (the page, its observation, its source) and `ac_schedule` the held candidates' `why`.
+
+## Maintenance facts (MAINT-HOLD, since 0.12.153)
+
+How many runs in a row met a page that `interrupts.json` declares with `result: "maintenance"`
+([package-reference.md](package-reference.md)) on the instance, and when the latest met it.
+
+| Key | Value | Scope |
+| --- | --- | --- |
+| `health.application.maintenance` | `integer`: the count, 0 for none | `instance` only |
+
+- **Writers.** Only the Runtime writes the key (purpose `Maintenance`, origin and actor `runtime`,
+  `source_detector` `runtime.maintenance`, confidence 1000, no expiry, no `invalidate_on`;
+  observed at max(now on the Runtime clock, the previous record's observation + 1)): one higher,
+  before the terminal of any run such a page ended (`maintenance:run:<run_id>`), so each such run
+  appends a record and the record's observation is when the latest met the page; 0, before the
+  successful terminal of a run of the instance that the host did not start itself and that is no
+  run of its own startup package, while the count is above 0 (`maintenance:run:<run_id>`); 0 at the
+  start for a configured instance with no record (`maintenance:seed`, observed at 1, as UPD-1's
+  seed). The active record is read and the new one written in one hold of the fact write gate. A
+  refusal of the store fails the run (Fail Loud).
+- **Reserved key.** A client's publication of the key is refused before the fact write gate,
+  `maintenance_key_reserved` (`fact_key`), with nothing appended. The composer refuses a timeline
+  event whose `invalidates_fact_prefixes` covers the key, as it refuses one that covers UPD-1's.
+- **Lifetime and projection.** Never expires; a restart, a takeover and an emulator stop leave it
+  as it is. An ordinary evaluation fact: the maintenance deferral reads its count and observation
+  at each evaluation ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"),
+  and keeps nothing else. `ac_facts` shows the record and `ac_schedule` the held candidates' `why`.
 
 ## Run parameters (`session.dispatch.`, never stored)
 

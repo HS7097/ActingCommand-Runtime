@@ -306,6 +306,26 @@ waiting instance's emulator ([emulator-control.md](emulator-control.md), "Relief
 gate"), which then stays stopped until a person's word. The look ahead behind a hold does not read
 it. For the clock-slot records it is a waiting gate;
 
+**The maintenance deferral** (MAINT-HOLD, since 0.12.153; after the person's wait, before 4a):
+runs on the instance met a maintenance page lately (`maintenance_pending`, values `instance_id`,
+`fact_key`, `count`, `observed_at_unix_ms` and `next_eligible_unix_ms`): its
+`health.application.maintenance` holds a count *n* above 0 in the evaluation's facts
+([instance-fact-store.md](instance-fact-store.md), "Maintenance facts") and the evaluation's time is
+before its observation plus `scheduling.unavailable_probe`'s interval for *n* (the AVAIL-1
+intervals, [runtime-config.md](runtime-config.md)). Every candidate of the instance waits until
+that time, its wake: a store update task, an owed rerun, an immediate rerun, a remedy request and a
+chain's successor included (the evaluator's `InstanceHolds` too, which replaces 4a's and 4b's hold
+of the instance; such a candidate's reason names the time, its decision none); the fact refresh's
+deferral names the code as its `gate_code`. The time is computed from the fact at each
+evaluation, so a restart keeps it and a changed interval takes effect at once; nothing else ends
+it, and nothing acts when it ends: the next candidate dispatched starts the game cold (the
+instance's application was stopped at the page) and is the try. Other instances, the other members
+of its device among them, are not held. The look ahead behind a hold lets a candidate through at
+that time; the idle plan counts a decision it holds due at that time, as one a blackout or a
+closed activity window holds back, so the idle check may act meanwhile and a wake comes at that
+time less the action's lead. For the clock-slot records it is a waiting gate; it is no held
+record's code (it ends by itself);
+
 **4a.** the instance waits for its game's client update (`application_update_pending`, values
 `instance_id` and `fact_key`; UPD-1, since 0.12.30, design `rd-1029/design-upd1.md` §4): its
 `health.application.update_required` is `true` (confidence above zero) in the evaluation's facts

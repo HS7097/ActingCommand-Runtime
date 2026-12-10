@@ -252,6 +252,8 @@ mod material_read;
 mod memory_status;
 mod monitor_control;
 mod nemu_input;
+// MAINT-HOLD: the host's writes of `health.application.maintenance` and the application's stop.
+mod maintenance_hold;
 // Workflow #373 NAV-5: the entry gate's full-match routing.
 mod navigation;
 mod observation;
@@ -3056,6 +3058,9 @@ impl RuntimeHost {
             // UPD-1 (design §3.3): `health.application.update_required` false for each configured
             // instance without a record.
             shared.seed_application_update_facts()?;
+            // MAINT-HOLD: `health.application.maintenance` 0 for each configured instance without
+            // a record; a count a run left is kept.
+            shared.seed_maintenance_facts()?;
             // #479 PERSON fix round 1: the instances that wait for a person, as the store holds
             // their fact, before any gate reads them (nothing is seeded: a restart keeps the wait).
             shared.load_person_waits()?;
@@ -7178,6 +7183,41 @@ impl RuntimeHost {
             )?
             .map(|(record, _, _)| record.source_snapshot_id);
         Ok((wait, source))
+    }
+
+    /// MAINT-HOLD, test only: the instance `alias`'s `health.application.maintenance` one higher,
+    /// observed now on the Runtime clock, from `source`, as the end of a run that met a
+    /// maintenance page writes it. Each write is to come from a source of its own, as two runs'
+    /// writes do.
+    #[cfg(test)]
+    pub(crate) fn record_maintenance_for_test(
+        &self,
+        alias: &str,
+        source: &str,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(HostLocation::SeedPolicyInstanceFacts)?
+            .record_maintenance(alias, source.to_owned())
+    }
+
+    /// MAINT-HOLD, test only: the count the instance `alias`'s `health.application.maintenance`
+    /// holds now (0 without a record), its record's observation and its `source_snapshot_id`
+    /// (`None` without one).
+    #[cfg(test)]
+    pub(crate) fn maintenance_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<(u32, Option<u64>, Option<String>)> {
+        let shared = self.shared_ref(HostLocation::SeedPolicyInstanceFacts)?;
+        let (count, observed_at_unix_ms) = shared.maintenance_count(alias)?;
+        let source = shared
+            .active_fact_revision(
+                &FactScope::Instance {
+                    instance_id: alias.to_owned(),
+                },
+                crate::maintenance::MAINTENANCE_FACT_KEY,
+            )?
+            .map(|(record, _, _)| record.source_snapshot_id);
+        Ok((count, observed_at_unix_ms, source))
     }
 
     /// SCH-M ED-2, test only: a scheduled run's preparation admitted `package_id` at `path`, as

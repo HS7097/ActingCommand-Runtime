@@ -276,6 +276,9 @@ pub(super) enum FactPublicationPurpose {
     /// #479 PERSON: the Runtime's own write of one instance's
     /// `health.application.person_required`, the key's only entry.
     PersonRequired,
+    /// MAINT-HOLD: the Runtime's own write of one instance's `health.application.maintenance`,
+    /// the key's only entry.
+    Maintenance,
     /// Workflow #428 S168-4 (`contracts/resource-readings.md`, "List readings"): the Runtime's own
     /// write of one list reading's `record_list` under `inventory.list.`, the prefix's only entry.
     ListReading,
@@ -461,6 +464,10 @@ impl HostShared {
         records.push(super::application_update::application_update_seed_record(
             &instance.instance_id,
         )?);
+        // MAINT-HOLD: and its maintenance seed.
+        records.push(super::maintenance_hold::maintenance_seed_record(
+            &instance.instance_id,
+        )?);
         for record in records {
             let declared = inputs.is_some_and(|inputs| {
                 inputs.facts().facts.iter().any(|fact| {
@@ -578,6 +585,22 @@ impl HostShared {
                 )
                 .with_outcome_values(|outcome| outcome.fact_key(fact_key.as_str())));
             }
+            // MAINT-HOLD: the Runtime is the only writer of the maintenance fact; any other
+            // publication of the key is refused before the gate.
+            if purpose != FactPublicationPurpose::Maintenance
+                && let Some(record) = observation
+                    .records
+                    .iter()
+                    .find(|record| record.key == crate::maintenance::MAINTENANCE_FACT_KEY)
+            {
+                let fact_key = record.key.clone();
+                return Err(RuntimeHostError::request(
+                    crate::codes::MaintenanceCode::KeyReserved,
+                    ContractLocation::PublishFacts,
+                    RuntimeErrorCode::InvalidRequest,
+                )
+                .with_outcome_values(|outcome| outcome.fact_key(fact_key.as_str())));
+            }
             // Workflow #428 S168-4: only a list reading writes under `inventory.list.`; every
             // other publication of such a key, from every origin, is refused before the gate.
             if purpose != FactPublicationPurpose::ListReading
@@ -615,6 +638,7 @@ impl HostShared {
                 | FactPublicationPurpose::RunDuration
                 | FactPublicationPurpose::ApplicationUpdate
                 | FactPublicationPurpose::PersonRequired
+                | FactPublicationPurpose::Maintenance
                 | FactPublicationPurpose::ListReading
                 | FactPublicationPurpose::GoalRecords
                 | FactPublicationPurpose::RuntimeAvailability
@@ -773,6 +797,7 @@ impl HostShared {
             | FactPublicationPurpose::RunDuration
             | FactPublicationPurpose::ApplicationUpdate
             | FactPublicationPurpose::PersonRequired
+            | FactPublicationPurpose::Maintenance
             | FactPublicationPurpose::ListReading
             | FactPublicationPurpose::RuntimeAvailability => None,
         };

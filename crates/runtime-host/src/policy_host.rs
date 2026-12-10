@@ -763,6 +763,11 @@ pub(crate) struct PolicyEvaluationContext<'a> {
     /// entry's pairs): each pair whose scheduled runs keep failing, by alias and catalog task, as
     /// the host held them when the cycle's inputs were read; such a pair waits or is set aside.
     pub(crate) failure_paced: &'a crate::failure_pacing::FailurePacingGates,
+    /// MAINT-HOLD (`scheduling-blackout.md`, "Order of the deferrals", after the person's wait):
+    /// `scheduling.unavailable_probe` in effect as the cycle starts, whose interval for an
+    /// instance's `health.application.maintenance` count tells how long it waits from that fact's
+    /// observation.
+    pub(crate) maintenance_probe: actingcommand_runtime_config::UnavailableProbeConfig,
 }
 
 /// Workflow #469 H1 (register §1.397; the design's place 3): who withdrew an application's
@@ -2515,7 +2520,10 @@ fn failures_through(
             .map(|execution| &execution.outcome),
         Some(PolicyExecutionOutcome::Failed { .. })
     );
-    let stopped = is_stopped(dispatch);
+    // MAINT-HOLD (H7 points 2 and 5): a run a maintenance page ended, settled by a condition, is
+    // no failure of its pair in a row either (a fact refresh's rest reads this count): it keeps
+    // the previous dispatch's count, as a stopped run does.
+    let stopped = is_stopped(dispatch) || settled_by_maintenance(dispatch);
     if !failed && !stopped {
         return 0;
     }
@@ -2535,6 +2543,21 @@ fn failures_through(
     } else {
         previous.saturating_add(1)
     }
+}
+
+/// MAINT-HOLD (H7): whether `dispatch`'s execution record is a failure a maintenance page ended
+/// that its settlement settled by a condition (`crate::policy_control::maintenance_end`), read
+/// from the record alone.
+fn settled_by_maintenance(dispatch: &SeenDispatch) -> bool {
+    matches!(
+        dispatch
+            .execution
+            .as_ref()
+            .map(|execution| &execution.outcome),
+        Some(PolicyExecutionOutcome::Failed { failure })
+            if failure.condition.is_some()
+                && crate::policy_control::maintenance_end(&failure.outcome)
+    )
 }
 
 /// Workflow #429 R-6b (register §1.314 R6B-3): whether `dispatch`'s execution record is the
@@ -4790,6 +4813,7 @@ impl PolicyHost {
             idle_sleepers,
             entry_blocked,
             failure_paced,
+            maintenance_probe,
         } = context;
         let directive = self.cadence.observe(trigger, time.unix_ms)?;
         if directive.kind == PolicyRecomputeKind::Deferred {
@@ -4814,6 +4838,11 @@ impl PolicyHost {
         // #479 PERSON (the person's wait, before position 4a): the instances whose
         // `health.application.person_required` names a page in this evaluation's facts.
         let person_pending = crate::person_required::pending_instances(facts);
+        // MAINT-HOLD (after the person's wait, before position 4a): the instances whose
+        // `health.application.maintenance` count defers them at this evaluation's time, each with
+        // the time its deferral ends.
+        let maintenance_pending =
+            crate::maintenance::pending_instances(facts, time.unix_ms, &maintenance_probe);
         // Workflow #411 B15 R4 (model-b15 §9.1): the remedy table of the active catalog, built at
         // the first evaluation under it, and again at most once per interval while a round is
         // open or a stop is recorded; UPD-1: or while an instance waits for its client update,
@@ -4957,6 +4986,10 @@ impl PolicyHost {
             &update_pending,
             &store_tasks,
         );
+        // MAINT-HOLD: every candidate of an instance a maintenance page defers the round settles
+        // before it asks the closure waits with that reason as well, a store update task's too; it
+        // replaces the holds of positions 4a and 4b above, and the person's wait below replaces it.
+        crate::maintenance::hold(&mut instance_holds, &maintenance_pending);
         // #479 PERSON: every candidate of an instance that waits for a person the round settles
         // before it asks the closure waits with that reason as well, a store update task's too;
         // it replaces the holds of positions 4a and 4b above.
@@ -5053,6 +5086,10 @@ impl PolicyHost {
                 return Ok(Some(deferred_wake(
                     &BlackoutGate::Active(covering.clone()).eligibility(&intent.instance_id, false),
                 )));
+            }
+            // MAINT-HOLD (after the person's wait): let through at the deferral's end.
+            if let Some(held) = maintenance_pending.get(&intent.instance_id) {
+                return Ok(Some(Some(held.until_unix_ms)));
             }
             // Position 4a.
             if update_pending.contains(&intent.instance_id)
@@ -5259,6 +5296,18 @@ impl PolicyHost {
                     return Ok(crate::person_required::deferral(
                         &intent.instance_id,
                         wait,
+                        refresh,
+                    ));
+                }
+                // MAINT-HOLD (`scheduling-blackout.md`, "Order of the deferrals", after the
+                // person's wait, before position 4a): a run on the instance met a maintenance page
+                // lately; every candidate (a store update package's task, an owed rerun, an
+                // immediate rerun, a remedy request, the fact refresh) waits until the deferral's
+                // end, its wake.
+                if let Some(held) = maintenance_pending.get(&intent.instance_id) {
+                    return Ok(crate::maintenance::deferral(
+                        &intent.instance_id,
+                        held,
                         refresh,
                     ));
                 }
@@ -7763,6 +7812,52 @@ impl PolicyHost {
             .entry_condition(&catalog.compiled, &intent, admission, input)
     }
 
+    /// MAINT-HOLD (H7): the condition the first settlement of `decision_id`'s run settles by when
+    /// a maintenance page ended it (`PolicyControlState::maintenance_condition`; `main_started`:
+    /// the run's main package started). A dispatch that is unknown, not admitted or already has its
+    /// record settles by nothing here, as [`Self::decide_condition`].
+    pub(crate) fn maintenance_condition(
+        &self,
+        decision_id: &str,
+        input: &PolicyExecutionInput,
+        rule: &ConditionRule,
+        main_started: bool,
+    ) -> RuntimeHostResult<Option<PolicyConditionSettlement>> {
+        // Any other run reads nothing more here.
+        if !matches!(
+            input,
+            PolicyExecutionInput::Failed { outcome, .. }
+                if crate::policy_control::maintenance_end(outcome)
+        ) {
+            return Ok(None);
+        }
+        let Some(dispatch) = self.seen_dispatches.get(decision_id) else {
+            return Ok(None);
+        };
+        let (None, DispatchLifecycle::Admitted, Some(admission)) = (
+            &dispatch.execution,
+            dispatch.lifecycle,
+            dispatch.admission.as_ref(),
+        ) else {
+            return Ok(None);
+        };
+        let catalog = self.store.load_generation(&dispatch.data.catalog_hash)?;
+        let intent = control_intent(
+            &dispatch.data,
+            dispatch.expected_duration_ms,
+            &catalog.compiled,
+            admission,
+        )?;
+        self.control.maintenance_condition(
+            &catalog.compiled,
+            &intent,
+            admission,
+            input,
+            rule,
+            main_started,
+        )
+    }
+
     /// Workflow #490 ENTRY-A: the end of the activity window `decision_id`'s admission was
     /// committed in (`PolicyControlState::admission_window_end`, the end a condition of its run
     /// expires at), the window of its pair's count of failures at the entry (fix round 4, rulings 2
@@ -9741,8 +9836,8 @@ fn fold_settlements_by<'a>(
                     .and_then(|run| run.failures)
                     .unwrap_or(0);
                 // UNSET-2 (register §1.296, ruling L2): a late settlement is not a failure of
-                // its pair (`failures_through`).
-                if dispatch.settled_late {
+                // its pair (`failures_through`); MAINT-HOLD: nor a run a maintenance page ended.
+                if dispatch.settled_late || settled_by_maintenance(dispatch) {
                     previous
                 } else {
                     previous.saturating_add(1)

@@ -56,7 +56,7 @@
 use super::contained_task::{EntryRecoveryRuntime, PackageIdentity, RuntimeContainedTask};
 use super::navigation::{RunNavigation, run_navigation};
 use super::*;
-use crate::codes::{ApplicationUpdateCode, PersonRequiredCode};
+use crate::codes::{ApplicationUpdateCode, MaintenanceCode, PersonRequiredCode};
 use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome, StateProblem};
 use actingcommand_contract::{
     InterruptLimitCause, InterruptResult, MAX_INTERRUPT_HANDLINGS_PER_RUN, NavigationProblem,
@@ -1923,6 +1923,10 @@ impl RuntimeContainedTask<'_> {
                     Some(InterruptResult::PersonRequired) => {
                         return Err(self.end_by_person_required(&entry.page, Some(handler_failure)));
                     }
+                    // MAINT-HOLD: so does a page of a game closed for maintenance.
+                    Some(InterruptResult::Maintenance) => {
+                        return Err(self.end_by_maintenance(&entry.page, Some(handler_failure)));
+                    }
                     Some(InterruptResult::EnvironmentReset) | None => {}
                 }
             }
@@ -1987,6 +1991,9 @@ impl RuntimeContainedTask<'_> {
             }
             Some(InterruptResult::PersonRequired) => {
                 return self.end_by_person_required(&entry.page, None);
+            }
+            Some(InterruptResult::Maintenance) => {
+                return self.end_by_maintenance(&entry.page, None);
             }
             Some(InterruptResult::EnvironmentReset) => HostCode::ContainedTaskEnvironmentReset,
             None => HostCode::ContainedTaskInterruptEscalated,
@@ -2072,6 +2079,62 @@ impl RuntimeContainedTask<'_> {
                 let outcome = outcome.page_id(page);
                 match handler_failure {
                     Some(failure) => outcome.joined(CauseRelation::Related, failure),
+                    None => outcome,
+                }
+            }),
+        )
+    }
+
+    /// MAINT-HOLD (beside #479 PERSON's [`Self::end_by_person_required`]): the failure that ends
+    /// the run a page of a game closed for maintenance (`page`) ended. First the instance's
+    /// `health.application.maintenance` one higher (H3), then the instance's application stopped
+    /// on the run's own key (H4), then `contained_task_maintenance` with `page_id` (warning, ladder
+    /// class `planned_stop`; H2). `handler_failure`, the page's handler's own failure short of
+    /// fatal, and the stop's own failure short of fatal ride along as `related` links: a stop that
+    /// failed changes nothing of the run's end, the next run that meets the page stops it again. A
+    /// refusal of the store fails the run with the refusal (Fail Loud); a fatal failure of the write
+    /// or of the stop poisons it.
+    fn end_by_maintenance(
+        &self,
+        page: &str,
+        handler_failure: Option<Outcome>,
+    ) -> ContainedTaskRunError<RequestFailure> {
+        if let Err(error) = self.host.record_maintenance(
+            self.instance_alias,
+            super::maintenance_hold::maintenance_run_snapshot(self.run_id.transport()),
+        ) {
+            return if error.is_fatal() {
+                ContainedTaskRunError::Boundary(RequestFailure::poison_without_terminal(error))
+            } else {
+                interrupt_failure(error)
+            };
+        }
+        let stop_failure = match self.host.stop_application_at_maintenance(
+            self.token,
+            self.connection_id,
+            self.instance_alias,
+        ) {
+            Ok(stop_failure) => stop_failure,
+            Err(error) => {
+                return ContainedTaskRunError::Boundary(RequestFailure::poison_without_terminal(
+                    error.into_fatal(),
+                ));
+            }
+        };
+        interrupt_failure(
+            RuntimeHostError::request(
+                MaintenanceCode::RunEnded,
+                HostLocation::InterruptHandle,
+                RuntimeErrorCode::BackendOperationFailed,
+            )
+            .with_outcome_values(|outcome| {
+                let outcome = outcome.page_id(page);
+                let outcome = match handler_failure {
+                    Some(failure) => outcome.joined(CauseRelation::Related, failure),
+                    None => outcome,
+                };
+                match stop_failure {
+                    Some(failure) => outcome.joined(CauseRelation::Related, failure.outcome()),
                     None => outcome,
                 }
             }),

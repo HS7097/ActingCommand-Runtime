@@ -813,6 +813,10 @@ mod gate_503_upd_start;
 // instance and the other members of its device wait, a restart keeps the wait, the ladder stops at
 // the page, and only a person's resume ends it.
 mod gate_479_person;
+// MAINT-HOLD (0.12.153): a maintenance page ends its run with its own code, counts the instance's
+// fact one higher and stops its application; the instance waits for the count's interval, a try
+// costs its task nothing, and a run of its tasks that succeeds sets the count back to 0.
+mod gate_maint_hold;
 // Workflow #403: an unconfirmed close of one instance's resources fences only that instance.
 mod gate_403;
 // #411 A38: a fence that waits for a person re-checks itself; an emulator control command that

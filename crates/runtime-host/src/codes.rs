@@ -3987,6 +3987,38 @@ actingcommand_contract::outcome_codes! {
 }
 // ---- #479 PERSON: end ----
 
+// ---- MAINT-HOLD (beside UPD-1 and #479 PERSON; contracts/package-reference.md, `interrupts.json`
+// `result`): begin
+actingcommand_contract::outcome_codes! {
+    /// The host's codes of a game closed for maintenance (MAINT-HOLD): the named end of a run, the
+    /// reserved instance fact and the deferral it gives. No existing code fits: UPD-1's codes name
+    /// the client update and its store update package, #479 PERSON's a wait only a person ends,
+    /// and this deferral ends by itself at a time of its own.
+    pub(crate) enum MaintenanceCode {
+        /// Warning. A shared interrupt page whose `interrupts.json` entry declares `result`
+        /// `maintenance` ended the run (`then: end_run`), after its handler where it names one or at
+        /// once where it names none: the game is closed for maintenance. The instance fact
+        /// `health.application.maintenance` is one higher and the instance's application is
+        /// stopped before the run's terminal. A scheduled run ends by a condition (the default
+        /// `scheduling.rerun.condition_codes`) that no `max_per_occurrence` counts; no ladder by
+        /// default, and a ladder rung's run that ends with it stops the ladder. Keys `page_id`. Of
+        /// the ladder class `planned_stop`: the data declares the page and the run stops on
+        /// purpose.
+        RunEnded => "contained_task_maintenance": warning / planned_stop,
+        /// Info. The candidate's instance met a maintenance page lately
+        /// (`health.application.maintenance` above 0): every task of the instance waits until the
+        /// fact's observation plus the `scheduling.unavailable_probe` interval for its count, the
+        /// candidate's wake. Keys `instance_id` (the instance alias), `fact_key`, `count`,
+        /// `observed_at_unix_ms` and `next_eligible_unix_ms`.
+        Pending => "maintenance_pending": info / none,
+        /// Error. A client published `health.application.maintenance`, which only the Runtime
+        /// writes; the publication is refused before the fact write gate and nothing is appended.
+        /// Keys `fact_key`.
+        KeyReserved => "maintenance_key_reserved": error / none,
+    }
+}
+// ---- MAINT-HOLD: end ----
+
 // ---- #428 SCHED-C1d (register §1.299 SC1-11): begin ----
 actingcommand_contract::outcome_codes! {
     /// The host's code of the capped episodes kept across a start (SCHED-C1d): the one warning a

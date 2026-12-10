@@ -559,7 +559,7 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | Key | Type | Default (`actingd.defaults.json`) |
 |---|---|---|
 | `scheduling.recognition.sample_timeout_retries` | integer `0..=4294967295` | `2` |
-| `scheduling.rerun.condition_codes` | list of codes the catalog lists and has not retired | the model's eight codes and, since 0.12.28 (Alice's decision 92, 2026-10-29), `contained_task_paused`, and since 0.12.30 (UPD-1, a changed default), `contained_task_application_update_required`, and since 0.12.116 (#479 PERSON, a changed default), `contained_task_person_required` ([policy-suspension.md](policy-suspension.md), "Which runs") |
+| `scheduling.rerun.condition_codes` | list of codes the catalog lists and has not retired | the model's eight codes and, since 0.12.28 (Alice's decision 92, 2026-10-29), `contained_task_paused`, and since 0.12.30 (UPD-1, a changed default), `contained_task_application_update_required`, and since 0.12.116 (#479 PERSON, a changed default), `contained_task_person_required`, and since 0.12.153 (MAINT-HOLD, a changed default), `contained_task_maintenance` ([policy-suspension.md](policy-suspension.md), "Which runs") |
 | `scheduling.rerun.max_per_occurrence` | integer `0..=4294967295` | `2` |
 | `scheduling.rerun.resume_stage` | `s0`…`s4` (vocabulary `pacing_stage`) | `s2` |
 | `scheduling.rerun.resume_settle_ms` | milliseconds | `60000` |
@@ -625,7 +625,11 @@ pair that keeps failing at its entry (Workflow #490 ENTRY-A, [policy-suspension.
 whose scheduled runs keep failing otherwise: after its n-th failure in a row, n of 2 or more, it is
 not dispatched on its instance before the interval for n − 1 has passed since that failure's
 settlement ([policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing"), read
-at that settlement; no key is added for either.
+at that settlement; no key is added for either. Since 0.12.153 (MAINT-HOLD) they also time the
+maintenance deferral: an instance whose `health.application.maintenance` holds *n* waits the
+interval for *n* from that fact's observation, read at each evaluation
+([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"); `attention_after_ms`
+tells no one of it. No key is added.
 
 The section is checked whole at start, in `check-config` and after every instruction: a code
 list entry the catalog does not list is `config_value_invalid` with `code_unknown`, a retired

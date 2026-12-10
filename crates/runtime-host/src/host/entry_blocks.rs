@@ -1169,7 +1169,13 @@ impl HostShared {
             }
         };
         let succeeded = matches!(data.outcome, PolicyExecutionOutcome::Succeeded { .. });
-        let let_in = succeeded || entry == Some(EntrySettlement::TargetStarted { entered: true });
+        // MAINT-HOLD (H7 point 4): a run a maintenance page ended, settled by a condition, tells
+        // the pairs nothing: it lets no run in and keeps its pair's count as it was.
+        let maintenance = failure.is_some_and(|failure| {
+            failure.condition.is_some() && crate::policy_control::maintenance_end(&failure.outcome)
+        });
+        let let_in = !maintenance
+            && (succeeded || entry == Some(EntrySettlement::TargetStarted { entered: true }));
         let at_entry = match entry {
             Some(EntrySettlement::AtEntry { marks, window_end }) => Some((marks, window_end)),
             Some(EntrySettlement::TargetStarted { .. }) | None => None,
@@ -1281,7 +1287,9 @@ impl HostShared {
                             set_aside
                         }
                         None => {
-                            blocks.pairs.remove(&key);
+                            if !maintenance {
+                                blocks.pairs.remove(&key);
+                            }
                             None
                         }
                     }

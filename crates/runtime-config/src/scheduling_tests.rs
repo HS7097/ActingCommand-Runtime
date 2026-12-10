@@ -31,8 +31,9 @@ const DEVICE: DeviceBounds = DeviceBounds {
 // SCHED §9 `scheduling.rerun.condition_codes`: the eight codes that end a run by a condition, and
 // since 0.12.28 the operator pause's `contained_task_paused` (Alice's decision 92, 2026-10-29), and
 // since 0.12.30 UPD-1's `contained_task_application_update_required` (design-upd1 §2.2 item 4), and
-// since 0.12.116 #479 PERSON's `contained_task_person_required`.
-const CONDITION_CODES: [&str; 11] = [
+// since 0.12.116 #479 PERSON's `contained_task_person_required`, and since 0.12.153 MAINT-HOLD's
+// `contained_task_maintenance`.
+const CONDITION_CODES: [&str; 12] = [
     "recognition_sample_budget_insufficient",
     "candidate_sample_budget_insufficient",
     "recognition_sample_deadline_exceeded",
@@ -44,6 +45,7 @@ const CONDITION_CODES: [&str; 11] = [
     "contained_task_paused",
     "contained_task_application_update_required",
     "contained_task_person_required",
+    "contained_task_maintenance",
 ];
 
 fn context() -> CheckContext {
