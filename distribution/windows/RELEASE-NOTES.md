@@ -9,6 +9,21 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.154
+
+本版是 v0.12.153 之后的 2 张 PR：线性步骤计划里「这一轮没成、从头再来」#2145；离线整包回放和 dry run 不再真的等待 #2146。
+接口：`package` 升到 [3, 45]（只有任务里写了 `again` 的包要 45）；`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 22] 不变。
+新的码和词：线性任务多一个可选成员 `again`；两个新码 `contained_task_again_round_not_taken`（info）、`contained_task_again_rounds_exhausted`（warning）；`contained_task_linear_invalid` 多十二个理由词（`again_bounds`、`again_page`、`again_last`、`again_member`、`again_optional`、`again_retry`、`again_transition`、`again_loading`、`again_spend`、`again_loop`、`again_rounds`、`again_settle`）；`reader_problem` 多一个词 `linear_again`。没有新配置键，没有新账本词。
+**使用中的安装会碰到的**：
+- **还没有包写 `again` 以前，调度和运行的行为和 v0.12.153 一样。**
+- **线性包可以声明一段步骤「这一轮没成就从头再来」。** 任务里写 `"again": {"first": "<步>", "last": "<步>", "at_most": <2 到 10>, "settle_ms": <0 到 60000>}`，四个成员都要写。这一段是计划里从 `first` 到 `last` 的步；`first` 所在的那一页下面记作 P。
+  - 什么算这一轮没成：这一段里从别的页出发的步，按完以后屏幕到了 P；从 P 出发的步，按完以后没到它该到的页、屏幕还在 P。到了 `last` 该到的页，这一轮就成了，后面不再盯 P。
+  - 没成以后：诊断里记一行 `contained_task_again_round_not_taken`（第几轮、上限、哪一步之后），等 `settle_ms`，再在步超时内等 P 出现（加载页和共享的中断页照常处理），然后从 `first` 重来。没成的那一轮不确认任何资源调整。轮数对每一种运行都是 `at_most`。
+  - 每一轮都没成：这一趟以 `contained_task_again_rounds_exhausted` 结束。它不起恢复阶梯、不马上重跑、不计入会暂停任务的累计；同一对连着这样结束，再派的间隔越来越长。**例外**：`sensitive` 的任务、`escalation_threshold` 是 1 的规则、`retry_limit` 0 配 `pause` 的规则，照它们自己的规矩头一次失败就暂停，和每一个不累计的失败码一样。
+  - 只用在「回到 P 就等于这一轮什么都没发生」的路上，成功以后也会回到 P 的路用 `loop`。准入会拒：这一段里除了 `last` 还有别的步声明了资源调整；有应用步、列表读、带 `on_empty` 的挑选、可选步，或者 `last` 后面紧跟的那一步是可选步；从 P 出发的步声明了重试；从别的页出发的步带中间页、或者把 P 列成加载页；和 `loop` 同时写；`settle_ms` 不小于任务超时；算上重来超过 1000 步。带 `again` 的包不能当前置、回主页、入口恢复、启动、识别包。
+  - 给写包的人：带 `again` 的任务要把 `timeout_ms` 抬高，大约每多一轮加上「从 P 出发那一步的到达预算加 `settle_ms`」；每一轮都可能出现的共享中断页，`max_per_run` 要不小于 `at_most`；`settle_ms` 等的时候停不下来，人停和暂停在下一次取帧时生效；加 `again` 以前，拿这一段里每一步按下以后录到的帧核一遍 P 不通过——P 和段内的页分不开的包，每一趟都会以轮数用完结束，而这个码不会把任务停下。录制工具这一版还不会生成 `again`，录完以后手加这一个成员。
+- **离线整包回放和 `package dry-run` 不再真的等待。** 以前每一个等待都真睡，一趟带长等待的回放要好几分钟；现在等待立刻过去，运行自己的钟照声明的时长往前走，识别真花掉的时间照旧算进去，所以每一个期限落在和设备上一样的地方。回答里报的时间（比如 `remaining_ms`）是这个钟上的数。只回放一个挑选步的 `replay --select --scan` 不变。
+
 ## v0.12.153
 
 本版是 v0.12.152 之后的 2 张 PR：游戏在维护时把这一台的任务推后 #2143；离线整包回放和 dry run 给每张截图绑一个帧号 #2142。
