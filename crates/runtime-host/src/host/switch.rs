@@ -86,6 +86,17 @@
 //! fence, an idle stop, or a wait for a person (the instance's own, or another member's of its
 //! device). Nothing else changes: the cooldown, the settlement and the absence of a ladder are as
 //! before.
+//!
+//! FG-LOST (the coordinator's ruling of 12-11; `contracts/device-group.md`, "Never a ladder from a
+//! failed switch"): a foreground read that fails and fences nothing is recorded as itself too
+//! (`application_foreground_unknown` under the member, with adb's own text,
+//! `HostShared::switch_read_failed`), as the foreground gate records its refusal, so direction ①
+//! counts it; the shipped trigger item `foreground_lost` starts a ladder at its third such failure
+//! within its window. The switch's own `application_switch_failed`, its settlement and the
+//! cooldown are as before, and the run's end still starts no ladder. Fix round 1 (the review's
+//! M1): where a ladder brings the instance back, its series of failed switches ends too
+//! ([`HostShared::end_switch_failing`]), so the hour's word to a person is left to an instance no
+//! ladder brought back.
 
 use super::resource_fence::UnconfirmedResources;
 use super::unavailable_probe::ProbeHold;
@@ -527,7 +538,10 @@ impl HostShared {
     /// SWITCH-ALERT: ends `instance_id`'s series of failed switches, if it has one: its switch
     /// before a run succeeded ([`Self::note_switch_result`]), or a scheduled or a direct run of it
     /// succeeded (`HostShared::append_contained_task_terminal`; a run the host starts itself, a
-    /// startup package or a ladder rung's, ends none).
+    /// startup package or a ladder rung's, ends none). FG-LOST fix round 1 (the review's M1;
+    /// `recovery_ladder.rs`): or a recovery ladder of it ended `recovered`, or its emulator
+    /// restart rung, the start gate holding its Start, left the emulator stopped and handed the
+    /// instance to the idle plan (#503 MEM-3).
     pub(super) fn end_switch_failing(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
         lock(&self.switch_failing, HostLocation::SwitchApplication)?.remove(&instance_id);
         Ok(())
@@ -1133,6 +1147,13 @@ impl HostShared {
     /// `task.page` are dropped with `adb_unreachable`, and an adb child or pipe left unconfirmed
     /// fences the member, under `links` (the caller's, with the member and the key's lease). The
     /// cause is `instance_resources_fenced` then, else `application_foreground_unknown`.
+    ///
+    /// FG-LOST (the coordinator's ruling of 12-11; `contracts/device-group.md`, "Never a ladder
+    /// from a failed switch"): a read that fenced nothing is recorded as itself too, as the
+    /// foreground gate's refusal records it (its lifecycle failure, `runtime.failed`, the read's
+    /// native text on it as a foreign `caused_by`), under `links`, so direction ① counts it under
+    /// the member; no `command.rejected` is written, since no input was asked for. A fenced read
+    /// is the fence's, as before.
     fn switch_read_failed(
         &self,
         links: EventLinksDraft,
@@ -1160,6 +1181,12 @@ impl HostShared {
         )
         .with_native_detail(detail);
         unknown.lifecycle.instance_id = Some(member);
+        self.append_lifecycle_failure(
+            RuntimeLifecycleFailureStage::OperationCleanup,
+            RuntimeLifecycleFailure::Host(&unknown),
+            links,
+            None,
+        )?;
         Ok(unknown)
     }
 

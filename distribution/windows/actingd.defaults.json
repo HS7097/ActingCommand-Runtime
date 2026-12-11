@@ -20,6 +20,14 @@
         "classes": ["pack_logic_mismatch"]
       },
       {
+        "id": "foreground_lost",
+        "stages": ["stability_warnings"],
+        "codes": ["application_foreground_unknown"],
+        "count": 3,
+        "window_ms": 1800000,
+        "start_rung": 2
+      },
+      {
         "id": "stability_burst",
         "stages": ["stability_warnings"],
         "classes": ["stability_warning", "environment_fault"],

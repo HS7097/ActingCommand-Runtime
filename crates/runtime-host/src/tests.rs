@@ -800,6 +800,10 @@ mod gate_479_ios_black;
 // SWITCH-ALERT (since 0.12.147): an instance's failed switches before a run in a row tell a person
 // once they have lasted `scheduling.unavailable_probe.attention_after_ms`, once per series.
 mod gate_switch_alert;
+// FG-LOST (the coordinator's ruling of 12-11): a switch before a run whose foreground read fails
+// records the read's own `application_foreground_unknown`, which the shipped trigger item
+// `foreground_lost` counts toward a ladder from its application restart rung.
+mod gate_fg_lost;
 // STORE-FG-2 (0.12.29): a store update package's store tap goes to exactly its allowed store;
 // every other input expects the assigned application.
 mod gate_store_fg2;

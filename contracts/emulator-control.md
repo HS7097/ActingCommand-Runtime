@@ -728,8 +728,16 @@ The defaults (M387 §7.1): `navigation_exhausted` (stage `task`, code
 `contained_task_navigation_recovery_exhausted`, `start_rung` 3: a navigation recovery chain
 already returned home and restarted the application, so the climb starts at the emulator restart;
 Workflow #373 M-373 §15 ruling 1); `pack_logic` (stage `task`, class `pack_logic_mismatch`);
-`stability_burst` (stage `stability_warnings`, classes `stability_warning` and
-`environment_fault`, 3 records within 600 000 ms); `preparation_backend` (the two preparation
+`foreground_lost` (FG-LOST, the coordinator's ruling of 12-11: stage `stability_warnings`, the
+code `application_foreground_unknown` alone, 3 failures within 1 800 000 ms, `start_rung` 2: a
+guest that answers ADB no more, whose switch before every run fails at its foreground read
+([device-group.md](device-group.md), "Never a ladder from a failed switch"), climbs from the
+application restart, skipped while ADB does not answer, toward the emulator restart, which the
+instance's rungs or the start gate may leave out; it stands before `stability_burst`, so the
+foreground gate's refusal of an input with that code, and an idle `close_app` whose foreground
+read fails (it writes the same code), count here too, no more there); `stability_burst` (stage
+`stability_warnings`, classes `stability_warning` and `environment_fault`, 3 records within
+600 000 ms); `preparation_backend` (the two preparation
 stages, codes `input_backend_open_failed`, `capture_backend_open_failed`,
 `paired_backend_open_failed`, `capture_backend_operation_failed`); `task_capture_backend`
 (stage `task`, codes `capture_backend_open_failed`, `paired_backend_open_failed`,
@@ -880,7 +888,11 @@ failure started the ladder at once.
   each burst's ladder (trigger `stage: stability_warnings`, the burst's last code, no run, task
   or preparation) and queues its claim. Its return-home rung takes the recovery package the
   instance's startup package resolves, as a preparation's ladder does.
-  Windows and failures are memory only: a restart starts every window empty.
+  Windows and failures are memory only: a restart starts every window empty. A failure counted,
+  and the failure each record belongs to, are kept for the longest `window_ms` among the items:
+  1 800 000 ms with the shipped items since FG-LOST's `foreground_lost` (it was 600 000 ms; fix
+  round 1, the review's S5), so a later record of a run's or a request's failure already counted
+  does not count again for up to 30 minutes, where it could after 10 before.
 - **Resource fence (Workflow #403).** An unconfirmed close of one instance's own resources (an
   application, input or capture backend, or a session close, that could not confirm its
   processes or handles gone) fences that instance instead of ending the whole Runtime. The work

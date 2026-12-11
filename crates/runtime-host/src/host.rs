@@ -5557,6 +5557,25 @@ impl RuntimeHost {
         shared.cooldown_window_until(instance_id)
     }
 
+    /// FG-LOST fix round 1 (the review's S3): direction ①'s window of the trigger item `item` for
+    /// `instance_alias`, as the counter holds it in memory: when each failure it holds counted,
+    /// oldest first, and how many bursts of that item and instance are registered and not
+    /// admitted yet.
+    #[cfg(test)]
+    pub(crate) fn stability_window_for_test(
+        &self,
+        instance_alias: &str,
+        item: &str,
+    ) -> RuntimeHostResult<(Vec<u64>, usize)> {
+        let location = HostLocation::RecoveryStabilityAdmission;
+        let shared = self.shared_ref(location)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        Ok(lock(&shared.stability_counter, location)?.window_for_test(instance_id, item))
+    }
+
     /// Workflow #490 ENTRY-A: the next settlement of a scheduled run settles it as a run that failed
     /// at its entry (its input's failure identity must not accumulate), as the live settlement does
     /// for such a run.
