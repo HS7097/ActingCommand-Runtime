@@ -9,6 +9,24 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.155
+
+本版是 v0.12.154 之后的 2 张 PR：模拟器主程序没能搬到设定的桌面时说明原因、撞上厂商命令行时等一等 #2148；不滚动的选择在一帧上定下的成功结局，先在另一帧上确认再收工 #2149。
+接口：都不变。`package` [3, 45]、`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 22]。
+新的码和词：一个新码 `emulator_host_placement_held`（warning），值 `alias`、`desktop`、`placement_hold`、`running_images`，主程序在跑时还有 `host_desktop`；一张新词表 `host_placement_hold`（`emulator_running`、`busy_process`、`service_twice`、`host_ambiguous`、`changed_meanwhile`）；`selection_decision_mismatch` 多一种情形（见下）。没有新配置键，没有新账本事件。
+**使用中的安装会碰到的**：
+- **模拟器主程序没搬成，现在会说为什么。** 起模拟器以前，Runtime 会把模拟器的主程序搬到 `emulator_host.next_start` 指的桌面；进程表不安静（有模拟器在跑、厂商的命令行在跑、服务起了两份、主程序分不清是哪一个）时不搬。以前不搬什么都不记，现在记一条 `emulator_host_placement_held`，`placement_hold` 写明是哪一种，`running_images` 是当时列到的程序名（最多 32 个）。同一种原因在 `emulator_host.placement_spacing_ms` 之内只记一次；换了原因、搬成了、或者已经在位，记忆清掉。起动本身照走，和以前一样。
+  - **只是厂商的命令行在跑时，放置会等它。** 每 250 ms 重读一次，最多等到这次放置开始以后 `emulator_host.placement_wait_ms` 的三分之一；等到进程表安静以后，要下一拍还安静才动手。到点还在跑，就记 `busy_process`、不搬。整次放置的时限不变，所以一次起动被自己的放置按住不超过 `placement_wait_ms`；它还可能先排在别的放置或撤回后面等。有模拟器在跑时立刻不搬，不等。正在间隔里、或者厂商的更新程序在跑时也不等，照旧记 `emulator_host_placement_spaced`、`emulator_host_updater_running`。
+  - **看护一轮先把各台读完，再请求重启和识别。** 以前读到一台停着就当场请求起动、接着去读下一台，那一台的放置会撞上看护自己的读。
+  - 什么时候搬、怎么搬没有变。撤回（把主程序收回去）那一边这一版没动。
+- **不滚动的选择下「没有可选的」这类结论以前，会再看一帧。** 以前只有「选中」会在另一帧上确认；下面三种由一帧定下的成功结局当场就收工：带 `on_empty` 的选择为空、`passed_over_key` 的结束、循环的头一步为空而出循环。画面还没落稳的那一帧上有一个特征没过，就会被当成「没有候选」。现在：
+  - 没声明 consensus 的布局，先等各槽位的画面不动，最多 1000 ms，而且不占这一步留给确认帧的时间；等的这些帧只比槽位、只记抓帧，不认页。然后拿等到的那一帧重新认页、过守卫、投影，用同一份事实再决定一次。声明了 consensus 的布局不另等，走「选中」现成的确认路。
+  - 还是同一个结局：照这个结局结束。变成选中或别的结局：以这一帧为准接着走，这样的接手至多一次；接手以后的确认帧又不是同一个结局，这一步以 `selection_decision_mismatch` 失败。确认帧不在这一步的页上：`selection_page_changed`。确认帧上得出失败（有不认识的候选、选不出）就是那种失败；守卫在确认帧上不过，这一步失败。
+  - 这一步剩下的时间不够做确认时，照以前那样用第一帧结束，不会因为确认等不下而失败。准入不变。
+  - 账本：确认过的结局，这一步有两条 `task.selection_evaluated`（接手过一次的三条），都是 `not_attempted`；`selection_passed_over` 那一行每步还是一行。没确认的仍是一条。
+  - 「选中」那条路的帧数、记录、时间都没变；滚动扫描的选择没变（它每个视口本来就等停稳）。
+  - **给写包的人**：`package dry-run` 和单场景的 `resource regression` 不受影响。整包回放里以这三种结局收尾的帧序列要多给一帧，少了报 `offline_fixture_exhausted`；循环出口的确认帧在序列中间，旧序列在那里接的是下一步的帧，会报 `selection_page_changed`，补上出口那一帧就过。手写的守卫要是依赖候选在不在屏上，原来的「空」会变成守卫失败，这样的守卫改成认页面上固定的标记。
+
 ## v0.12.154
 
 本版是 v0.12.153 之后的 2 张 PR：线性步骤计划里「这一轮没成、从头再来」#2145；离线整包回放和 dry run 不再真的等待 #2146。
