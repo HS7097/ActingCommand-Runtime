@@ -9,11 +9,14 @@
 // takes that frame at once and, while the cards' slots changed by more than the frame-change
 // default since the frame before (the default of an input recheck's `still_frames`), waits one
 // capture interval (50 ms) and takes another, for 1 000 ms at most and never longer than the
-// step's time leaves beside what that frame needs (the cards' two OCR reads, 1 000 ms each). The
-// same end on that frame ends the run there, recorded twice; a card selected there is tapped after
-// its own confirmation; another page there fails `selection_page_changed`; with too little of the
-// step's time left the end stands on its one frame, recorded once. A whole replay of the package
-// reads that frame too, from its saved sequence.
+// step's time leaves beside what that frame needs (the cards' two OCR reads, 1 000 ms each; the
+// pages and the guard are colours, which need nothing). The frames of that wait are compared by
+// their slots alone: only the frame it ends on is recognized. The same end on that frame ends the
+// run there, recorded twice; a card selected there is tapped after its own confirmation; another
+// page there fails `selection_page_changed`, a failed guard there the guard's refusal; with too
+// little of the step's time left, before that frame or on it, the end stands on its one frame,
+// recorded once. A whole replay of the package reads that frame too, from its saved sequence. A
+// layout with consensus (the sampled card) takes that frame at once, with no wait.
 
 use super::*;
 use crate::{OfflineReplayEnd, OfflineReplayFacts, replay_contained_task};
@@ -33,7 +36,7 @@ fn closed() -> ScriptedFrame {
 // frame-change default.
 fn shimmering(variant: usize) -> ScriptedFrame {
     let name = |code: u8| {
-        if variant % 2 == 0 {
+        if variant.is_multiple_of(2) {
             [code, 255, 0]
         } else {
             [code, 0, 255]
@@ -199,7 +202,9 @@ fn empty_confirm_a_confirmation_frame_of_another_page_fails_selection_page_chang
 // a frame, pauses one capture interval and takes another, for as long as the wait's 1 000 ms last:
 // twenty pauses of 50 ms, the clock exactly at the bound, and the frame taken there (the
 // twenty-first after the arrival) confirms the end as usual: Completed on the list with
-// `task_not_found`, two records, nothing tapped.
+// `task_not_found`, two records, nothing tapped. Fix round 1: the twenty frames the wait passed
+// over are captured (each its `CaptureCompleted`) but never recognized; between the two records
+// the one page recognition is the confirmation frame's.
 #[test]
 fn empty_confirm_slots_that_never_hold_still_are_confirmed_on_the_frame_at_the_bound() {
     let task = base_package();
@@ -224,7 +229,33 @@ fn empty_confirm_slots_that_never_hold_still_are_confirmed_on_the_frame_at_the_b
         Duration::from_millis(1_000)
     );
     assert_eq!(device.script.captures_after(1), 22);
+    assert_eq!(captures_and_recognitions_between_records(&device), (21, 1));
     assert_no_pick_input("slots that never hold still", &device);
+}
+
+// Fix round 1: the captures and the page recognitions (`CaptureCompleted`, `RecognitionStarted`)
+// between `pick`'s first two decision records, the frames of the wait and of the confirmation.
+fn captures_and_recognitions_between_records(device: &Device) -> (usize, usize) {
+    let traces = device.traces();
+    let decided = traces
+        .iter()
+        .enumerate()
+        .filter(|(_, trace)| matches!(trace, ContainedTaskTrace::SelectionEvaluated { .. }))
+        .map(|(at, _)| at)
+        .collect::<Vec<_>>();
+    let [first, second, ..] = decided.as_slice() else {
+        panic!("two decision records: {:?}", device.kinds());
+    };
+    let between = &traces[first + 1..*second];
+    let captures = between
+        .iter()
+        .filter(|trace| matches!(trace, ContainedTaskTrace::CaptureCompleted { .. }))
+        .count();
+    let recognitions = between
+        .iter()
+        .filter(|trace| matches!(trace, ContainedTaskTrace::RecognitionStarted { .. }))
+        .count();
+    (captures, recognitions)
 }
 
 // Test of too little time: the step's record of its empty end moves the clock 4 000 ms on, so 1 000
@@ -252,6 +283,158 @@ fn empty_confirm_too_little_of_the_steps_time_left_ends_on_the_steps_frame_uncon
     assert_empty_end("the step's frame", record);
     assert_eq!(device.script.captures_after(1), 1);
     assert_no_pick_input("too little time", &device);
+}
+
+// Fix round 1, the wait cut short by the step's time: the step's record of its empty end moves the
+// clock 2 500 ms on (the device's one pause of that length), so 2 500 ms of the step's 5 000 are
+// left, and the confirmation frame needs 2 000 of them (the cards' two OCR reads; its page
+// recognition and guard, colours, nothing). The wait may take the 500 ms between, less than its
+// 1 000: on slots that never hold still it pauses ten times 50 ms and takes the frame at that
+// bound (the eleventh after the arrival), which still has its 2 000 ms and confirms the end:
+// Completed on the list with `task_not_found`, two records, nothing tapped.
+#[test]
+fn empty_confirm_the_wait_is_cut_to_what_the_steps_time_leaves_beside_the_frame() {
+    const JUMP: Duration = Duration::from_millis(2_500);
+    let task = base_package();
+    let chooser = (0..24).map(shimmering).collect::<Vec<_>>();
+    let mut device = Device {
+        jump: Some(JUMP),
+        ..Device::new(path(chooser, vec![plain(DETAIL)]))
+    };
+
+    let outcome = task
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected the run to end normally, got {error:?}"));
+
+    assert_eq!(outcome, completed(LIST_PAGE, 2, Some(NOT_FOUND)));
+    let records = device.records();
+    let [(1, first), (1, confirming)] = records.as_slice() else {
+        panic!("two decision records of step 1: {:?}", device.kinds());
+    };
+    assert_empty_end("the step's frame", first);
+    assert_empty_end("the frame at the cut bound", confirming);
+    let pauses = device.script.pauses();
+    assert_eq!(pauses.first(), Some(&JUMP), "{pauses:?}");
+    assert_eq!(pauses[1..], [INTERVAL; 10], "{pauses:?}");
+    assert_eq!(device.script.captures_after(1), 12);
+    assert_eq!(captures_and_recognitions_between_records(&device), (11, 1));
+    assert_no_pick_input("a wait cut short", &device);
+}
+
+// Fix round 1, a check of the step's time refusing the confirmation frame: the frame after the
+// arrival shows the same closed cards, so it is the confirmation frame at once, but it takes 4 000
+// ms to deliver. It is recognized and its guard passes; then 1 000 ms of the step's 5 000 are left,
+// less than its projection needs (the cards' two OCR reads, 1 000 ms each), and the projection's
+// check refuses it (`candidate_sample_budget_insufficient`). The end stands on the step's own frame
+// as it did before it was confirmed: Completed on the list with `task_not_found`, its one record,
+// nothing tapped; the time never fails a step that ended.
+#[test]
+fn empty_confirm_a_confirmation_frame_refused_for_time_leaves_the_end_unconfirmed() {
+    let task = base_package();
+    let mut device = Device::new(path(
+        vec![
+            closed(),
+            closed().delivered_after(Duration::from_millis(4_000)),
+        ],
+        vec![plain(DETAIL)],
+    ));
+
+    let outcome = task
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected the run to end normally, got {error:?}"));
+
+    assert_eq!(outcome, completed(LIST_PAGE, 2, Some(NOT_FOUND)));
+    let records = device.records();
+    let [(1, record)] = records.as_slice() else {
+        panic!("one decision record of step 1: {:?}", device.kinds());
+    };
+    assert_empty_end("the step's frame", record);
+    assert_eq!(device.script.captures_after(1), 2);
+    assert!(
+        device.script.pauses().is_empty(),
+        "{:?}",
+        device.script.pauses()
+    );
+    assert_no_pick_input("a confirmation frame refused for time", &device);
+}
+
+// Fix round 1, the guard on the confirmation frame: the frame after the arrival shows the same
+// closed cards on the list, so it is the confirmation frame at once, but the guard's mark is off.
+// The step's guard fails there: the run fails with the guard's refusal
+// (`contained_task_guard_refused`), the step's frame's `empty` its one record, nothing tapped.
+#[test]
+fn empty_confirm_a_guard_that_fails_on_the_confirmation_frame_fails_the_step() {
+    let task = base_package();
+    let unguarded = ScriptedFrame::rgb(
+        WIDTH,
+        1,
+        &[LIST, BLACK, [ALPHA, 0, 0], BLACK, [BRAVO, 0, 0], BLACK],
+    );
+    let mut device = Device::new(path(vec![closed(), unguarded], vec![plain(DETAIL)]));
+
+    let error = failed("a failed guard", task.run(&mut device));
+
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::ContainedTaskGuardRefused.as_str(),
+        "{error}"
+    );
+    let records = device.records();
+    let [(1, record)] = records.as_slice() else {
+        panic!("one decision record of step 1: {:?}", device.kinds());
+    };
+    assert_empty_end("the step's frame", record);
+    assert_no_pick_input("a failed guard", &device);
+    assert_eq!(device.script.captures_after(1), 2);
+}
+
+// The one-step task over the sampled card, `pick` declaring `on_empty`, its key mapped to the list
+// beside the usual ending on the detail page.
+fn sampled_on_empty_task() -> Value {
+    let mut task = sampled_task();
+    task["operations"] = json!([pick("layout/sampled", true)]);
+    task["scheduling_outcome"] =
+        json!({"mappings": [mapping(DONE_KEY, "detail"), mapping(NOT_FOUND, "list")]});
+    task
+}
+
+// Fix round 1, a layout that declares consensus: the sampled card, whose open mark is read on two
+// frames 1 ms apart, closed on every frame of the list. `pick` decides `empty` on the list's frame
+// and the sample after it, and takes the confirmation frame at once, as a selected card's is taken:
+// no wait for still slots, so no capture interval is paused, only the 1 ms between the samples of
+// each of the two projections. That frame decides the same end: Completed on the list with
+// `task_not_found` after its one step, two `empty` records, nothing tapped.
+#[test]
+fn empty_confirm_a_layout_with_consensus_takes_the_confirmation_frame_at_once() {
+    const SAMPLE: Duration = Duration::from_millis(1);
+    let task = admitted(
+        "a sampled select step with on_empty",
+        &control(1),
+        &sampled_on_empty_task(),
+        &policy(
+            "layout/sampled",
+            false,
+            "none_allowed",
+            json!([{"kind": "candidate_id", "direction": "lowest_first"}]),
+        ),
+    );
+    let mut device = Device::new(vec![vec![closed()], vec![plain(DETAIL)]]);
+
+    let outcome = task
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected the run to end normally, got {error:?}"));
+
+    assert_eq!(outcome, completed(LIST_PAGE, 1, Some(NOT_FOUND)));
+    let records = device.records();
+    let [(0, first), (0, confirming)] = records.as_slice() else {
+        panic!("two decision records of step 0: {:?}", device.kinds());
+    };
+    for record in [first, confirming] {
+        assert_eq!(record.selection_result, TaskSelectionOutcome::Empty);
+        assert_eq!(record.confirmation, TaskSelectionConfirmation::NotAttempted);
+    }
+    assert_eq!(device.script.pauses(), [SAMPLE, SAMPLE]);
+    assert!(device.inputs().is_empty(), "{:?}", device.inputs());
 }
 
 // The base package's saved frames: home, then `lists` frames of the list with both cards closed,

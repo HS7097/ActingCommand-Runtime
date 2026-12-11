@@ -432,8 +432,10 @@ LOOP-EMPTY (since 0.12.112): so does the step that opens each round of a loop wh
 without `on_empty` that step's empty decision is the loop's exit. EMPTY-CONFIRM: a single-frame
 step confirms each of these ends, a passed-over end too, on a further frame before it ends, as on the
 page graph ([selection-graph.md](selection-graph.md), "Confirming a one-frame end"): its last frame
-is then that frame, the step writes a record of each, and a loop's next operation decides on it; a
-frame that selects instead is tapped after its own confirmation. An `empty` decision
+is then that frame, the step writes a record of each (two, or three after a frame it took up), and a
+loop's next operation decides on it; a frame that selects instead is tapped after its own
+confirmation. With too little of the step's time left for that frame the end stands on the frame
+it was decided on, one record, and a loop's exit leaves the loop there all the same. An `empty` decision
 without `on_empty` of any other step, an `insufficient` or `ambiguous` one and an evaluator abort
 fail `selection_not_selected`; in a step that declares `on_empty` or selects over a scan, an item the
 package does not know or cannot read, which could change the decision, fails
@@ -1092,7 +1094,8 @@ this order:
    Then a select `first`'s own decision: `selected` taps and the round goes on; `empty` with nothing
    unknown (every slot of the frame, or every frame of the scan to its end, read, the judgement a
    step that declares `on_empty` makes) does not hold, a single frame's once a further frame
-   confirmed it (EMPTY-CONFIRM, "Ending empty" under "Select steps"); every other outcome fails
+   confirmed it, or on its own frame unconfirmed when too little of the step's time is left for
+   that further frame (EMPTY-CONFIRM, "Ending empty" under "Select steps"); every other outcome fails
    the run with the selection's own codes, as today ("Select steps"). Workflow #482 LOOP-EMPTY (since 0.12.112): a
    select `first` that declares `on_empty` ends the run there instead, in any round: its `empty`
    decision with nothing unknown taps nothing and finishes the run Completed on the loop page with
@@ -2215,7 +2218,7 @@ refuses; a ledger written by a linear run is read by every build from that revis
 | Step start | `StepStarted` | `step_index` the dispatch index `d`, the operation id, `from_page` the step's detector page id (`<unrecognized>` for the application entry), no phase |
 | Skipped optional step | none | a skip shows as the preceding `StepFinished` naming the skip target instead of its declared destination, and as no `StepStarted` of that operation in the run |
 | Input | `EffectIntent`, `EffectCompleted` | unchanged; (Workflow #477 LR-1) a press step writes one pair per press, all of its one `step_index`, and none for a count of 0 ("Pressing on one page", "What the records show") |
-| Select step (Workflow #463 K1) | `task.selection_evaluated`, then its tap's `EffectIntent` and `EffectCompleted`, or none of them after an empty decision | its one decision record, as on the page graph ([selection-graph.md](selection-graph.md), "Record per path"); EMPTY-CONFIRM: a single-frame end confirmed on a further frame, and a frame it took up, add one record each ("Confirming a one-frame end" there) |
+| Select step (Workflow #463 K1) | `task.selection_evaluated`, then its tap's `EffectIntent` and `EffectCompleted`, or none of them after an empty decision | its one decision record, as on the page graph ([selection-graph.md](selection-graph.md), "Record per path"); EMPTY-CONFIRM: a single-frame end confirmed on a further frame, a frame it took up, and the frame that then fails `selection_decision_mismatch`, add one record each, so such a step holds up to three ("Confirming a one-frame end" there); the frames of its wait for still slots are captures only, with no recognition records |
 | Key step (Workflow #463 KP-1) | `EffectIntent`, `EffectCompleted` | the intent's action `Key`, its key written `[redacted]` as every key input's is, with no sampling; a run refused `contained_task_linear_key_unsupported` writes no `StepStarted` and none of them ("Key steps") |
 | Application effect | `application.intent`, then `application.completed` followed by `EffectCompleted`, or `application.failed`, which ends the step and the task with no `EffectCompleted` (the `application.*` records are written by the host, with the task and run ids and their own action id); no `EffectIntent` | unchanged |
 | Intermediate page | `RecognitionStarted`, `RecognitionCompleted` | the intermediate page as the only candidate; it is seen when it is the matched page |

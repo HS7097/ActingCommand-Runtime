@@ -5584,3 +5584,15 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_506_loop::empty_confirm_a_loop_exit_that_does_not_hold_on_the_next_frame_makes_its_round",
 ]
 incident = ["EMPTY-CONFIRM"]
+
+# EMPTY-CONFIRM fix round 1 (contracts/selection-graph.md, "Confirming a one-frame end"): the wait for still slots never takes the time the confirmation frame then needs (its page recognition and guard as well as its projection); the frames of that wait are compared by their slots alone and never recognized; the record of a frame that confirmed a passed-over end writes no second row; a redo whose end is not confirmed records that frame's decision before it fails. On K1's base package: the step's record leaving 2 500 ms of 5 000 beside the frame's 2 000: ten pauses of 50 ms after the record's own, the frame at that bound confirms, two records, twelve frames, eleven captures and one page recognition between the records (1); the confirmation frame delivered after 4 000 ms is refused by its projection's time check: the end stands, one record, two frames, no pause (2); the guard's mark off on the confirmation frame: contained_task_guard_refused, one record, no tap (3); the sampled card (consensus) closed on every frame: no wait, the pauses only the two projections' 1 ms samples, two empty records, Completed on the list with task_not_found after one step (4). K1-S2's fixed slots: an end on card_unsure, another on card_absent taken up, card_unsure again on the frame that was to confirm it: selection_decision_mismatch with selection_kind empty, three not_attempted empty records (unknown 1, 0, 1), three rows (counts 1, 0, 1), no pause, no tap (5). The slots that never hold still (EMPTY-CONFIRM test 4) now also pin 21 captures and one page recognition between the records; K1-S's and K1-S2's confirmed ends now pin one row.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_463_k1::empty_confirm::empty_confirm_the_wait_is_cut_to_what_the_steps_time_leaves_beside_the_frame",
+    "actingcommand-execution-kernel::lib::contained_task::gate_463_k1::empty_confirm::empty_confirm_a_confirmation_frame_refused_for_time_leaves_the_end_unconfirmed",
+    "actingcommand-execution-kernel::lib::contained_task::gate_463_k1::empty_confirm::empty_confirm_a_guard_that_fails_on_the_confirmation_frame_fails_the_step",
+    "actingcommand-execution-kernel::lib::contained_task::gate_463_k1::empty_confirm::empty_confirm_a_layout_with_consensus_takes_the_confirmation_frame_at_once",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::empty_confirm_a_taken_up_end_not_confirmed_fails_after_recording_that_frame",
+]
+incident = ["EMPTY-CONFIRM"]

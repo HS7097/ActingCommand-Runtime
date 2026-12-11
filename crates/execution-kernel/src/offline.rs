@@ -825,7 +825,11 @@ pub struct OfflineReplayStep {
     /// set (more than one page for a multi-destination operation), else its `expect_after`
     /// page; empty when it declares neither.
     pub destinations: Vec<String>,
-    /// A select step's decision record (Workflow #308), the last attempt's.
+    /// A select step's decision record (Workflow #308): the last one the step wrote, of its last
+    /// attempt. EMPTY-CONFIRM: a single-frame end confirmed on a further frame writes that frame's
+    /// record after the end's own, so this is the record of the last frame the step decided on
+    /// (the frame that confirmed the end, or that failed the step), the end's own only where the
+    /// end stood unconfirmed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection: Option<Box<actingcommand_contract::TaskSelectionRecord>>,
     /// The inputs the step would have sent, in order.

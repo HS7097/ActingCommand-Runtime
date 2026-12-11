@@ -8554,10 +8554,41 @@ impl PreparedContainedTask {
         timing: ContainedTaskTimingContext,
         candidates: Option<PageCandidates<'_>>,
         sampling_deadline: Option<Instant>,
+        feed_gate: Option<&mut settled_path::FeedGate<'_>>,
+        loading: Option<&mut LoadingAllowance>,
+    ) -> Result<Result<PageObservation, Scene>, ObservationFailure<R::Error>> {
+        self.capture_frame_from(
+            runtime,
+            FirstCapture::default(),
+            ocr_collector,
+            required_entry,
+            timing,
+            candidates,
+            sampling_deadline,
+            feed_gate,
+            loading,
+        )
+    }
+
+    /// [`Self::capture_frame_gated`], its captures made through `first`. EMPTY-CONFIRM
+    /// (`contracts/selection-graph.md`, "Confirming a one-frame end"): a `first` that holds a frame
+    /// captured before ([`FirstCapture::holding`]) makes that frame the observation's first
+    /// capture, its first sample when it samples, else its frame, recorded and recognized here as
+    /// if captured here; its `CapturePage` timing boundary, and the frame's own start when it is
+    /// the frame, run from that capture's start.
+    #[allow(clippy::too_many_arguments)]
+    fn capture_frame_from<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        mut first: FirstCapture,
+        ocr_collector: Option<&mut PostAdmissionOcrCollector<'_>>,
+        required_entry: Option<RequiredEntry<'_>>,
+        timing: ContainedTaskTimingContext,
+        candidates: Option<PageCandidates<'_>>,
+        sampling_deadline: Option<Instant>,
         mut feed_gate: Option<&mut settled_path::FeedGate<'_>>,
         mut loading: Option<&mut LoadingAllowance>,
     ) -> Result<Result<PageObservation, Scene>, ObservationFailure<R::Error>> {
-        let mut first = FirstCapture::default();
         let (candidates, exclusive) = match candidates {
             None => (None, true),
             Some(PageCandidates::Ordered(pages)) => (Some(pages), false),
@@ -8568,7 +8599,10 @@ impl PreparedContainedTask {
         let ocr_collector = ocr_collector.unwrap_or(&mut unfed);
         let boundary = actingcommand_contract::TaskTimingBoundary::CapturePage;
         let identity = runtime.task_boundary_identity(boundary);
-        let capture_started = runtime.monotonic_now();
+        // EMPTY-CONFIRM: from the held frame's capture, when the observation holds one.
+        let capture_started = first
+            .held_since()
+            .unwrap_or_else(|| runtime.monotonic_now());
         // #385 P-k (performance model v1.4.2 §5.2–§5.3): the sample deadline is a budget instant,
         // the pauses between samples last their interval × f.
         let pace = timing.pace();
@@ -8702,7 +8736,10 @@ impl PreparedContainedTask {
                 )
                 .into());
             }
-            let frame_started = runtime.monotonic_now();
+            // EMPTY-CONFIRM: a held frame no sample took is the frame, started at its capture.
+            let frame_started = first
+                .held_since()
+                .unwrap_or_else(|| runtime.monotonic_now());
             let frame = first.capture(runtime)?;
             // Workflow #450 FL-1b: the frame captured last, until the next capture.
             self.note_capture(frame.captured_at);

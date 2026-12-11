@@ -220,19 +220,43 @@ fn is_no_picture<R: ContainedTaskRuntime>(failure: &ContainedTaskRunError<R::Err
 /// observation returns ([`Self::failed`]). A capture after the first that saw no picture is never
 /// marked: it ends the run as every other failure does, its error and its class as the runtime
 /// gave them.
+///
+/// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): an observation
+/// may hold a frame captured before it ([`Self::holding`]), which its first capture takes instead
+/// of capturing; that capture saw a picture, so the observation is never marked.
 #[derive(Debug, Default)]
 pub(super) struct FirstCapture {
     made: bool,
     saw_no_picture: bool,
+    held: Option<(ObservedFrame, Instant)>,
 }
 
 impl FirstCapture {
-    /// One capture of the observation, its failure classified as every capture's is.
+    /// EMPTY-CONFIRM: an observation whose first capture is `frame`, whose capture started at
+    /// `started` and is not recorded yet: the observation records it as its own.
+    pub(super) fn holding(frame: ObservedFrame, started: Instant) -> Self {
+        Self {
+            held: Some((frame, started)),
+            ..Self::default()
+        }
+    }
+
+    /// EMPTY-CONFIRM: when the capture of the held frame started, while its first capture has
+    /// not taken it yet; `None` otherwise.
+    pub(super) fn held_since(&self) -> Option<Instant> {
+        self.held.as_ref().map(|(_, started)| *started)
+    }
+
+    /// One capture of the observation, its failure classified as every capture's is; the held
+    /// frame, when the observation holds one and this is its first capture.
     pub(super) fn capture<R: ContainedTaskRuntime>(
         &mut self,
         runtime: &mut R,
     ) -> Result<ObservedFrame, ContainedTaskRunError<R::Error>> {
         let first = !std::mem::replace(&mut self.made, true);
+        if let Some((frame, _)) = self.held.take() {
+            return Ok(frame);
+        }
         runtime.capture().map_err(|error| {
             let failure = ContainedTaskRunError::operation::<R>(error);
             self.saw_no_picture = first && is_no_picture::<R>(&failure);
