@@ -9,6 +9,25 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.157
+
+本版是 v0.12.156 之后的 1 张 PR：一张列表没读全，这一趟不再算成功 #2153。
+接口：`package` 抬到 [3, 46]。`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 22] 不变。
+新的码和词：没有新码，没有新配置键，没有新账本事件。`read_list` 的 `on_unresolved` 多一个词 `warn`；field list 多一个成员 `on_unresolved`（`fail` 或 `warn`）。现成的码 `contained_task_list_reading_unresolved` 的 `stage` 改成可有可无，多一个可有可无的 `frame_indices`。
+**使用中的安装会碰到的**：
+- **列表没读全的那一趟，从「成功、只写一行警告」变成默认失败。**
+  - 以前：一张列表（`read_list` 步滚动着读的，或者 field list 一帧一项读的）有一格没读出、读到重复的键、超过行数、没见到开头或结尾、或者整张表大到写不下，整张列表就不发。这一条不变。可是这一趟照常收工，结局照常是包里声明的那个，认这个结局的规则以为读到了；警告只写进这一趟的诊断流。一张每趟都漏一格的列表可以连着几天不发，而排程上全是成功。
+  - 现在：这样的一趟以 `contained_task_list_reading_unresolved` 失败，警告行照旧先写。`read_list` 步的失败带 `stage` `read_list`，和原来声明 `on_unresolved: fail` 时一样；field list 的失败带警告里的 `frame_indices`，不带 `stage`。`read_list` 步在读完的那一步失败；field list 在定下来的那一帧上失败，没见到结尾的在这一趟收尾时失败。失败的趟不发它别的读数，列表之后的步不跑。
+  - 想保留原来的样子：在那个 `read_list` 或那张 field list 上写 `"on_unresolved": "warn"`。写了它的包要 `package` 46：先装这一版，再放这样的包，更早的 Runtime 不认它。不写的包照旧准入，只是换成了新的默认。
+  - 不变的：单个数的读数读不出，照旧不让这一趟失败。读全的列表里没有的键照旧按 0 算。「整张发或者不发」照旧。
+  - **失败以后排程怎么处置**（都是现成的规矩，这一版没有改，写在这里是因为读列表的包第一次会走到）：
+    - 这个码只重跑。连着失败不会把规则挂住；第一次失败就挂住的三种规则照旧（`sensitive` 的任务、`escalation_threshold` 1、`retry_limit` 0 加 `pause`）。
+    - 排程派的趟每次失败，按出厂的 `pack_logic` 触发项回一次主页，这一对（实例、任务）等阶梯的冷却窗结束才再派（`cooldown_secs`，出厂 600 秒）。直跑不起阶梯。
+    - 连着失败时，第 2 次起另等 1、2、4、8、16 分钟，之后每次 30 分钟。等到最长那一档以后的失败，而且这期间这台实例上有别的排程运行成功，才记一次对它不利；记满规则的 `escalation_threshold`，这一对搁置到活动窗结束，下一个窗重新开始。
+    - 所以一张每趟都读不全的列表：`escalation_threshold` 是 2 或 3 时，一个活动窗里大约跑八九趟就歇到窗末；`escalation_threshold` 很大的规则不会搁置，整个窗里每 30 分钟一趟。读列表的规则建议写 2 或 3。
+  - **装之前**：看一下近几天各个读列表的包有没有没读成的列表（Lab 的 `run show` 答的 `unresolved_readings` 里 `list_` 开头的那几种）。有的话，装上这一版以后那些趟会失败，先把读法修好。
+  - Lab：`do` 跑一个 `read_list` 步，列表没读全现在直接失败（以前不报）。离线模拟对读不全的单屏列表答这个码的拒绝。`package list-check` 不变。
+
 ## v0.12.156
 
 本版是 v0.12.155 之后的 1 张 PR：切应用以前读不到前台应用的失败，现在算进恢复的计数，连着出现会自己去重启应用、重启模拟器 #2151。
