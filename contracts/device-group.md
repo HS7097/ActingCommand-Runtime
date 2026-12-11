@@ -291,7 +291,8 @@ whether its entry names a `device_group` alone or none (`HostShared::switches_be
   with that code. Either is a member's failed switch in every way below.
 - **A failed switch is a member's.** "When the switch fails", "How the run ends", "Never a ladder
   from a failed switch" and "The member's switch cooldown" apply as written: the run is settled
-  failed before its request lifecycle, no ladder starts, and the handset's candidates are held for
+  failed before its request lifecycle, no ladder starts at its end (a foreground read that fails
+  counts toward direction ①, FG-LOST), and the handset's candidates are held for
   `scheduling.device_group.switch_failure_cooldown_ms`. A startup run that ends on the game's
   update dialog (`contained_task_application_update_required`) or on a page for a person
   (`contained_task_person_required`) fails the switch at `startup_package` with that code, as for a
@@ -334,7 +335,8 @@ handset), on the iOS handset's path above, nothing written anew (`HostShared::sw
   gate records what it reads (when it changed), so the ledger keeps what was in front. A failed
   switch is a member's, as for the iOS
   handset: `application_switch_failed` at its step, the run settled failed before its request
-  lifecycle, no ladder, the instance's candidates held for
+  lifecycle, no ladder at its end (a foreground read that fails counts toward direction ①,
+  FG-LOST), the instance's candidates held for
   `scheduling.device_group.switch_failure_cooldown_ms`; a startup run ending on the update dialog
   or on a page for a person fails it at `startup_package` with that code, and the instance's fact
   holds the instance.
@@ -360,11 +362,14 @@ handset), on the iOS handset's path above, nothing written anew (`HostShared::sw
   launch the application over the store; not verified on a device. No code, no configuration key
   and no interface revision is added.
 - **A switch that keeps failing** (fix round 1, the review's S1; since 0.12.147, "A switch that
-  keeps failing" below). A failed switch starts no ladder, so on an emulator alone nothing ever
-  climbs to the ladder's emulator restart: when another package's activity covers the application
-  (a permission dialog, a sign-in prompt, a store page) or the application closes as it starts,
-  each switch cooldown ends with one more try, each try one more launch or restart of the
-  application by the startup package, with no escalation. Once the instance's failed switches in a
+  keeps failing" below). A failed switch starts no ladder at its run's end. A foreground read that
+  fails is counted by direction ① since FG-LOST ("Never a ladder from a failed switch"): a guest
+  that answers ADB no more climbs to the ladder's emulator restart at its third such failure
+  within 30 minutes. Any other failed switch climbs to nothing: when another package's activity
+  covers the application (a permission dialog, a sign-in prompt, a store page) or the application
+  closes as it starts, each switch cooldown ends with one more try, each try one more launch or
+  restart of the application by the startup package, with no escalation. Once the instance's
+  failed switches in a
   row have lasted `scheduling.unavailable_probe.attention_after_ms`, a person is told once
   (`instance_switch_failing_awaiting_person`), as for an iOS handset above. Besides it the owner
   finds each try's `application_switch_failed` and the pair's failed execution record, the startup
@@ -894,9 +899,24 @@ run's are the startup run's, which never starts a ladder), and its key is releas
 `ensure_scheduled_policy_lease_released`, which passes no trigger, or, for a direct run, by
 `cleanup_composite_failure`, which releases the key and queues nothing.
 
+**A foreground read that fails counts toward direction ①** (FG-LOST; the coordinator's ruling of
+12-11). A guest that answers ADB no more fails every switch at its read, and before FG-LOST nothing
+climbed. Now a read that fails and fences nothing is recorded as itself too, as the foreground
+gate records its refusal: one `runtime.failed` of `application_foreground_unknown` under the
+instance and the run's request and lease, adb's own text its foreign `caused_by`, and no
+`command.rejected` (no input was asked for). Direction ① counts it
+([emulator-control.md](emulator-control.md), "Triggers"): under the shipped item
+`foreground_lost` (that code alone, 3 failures within 1 800 000 ms, from the application restart
+rung, skipped while ADB does not answer) the third such failure starts a ladder at the next lease
+sweep, from no run, whose emulator restart brings the guest back. The run's end still starts none, and `application_switch_failed`, its settlement, the
+cooldown and the series below are as they were. Direction ① is not ended by a success between the
+failures: three reads that fail on and off within the window restart the instance once. The
+foreground gate's refusal of the same code goes to the same item since then (it went to
+`stability_burst`). No code, no configuration key and no interface revision is added.
+
 | Step | What its failure is and does |
 |---|---|
-| `foreground_read` | A key that no longer validates as the device's (the scheduler's refusal), before any device step. The query's ADB failure is handled as the gate's: the member's `device.connected`, `application.foreground` and `task.page` are invalidated with `adb_unreachable`, and an unconfirmed ADB cleanup fences the member. `failure_code` is `application_foreground_unknown` or `instance_resources_fenced` |
+| `foreground_read` | A key that no longer validates as the device's (the scheduler's refusal), before any device step. The query's ADB failure is handled as the gate's: the member's `device.connected`, `application.foreground` and `task.page` are invalidated with `adb_unreachable`, and an unconfirmed ADB cleanup fences the member. `failure_code` is `application_foreground_unknown` or `instance_resources_fenced`; the former is recorded as itself too, with adb's text, and direction ① counts it (FG-LOST, above) |
 | `stop` | A key of another device or a member outside the holder's group, before any device step (`instance_mismatch`), or a key that no longer validates. The stop's own failure records, as the rung's (`application.failed` and the lifecycle failure). A fatal device error with confirmed resources fences the member whose application was being stopped (#411 A46). The stopped member's page is not forgotten. A failed close of the session the stop used fails the step too: after a force-stop that succeeded, with the close's own code, the page forgotten all the same; after a failed one, as that failure's related cleanup failure |
 | `startup_package` | A key with too little time left for the startup run to start (for a run's switch, no more than the heartbeat reserve; MAPP-2d), before any stop and again before the startup run (`contained_task_deadline_unavailable`); no startup package (`startup_package_missing`); the startup run's admission refusal (`startup_package_admission_failed`, `startup_package_adb_not_ready`) or its failed terminal; a key the startup run lost. A home that is not reached is the step's timeout, at the latest the key's expiry less the reserve. The stopped member's application stays stopped and the member's own is not known to run, and the key stays with the run until the run's end releases it |
 | `lease_renewal` | MAPP-2d: the run's renewal of its lease after the startup run handed the key back (since SWITCH-LONE fix round 1, or its renewal for the startup run before it, "The key's time"), refused by the scheduler (the lease lost, lapsed, fenced or taken over; `failure_code` the scheduler's code, `lease_mismatch`, `lease_expired`, `lease_missing` and the like) or failed; its failure records are the renewal's (`lease.transition_intent` and the lease failure). The key, when it still lives, stays with the run until the run's end releases it, with the token the scheduler holds |
@@ -955,9 +975,10 @@ What a failed switch does to each party:
 
 - **To the task:** one failed settlement of its (task, member) pair, with its streak and retry as
   for any failure.
-- **To the member's ladder:** nothing. The run has no `task.failed` terminal at the task stage, and
-  startup runs never start a ladder ([emulator-control.md](emulator-control.md), "Triggers"). So a
-  member whose application does not start backs off through its pairs' failures.
+- **To the member's ladder:** nothing at the run's end. The run has no `task.failed` terminal at
+  the task stage, and startup runs never start a ladder ([emulator-control.md](emulator-control.md),
+  "Triggers"). So a member whose application does not start backs off through its pairs' failures;
+  only a foreground read that fails counts toward direction ① (FG-LOST, above).
 - **To the other members:** their applications are as the step left them; a stopped member is
   started again by its own next switch. A fence holds the whole group ("A failure stays where it
   belongs").
@@ -998,7 +1019,8 @@ position 2 of [scheduling-blackout.md](scheduling-blackout.md), "Order of the de
   `ApplicationLifecycle` request) is not held. A direct run goes through the switch, and its failed
   switch starts the cooldown again; a direct run of an instance alone that declares a startup
   package takes no switch (SWITCH-LONE fix round 1), so it never starts one.
-- **No ladder.** The failure still starts no recovery ladder (above), and the cooldown is no rung.
+- **No ladder.** The failure still starts no recovery ladder at the run's end (above; a foreground
+  read that fails counts toward direction ①, FG-LOST), and the cooldown is no rung.
 - **The key.** A member of the `scheduling` section (`device_group.switch_failure_cooldown_ms`,
   `actingd-config` revision 30, Runtime 0.12.60), settable, default from the defaults file, read
   when a switch fails. It names no application and has no per-instance or per-group form: a group
@@ -1011,7 +1033,8 @@ position 2 of [scheduling-blackout.md](scheduling-blackout.md), "Order of the de
   "An instance alone that declares a startup package").
 
 **A switch that keeps failing** (SWITCH-ALERT, built in Runtime 0.12.147; the coordinator's ruling
-of 12-09). A failed switch has no run and no terminal, so no ladder and no entry block sees it.
+of 12-09). A failed switch has no run and no terminal, so no ladder at its end and no entry block
+sees it (since FG-LOST a foreground read that fails counts toward direction ①, above).
 Each instance that switches (a member, an iOS handset alone, an instance alone that declares a
 startup package) keeps its failed switches in a row in the host's memory
 (`HostShared::switch_failing`): when the first failed, how many, the latest one's step and that
@@ -1042,7 +1065,9 @@ step's own code, and whether a person was told.
   `runtime.failed` record handed to the daemon's log too, once per series. One failure with no
   task due after it tells nobody; a second failure after the threshold is told at the next tick.
 - **Nothing else changes.** The cooldown, the run's failed settlement and the absence of a ladder
-  are as above; no configuration key and no interface revision is added.
+  at the run's end are as above; no configuration key and no interface revision is added. Since
+  FG-LOST a foreground read that fails also counts toward direction ① (above); the series and its
+  word to a person stay as they are, the fallback when no ladder brings the instance back.
 
 ## The member in front (ORD-1c, built in Runtime 0.12.60)
 

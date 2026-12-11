@@ -82,6 +82,10 @@ pub(super) struct FakeState {
     adb_probe_error: std::sync::Mutex<Option<DeviceError>>,
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
+    // FG-LOST (the coordinator's ruling of 12-11): while set, the guest answers ADB no more: every
+    // foreground query and every ADB baseline probe of the instance returns this error, until
+    // the instance's next emulator Stop clears it (the restart brings the guest back).
+    adb_lost_until_emulator_stop: std::sync::Mutex<Option<DeviceError>>,
     input_actions: std::sync::Mutex<Vec<InputAction>>,
     segmented_swipe_plans: std::sync::Mutex<Vec<PreparedSegmentedSwipePlan>>,
     // Workflow #369 review C-2: a discovery-bound instance with emulator control
@@ -2053,15 +2057,23 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     // Workflow #387 D1c-G: adbd answers every probe unless the instance's `adb_probe_error` is
-    // set.
+    // set. FG-LOST: nor while its guest is lost (`adb_lost_until_emulator_stop`).
     fn probe_adb_baseline(&self, instance_alias: &str) -> DeviceResult<()> {
         let error = self.entries.get(instance_alias).and_then(|entry| {
-            entry
+            let lost = entry
                 .state
-                .adb_probe_error
+                .adb_lost_until_emulator_stop
                 .lock()
-                .expect("adb probe error")
-                .clone()
+                .expect("lost adb transport")
+                .clone();
+            lost.or_else(|| {
+                entry
+                    .state
+                    .adb_probe_error
+                    .lock()
+                    .expect("adb probe error")
+                    .clone()
+            })
         });
         error.map_or(Ok(()), Err)
     }
@@ -2070,7 +2082,8 @@ impl ExecutionBackendProvider for FakeProvider {
     // foreground, so the foreground gate passes exactly as before the gate existed.
     // Workflow #369 review C-2: an emulator-controlled fake held "not booted" after its Start
     // reports no foreground activity. Workflow #387 D1c-G: a set `foreground_error_once` is the
-    // next query's answer.
+    // next query's answer. FG-LOST: a lost guest's error is every query's answer until the
+    // instance's next emulator Stop (`adb_lost_until_emulator_stop`).
     fn observe_foreground_application(
         &self,
         instance_alias: &str,
@@ -2082,6 +2095,16 @@ impl ExecutionBackendProvider for FakeProvider {
                 .lock()
                 .expect("one-shot foreground error")
                 .take()
+        }) {
+            return Err(error);
+        }
+        if let Some(error) = self.entries.get(instance_alias).and_then(|entry| {
+            entry
+                .state
+                .adb_lost_until_emulator_stop
+                .lock()
+                .expect("lost adb transport")
+                .clone()
         }) {
             return Err(error);
         }
@@ -2210,6 +2233,14 @@ impl ExecutionBackendProvider for FakeProvider {
             !outcome.running || entry.state.hold_android_boot.load(Ordering::Acquire),
             Ordering::Release,
         );
+        // FG-LOST: a Stop that returned ends the lost guest; the Start brings a new one.
+        if action == actingcommand_contract::EmulatorInstanceAction::Stop {
+            *entry
+                .state
+                .adb_lost_until_emulator_stop
+                .lock()
+                .expect("lost adb transport") = None;
+        }
         Ok(outcome)
     }
 

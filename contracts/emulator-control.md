@@ -728,7 +728,13 @@ The defaults (M387 §7.1): `navigation_exhausted` (stage `task`, code
 `contained_task_navigation_recovery_exhausted`, `start_rung` 3: a navigation recovery chain
 already returned home and restarted the application, so the climb starts at the emulator restart;
 Workflow #373 M-373 §15 ruling 1); `pack_logic` (stage `task`, class `pack_logic_mismatch`);
-`stability_burst` (stage `stability_warnings`, classes `stability_warning` and
+`foreground_lost` (FG-LOST, the coordinator's ruling of 12-11: stage `stability_warnings`, the
+code `application_foreground_unknown` alone, 3 failures within 1 800 000 ms, `start_rung` 2: a
+guest that answers ADB no more, whose switch before every run fails at its foreground read
+([device-group.md](device-group.md), "Never a ladder from a failed switch"), climbs from the
+application restart, skipped while ADB does not answer, to the emulator restart; it stands before
+`stability_burst`, so the foreground gate's refusal of an input with that code counts here too,
+no more there); `stability_burst` (stage `stability_warnings`, classes `stability_warning` and
 `environment_fault`, 3 records within 600 000 ms); `preparation_backend` (the two preparation
 stages, codes `input_backend_open_failed`, `capture_backend_open_failed`,
 `paired_backend_open_failed`, `capture_backend_operation_failed`); `task_capture_backend`
