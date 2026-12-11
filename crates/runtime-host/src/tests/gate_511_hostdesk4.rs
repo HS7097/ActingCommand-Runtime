@@ -35,7 +35,7 @@ use actingcommand_host_metrics::{CommitSample, NetworkConnectivity};
 use serde_json::json;
 
 const START: EmulatorInstanceAction = EmulatorInstanceAction::Start;
-const B: &str = "hostdesk4.instance.b";
+pub(super) const B: &str = "hostdesk4.instance.b";
 const BACKGROUND: &str = "background";
 /// How far the manual clock moves while a launch runs, so that the key of its start lapses: past
 /// the Start's bound and its margin.
@@ -124,7 +124,7 @@ fn elapsed_of(receipt: &RuntimeReceipt) -> u64 {
 
 /// A started host of the instances `instances`, each naming `start_emulator`, on `clock`, whose
 /// provider answers the reads `reads` and the placements and withdrawals `script`.
-fn two_instance_host(
+pub(super) fn two_instance_host(
     root: &TempDir,
     instances: [(&str, InstanceId, &Arc<FakeState>); 2],
     clock: &Arc<ManualRuntimeClock>,

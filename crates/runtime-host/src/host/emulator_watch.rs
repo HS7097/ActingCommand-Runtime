@@ -22,7 +22,9 @@
 //!   Android and an ADB port, as a discovery reads it). When it differs from the reading the
 //!   Runtime held, one `device_state_observed` record `emulator_watch_state_changed` (info) under
 //!   the instance. A failed read is `emulator_state_read_failed` (warning), once per failing
-//!   streak; the reading stays.
+//!   streak; the reading stays. Workflow #511 HOSTDESK-HELD: a poll reads every instance first
+//!   and requests the restarts and recognitions below only after the last read, so the first
+//!   start it requests does not place the emulator host program while its own reads run.
 //! - **Restarts (R3).** A configured instance (`start_emulator` on in effect at the poll, Workflow
 //!   #429 R-3: the file's value or an instruction's, read at every poll; its claim reads it once
 //!   more on its key) whose read shows no emulator
@@ -414,7 +416,10 @@ impl HostShared {
     /// One poll at `now_ms` (R2): the emulator status of every discovery-bound instance, and
     /// (R3) the restart of a configured one found stopped. A failure the Runtime survives is
     /// recorded under its instance and the next instance goes on; one it does not survive is
-    /// returned.
+    /// returned. Workflow #511 HOSTDESK-HELD: every instance is read first; only then are the
+    /// restarts and recognitions the readings call for requested, each under its own conditions,
+    /// checked there as before. So no start the poll requests places the emulator host program
+    /// while the poll's own reads (the vendor's command line) still run.
     fn poll_emulators(&self, settings: &EmulatorWatchConfig, now_ms: u64) -> RuntimeHostResult<()> {
         // Workflow #429 R-3 (register §1.272): the instances whose `start_emulator` is on in
         // effect at this poll, each at its place in the start turn.
@@ -430,7 +435,18 @@ impl HostShared {
             })
             .map(|instance| (instance.instance_id(), instance.instance_alias.clone()))
             .collect::<Vec<_>>();
+        let mut readings = Vec::new();
         for (instance_id, alias) in watched {
+            if self.fatal.is_shutdown_requested() {
+                break;
+            }
+            match self.read_watched_emulator(instance_id, &alias) {
+                Ok(Some(state)) => readings.push((instance_id, alias, state)),
+                Ok(None) => {}
+                Err(error) => self.note_watch_failure(instance_id, error)?,
+            }
+        }
+        for (instance_id, alias, state) in readings {
             if self.fatal.is_shutdown_requested() {
                 break;
             }
@@ -438,15 +454,10 @@ impl HostShared {
                 .iter()
                 .find(|(_, configured, _)| *configured == instance_id)
                 .map(|(position, _, _)| *position);
-            match self.watch_emulator(instance_id, &alias, position, settings, now_ms) {
-                Ok(()) => {}
-                Err(error) if error.is_fatal() => return Err(error),
-                Err(error) => self.append_lifecycle_failure(
-                    RuntimeLifecycleFailureStage::OperationCleanup,
-                    RuntimeLifecycleFailure::Host(&error),
-                    self.emulator_watch_links(instance_id)?,
-                    None,
-                )?,
+            if let Err(error) =
+                self.watch_emulator(instance_id, &alias, &state, position, settings, now_ms)
+            {
+                self.note_watch_failure(instance_id, error)?;
             }
         }
         #[cfg(test)]
@@ -457,8 +468,27 @@ impl HostShared {
         Ok(())
     }
 
-    /// One instance of a poll: its status read, and (R3) the restart of a configured instance
-    /// (its place in the configuration `position`) found stopped; R4: an instance without
+    /// A failure of one instance's part of a poll: one the Runtime does not survive is returned;
+    /// any other is recorded under the instance, and the poll goes on.
+    fn note_watch_failure(
+        &self,
+        instance_id: InstanceId,
+        error: RuntimeHostError,
+    ) -> RuntimeHostResult<()> {
+        if error.is_fatal() {
+            return Err(error);
+        }
+        self.append_lifecycle_failure(
+            RuntimeLifecycleFailureStage::OperationCleanup,
+            RuntimeLifecycleFailure::Host(&error),
+            self.emulator_watch_links(instance_id)?,
+            None,
+        )
+    }
+
+    /// One instance of a poll, its status read `state` (HOSTDESK-HELD: made with every other
+    /// instance's before this): (R3) the restart of a configured instance (its place in the
+    /// configuration `position`) found stopped; R4: an instance without
     /// `start_emulator` is never started. EMU-BIND (0.12.28): an instance, configured or not,
     /// found running with Android and an ADB port while the Runtime holds its endpoint pending or
     /// bound to another port is recognized (`recognize_watched_emulator`); EMU-BIND fix 1
@@ -472,13 +502,11 @@ impl HostShared {
         &self,
         instance_id: InstanceId,
         alias: &str,
+        state: &InstanceState,
         position: Option<usize>,
         settings: &EmulatorWatchConfig,
         now_ms: u64,
     ) -> RuntimeHostResult<()> {
-        let Some(state) = self.read_watched_emulator(instance_id, alias)? else {
-            return Ok(());
-        };
         // PAUSE-AUTO (0.12.34): the one question of every automatic start
         // (`automatic_start_hold`): WATCH-P's instance pause, in any stage, or (#480 PG-1) the
         // global pause.
@@ -497,8 +525,8 @@ impl HostShared {
                 }
             };
         }
-        if self.needs_recognition(instance_id, &state)?
-            || (self.unprepared_on_reported_port(instance_id, alias, &state)?
+        if self.needs_recognition(instance_id, state)?
+            || (self.unprepared_on_reported_port(instance_id, alias, state)?
                 && self.instance_key_idle(instance_id)?)
         {
             return match held {

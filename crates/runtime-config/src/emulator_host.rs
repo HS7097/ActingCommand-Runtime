@@ -26,6 +26,10 @@
 //!   bound of one placement, the replaced host program's exit and the new one showing on the
 //!   desktop included; its top keeps a placement inside the margin an automatic start's key is
 //!   renewed by; settable, read at every placement.
+//! - Workflow #511 HOSTDESK-HELD (since 0.12.155, no key added): `placement_spacing_ms` is also how
+//!   long a held placement's word is told only once, and within it a busy process is not waited
+//!   for. `placement_wait_ms` also bounds a placement's wait for a busy process that alone holds
+//!   it: that wait ends a third of it after the placement began, so acting keeps the rest.
 //!
 //! No per-instance form: one host program serves every emulator of the host.
 

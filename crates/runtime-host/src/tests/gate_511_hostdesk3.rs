@@ -33,14 +33,15 @@ pub(super) const SPACING_MS: u64 = 600_000;
 const WAIT_MS: u64 = 15_000;
 /// How far the manual clock moves between a Start and the next Stop of one emulator.
 pub(super) const LATER_MS: u64 = 1_000;
-/// The codes a placement tells a person by.
-const PLACEMENT_CODES: [HostCode; 6] = [
+/// The codes a placement tells a person by (Workflow #511 HOSTDESK-HELD: a held one's too).
+const PLACEMENT_CODES: [HostCode; 7] = [
     HostCode::EmulatorHostStarted,
     HostCode::EmulatorHostReplaced,
     HostCode::EmulatorHostPlacementFailed,
     HostCode::EmulatorHostBreakawayRefused,
     HostCode::EmulatorHostUpdaterRunning,
     HostCode::EmulatorHostPlacementSpaced,
+    HostCode::EmulatorHostPlacementHeld,
 ];
 
 /// No emulator runs and the host program runs on `Default`, the Runtime there too: no danger.
@@ -255,7 +256,7 @@ fn hostdesk3_an_automatic_start_goes_on_after_a_refused_breakaway_and_reports_it
 // processes ended and started, the helpers ended and the time it took), a start 1 s later may not
 // attempt and is told `emulator_host_placement_spaced` with what is left of the spacing; a spaced
 // placement is no attempt, so once the spacing has passed since the replacement the next start may
-// attempt again (nothing done then: no record).
+// attempt again (nothing done then: no record; HOSTDESK-HELD: the script answers in place).
 #[test]
 fn hostdesk3_placement_attempts_are_spaced_by_the_runtime_clock_not_counted() {
     let root = TempDir::new().expect("tempdir");

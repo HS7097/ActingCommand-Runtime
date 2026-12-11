@@ -366,6 +366,18 @@
       "type": "integer",
       "description": "The process id of the emulator host program the Runtime ended to start it again on the setting's desktop (Workflow #511 HOSTDESK-3, since 0.12.115)."
     },
+    "placement_hold": {
+      "type": "vocab:host_placement_hold",
+      "description": "What held a placement of the emulator host program that was due, on emulator_host_placement_held (Workflow #511 HOSTDESK-HELD, since 0.12.155; contracts/emulator-control.md \"Where the emulator host runs\")."
+    },
+    "host_desktop": {
+      "type": "name",
+      "description": "The desktop the emulator host program ran on when a placement that was due read it; absent while it did not run (Workflow #511 HOSTDESK-HELD, since 0.12.155)."
+    },
+    "running_images": {
+      "type": "list<name>",
+      "description": "The image names of the processes the listing of a held placement of the emulator host program found, in its order, at most 32 (Workflow #511 HOSTDESK-HELD, since 0.12.155)."
+    },
     "carried_bytes": {
       "type": "integer",
       "description": "The size of the release an offline installer carries, in bytes."
@@ -7271,6 +7283,31 @@
         },
         "not_taking_commands": {
           "description": "Workflow #511 HOSTDESK-4 (since 0.12.116; fix round 2, the rule of the withdrawal): the vendor's command line refused a Start's launch (a non-zero exit, whatever its code, or an error envelope), whichever instance's, and a read right after it found the host program alone on a desktop other than the default one, with no emulator, virtual machine, vendor command line or updater running and no service twice; so that host program, whoever started it, was ended (only while its process id named the process of its creation time) with its own helpers, and the launch was dispatched once more in the same start, the vendor's command line bringing the host program up its own way. When the system did not let it end, nothing was ended and nothing more dispatched."
+        }
+      }
+    },
+    "host_placement_hold": {
+      "description": "What held a placement of the emulator host program that was due, the value placement_hold of emulator_host_placement_held (Workflow #511 HOSTDESK-HELD, since 0.12.155; contracts/emulator-control.md \"Where the emulator host runs\"): where the host program runs called for a start, a replacement or an end, and the process table did not give the strong evidence the placement acts on, so nothing was done. Each word is the first of these the placement found, in this order: an emulator, a service twice, the host program not told apart, the processes changed, and only then a busy process, which holds nothing while an updater runs or within the spacing (the placement is then emulator_host_updater_running or emulator_host_placement_spaced, as without it). The emulator start that asked for the placement goes on in every case.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/emulator_host.rs",
+        "enum": "EmulatorHostPlacementHold"
+      },
+      "tokens": {
+        "emulator_running": {
+          "description": "An emulator's process ran, or an emulator's window showed; held at once, with no wait."
+        },
+        "busy_process": {
+          "description": "Only a busy process ran (a virtual machine of an emulator, or a run of the vendor's command line), no updater ran and an attempt could be made, and the busy process still ran when a third of emulator_host.placement_wait_ms since the placement began had passed; the placement waited for it until then, reading again every 250 ms. While an updater runs or within the spacing the placement does not wait, and is not held by it."
+        },
+        "service_twice": {
+          "description": "A service the emulators share ran twice."
+        },
+        "host_ambiguous": {
+          "description": "The host program to replace or end could not be told apart: more than one ran, or the creation time of the one that ran could not be read."
+        },
+        "changed_meanwhile": {
+          "description": "The processes changed under the placement: its listing found a host program its read had not, or none where its read had found one, or a fresh listing just before anything was ended or started found an emulator, a busy process or, before a start, a host program."
         }
       }
     },

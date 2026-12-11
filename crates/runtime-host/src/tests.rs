@@ -1095,6 +1095,9 @@ mod gate_511_hostdesk3;
 // Workflow #511 HOSTDESK-4 (0.12.116): a placement whose host program took no commands and was
 // withdrawn holds no start and is spaced like any attempt.
 mod gate_511_hostdesk4;
+// Workflow #511 HOSTDESK-HELD: a held placement is one warning per word within the spacing, and the
+// emulator watch reads every instance before a restart it requests places the host program.
+mod gate_511_hostdesk_held;
 mod home_entry;
 mod input;
 mod input_failure;

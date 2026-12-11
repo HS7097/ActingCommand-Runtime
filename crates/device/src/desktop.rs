@@ -54,10 +54,23 @@
 //! in doubt, is ended, by its id and creation time. A virtual machine that names the instance is
 //! only noted; the host program, its helpers, the services and every other instance's processes
 //! are never read as the instance's own.
+//!
+//! Workflow #511 HOSTDESK-HELD (since 0.12.155): a placement that does nothing says why. One that
+//! has nothing to do is `in_place`; one whose start, replacement or end was due and that the
+//! process table held is `held`, with a closed word for what held it, where the host program runs
+//! and the image names it listed. While only a busy process holds a due one (a run of the vendor's
+//! command line, or an emulator's virtual machine on its way out), no updater runs and an attempt
+//! may be made, it reads and lists again every 250 ms until the table is quiet, and then acts as
+//! before. Fix round 1: that wait ends a third of the placement's bound after its beginning, so
+//! the end, the start and the new host program showing keep the rest of the bound; a table found
+//! quiet after a wait is acted on only when the next listing, one tick later, is quiet too; and
+//! while an updater runs or within the spacing a busy process holds nothing (no wait; the
+//! placement is `updater_running` or `spaced`, as without it). What makes a placement act is
+//! unchanged.
 
 use actingcommand_contract::{
     EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostPlacementFailure,
-    EmulatorHostSide, EmulatorHostTarget, EmulatorHostUnreadable,
+    EmulatorHostPlacementHold, EmulatorHostSide, EmulatorHostTarget, EmulatorHostUnreadable,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -543,8 +556,17 @@ fn side(
 /// is waited for, at most, so that it is gone before the vendor's command line brings up its own.
 const HELPER_EXIT_WAIT: Duration = Duration::from_secs(1);
 /// Workflow #511 HOSTDESK-3: how often a placement reads again while it waits for the host program
-/// it started to show on the target desktop.
+/// it started to show on the target desktop. HOSTDESK-HELD: and while it waits for a busy process
+/// that alone holds it to end (fix round 1: and between the two quiet listings it acts on after
+/// such a wait).
 const PLACEMENT_POLL: Duration = Duration::from_millis(250);
+/// Workflow #511 HOSTDESK-HELD fix round 1: a placement waits for a busy process at most until
+/// `1 / BUSY_WAIT_PART` of its bound (`HostPlacementRequest::wait`) has passed since its
+/// beginning: a third, so that the end, the start and the new host program showing keep the rest
+/// of the bound (two thirds, less the one tick that confirms a quiet table).
+const BUSY_WAIT_PART: u32 = 3;
+/// Workflow #511 HOSTDESK-HELD: how many processes a held placement names, at most.
+const HELD_RUNNING_MAX: usize = 32;
 
 /// Workflow #511 HOSTDESK-3: one process to start ([`DesktopControl::start_process`]).
 #[derive(Debug, Clone, Copy)]
@@ -718,7 +740,8 @@ pub struct HostPlacementRequest {
     /// The desktop the host program belongs on.
     pub target_desktop: String,
     /// The bound of the whole placement: the replaced host program's exit and the new one showing
-    /// on the target desktop.
+    /// on the target desktop. HOSTDESK-HELD fix round 1: a wait for a busy process ends a third of
+    /// it after the placement's beginning; the bound of the whole stays.
     pub wait: Duration,
     /// Whether an attempt may be made now (`false` within the spacing since the latest one).
     pub may_attempt: bool,
@@ -727,11 +750,22 @@ pub struct HostPlacementRequest {
 /// Workflow #511 HOSTDESK-3: what one placement did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostPlacementReport {
-    /// Nothing to do, or nothing may be done: an emulator, a busy process or a service twice
-    /// runs, the host program already runs on the target desktop, it does not run and the
-    /// Runtime's own desktop is the target (the vendor's command line brings it up there), or the
-    /// processes changed under the placement. Nothing was done.
-    Untouched,
+    /// Workflow #511 HOSTDESK-HELD: nothing to do, whatever the process table shows: the host
+    /// program already runs on the target desktop, or starting, replacing or ending it is not the
+    /// Runtime's to do (it does not run and the Runtime's own desktop is the target, where the
+    /// vendor's command line brings it up; the target is the default desktop and the Runtime's own
+    /// desktop is another; the Runtime's own desktop, which a start and an end need, could not be
+    /// named). Nothing was done.
+    InPlace,
+    /// Workflow #511 HOSTDESK-HELD: a start, a replacement or an end was due by where the host
+    /// program runs, and the process table held it (`hold`). Nothing was done. `host_desktop` is
+    /// the desktop the read found the host program on (`None`: it did not run), `running` the image
+    /// names of the processes of the listing that held it, in its order, at most 32.
+    Held {
+        hold: EmulatorHostPlacementHold,
+        host_desktop: Option<String>,
+        running: Vec<String>,
+    },
     /// The read could not tell: why, the desktop it concerns and the system's error. Nothing was
     /// done.
     Unread {
@@ -799,13 +833,28 @@ pub enum HostPlacementReport {
 ///   program that runs on another desktop is only ended, then its own helpers (`ended`), while the
 ///   Runtime's own desktop is the default one: the vendor's command line, run next, brings the
 ///   host program up there. So a host program the Runtime starts runs only on another desktop;
-/// - everything else is `untouched`.
+/// - HOSTDESK-HELD: when none of these is due (the host program already runs on the target, or
+///   it is not the Runtime's to start, replace or end it) the placement is `in_place`; when one is
+///   due without the strong evidence it is `held`, with what held it
+///   ([`EmulatorHostPlacementHold`]), where the host program runs and the image names listed.
+///
+/// HOSTDESK-HELD: while a due placement is held by nothing but a busy process (no emulator's
+/// process or window, no service twice, the one host program to act on told apart), no updater
+/// runs and an attempt may be made, the placement waits for the busy process to end: it reads and
+/// lists again every 250 ms, pausing through `control`. Fix round 1: when a third of
+/// `request.wait` since its beginning has passed first, it is `held` by `busy_process`; a table
+/// found quiet before that is acted on as above once the listing one tick later is quiet as well
+/// (else that listing is answered as any first one), within the whole `request.wait` from the
+/// beginning. An emulator's process holds it at once, with no wait.
 ///
 /// Due work is `updater_running` while an updater runs and `spaced` while `request.may_attempt`
-/// is `false`; both do nothing. Every attempt first checks the executable, the desktop and the
-/// job, so those failures end or start nothing; a fresh listing just before the end or the start
-/// makes a placement that finds an emulator or a busy process `untouched`. The started host
-/// program must then be seen alone with its windows on the target desktop within `request.wait`.
+/// is `false`; both do nothing, and (fix round 1) a busy process that alone held it is then not
+/// waited for and not told: they are answered as without it. Every attempt first checks the
+/// executable, the desktop and the job, so those failures end or start nothing; a fresh listing
+/// just before the end or the start makes a placement that finds an emulator or a busy process
+/// `held` (`changed_meanwhile`). The started host program must then be seen alone with its windows
+/// on the target desktop within `request.wait` of the placement's beginning, the wait for a busy
+/// process included.
 pub fn place_host_program(
     system: &dyn DesktopSystem,
     control: &dyn DesktopControl,
@@ -813,27 +862,81 @@ pub fn place_host_program(
     request: &HostPlacementRequest,
 ) -> Option<HostPlacementReport> {
     let started = system.now();
+    let deadline = started.saturating_add(request.wait);
+    // HOSTDESK-HELD fix round 1: the wait for a busy process ends here; acting keeps `deadline`.
+    let busy_until = started.saturating_add(request.wait / BUSY_WAIT_PART);
     let target = request.target_desktop.as_str();
-    let placement = read_host_placement(system, program.roles, HOST_PLACEMENT_READ_BOUND)?;
-    if let EmulatorHostPlace::Unreadable {
-        cause,
-        desktop,
-        os_error,
-    } = &placement.host
-    {
-        return Some(HostPlacementReport::Unread {
-            cause: *cause,
-            desktop: desktop.clone(),
-            os_error: *os_error,
-        });
-    }
-    let listed = match system.processes_named(&placement_names(program.roles, program.processes)) {
-        Ok(listed) => listed,
-        Err(DesktopSystemError::Unsupported) => return None,
-        Err(error) => return Some(unlisted(error)),
+    let mut placement = read_host_placement(system, program.roles, HOST_PLACEMENT_READ_BOUND)?;
+    // HOSTDESK-HELD: while only a busy process holds a due placement that may be attempted, read
+    // and list again until the table is quiet or the wait is over. Fix round 1: a table found
+    // quiet after such a wait is acted on only when the listing one tick later is quiet too.
+    let mut waited = false;
+    let mut quiet_once = false;
+    let listed = loop {
+        if let EmulatorHostPlace::Unreadable {
+            cause,
+            desktop,
+            os_error,
+        } = &placement.host
+        {
+            return Some(HostPlacementReport::Unread {
+                cause: *cause,
+                desktop: desktop.clone(),
+                os_error: *os_error,
+            });
+        }
+        let listed =
+            match system.processes_named(&placement_names(program.roles, program.processes)) {
+                Ok(listed) => listed,
+                Err(DesktopSystemError::Unsupported) => return None,
+                Err(error) => return Some(unlisted(error)),
+            };
+        let (busy_alone, quiet) = match assess(&placement, &listed, program, target) {
+            Err(EmulatorHostPlacementHold::BusyProcess) => (true, false),
+            Ok(Some(_)) => (false, true),
+            Ok(None) | Err(_) => (false, false),
+        };
+        let updating = listed
+            .iter()
+            .any(|entry| named(entry, program.processes.updaters));
+        // Fix round 1: an updater or the spacing keeps the placement from acting whether the busy
+        // process ends or not: no wait, and nothing to confirm.
+        if updating || !request.may_attempt {
+            break listed;
+        }
+        if busy_alone {
+            let left = busy_until.saturating_sub(system.now());
+            if left.is_zero() {
+                break listed;
+            }
+            waited = true;
+            quiet_once = false;
+            control.pause(PLACEMENT_POLL.min(left));
+            if system.now() >= busy_until {
+                return Some(held(
+                    EmulatorHostPlacementHold::BusyProcess,
+                    &placement,
+                    &listed,
+                ));
+            }
+        } else if quiet && waited && !quiet_once {
+            // Fix round 1: quiet for the first time since the wait; one tick more, within the
+            // whole bound, then read and list again.
+            quiet_once = true;
+            control.pause(PLACEMENT_POLL.min(deadline.saturating_sub(system.now())));
+        } else {
+            break listed;
+        }
+        placement = read_host_placement(system, program.roles, HOST_PLACEMENT_READ_BOUND)?;
     };
-    let Some(plan) = placement_plan(&placement, &listed, program, target) else {
-        return Some(HostPlacementReport::Untouched);
+    // Fix round 1: a busy process that alone held a due placement is told only where nothing
+    // else keeps it from acting; with an updater running or within the spacing the placement is
+    // answered as without it.
+    let plan = match assess(&placement, &listed, program, target) {
+        Ok(Some(plan)) => Some(plan),
+        Ok(None) => return Some(HostPlacementReport::InPlace),
+        Err(EmulatorHostPlacementHold::BusyProcess) => None,
+        Err(hold) => return Some(held(hold, &placement, &listed)),
     };
     if let Some(updater) = listed
         .iter()
@@ -846,13 +949,21 @@ pub fn place_host_program(
     if !request.may_attempt {
         return Some(HostPlacementReport::Spaced);
     }
+    let Some(plan) = plan else {
+        return Some(held(
+            EmulatorHostPlacementHold::BusyProcess,
+            &placement,
+            &listed,
+        ));
+    };
     let placing = Placing {
         system,
         control,
         program,
+        placement: &placement,
         target,
         started,
-        deadline: started.saturating_add(request.wait),
+        deadline,
     };
     let attempt = match plan {
         PlacementPlan::Start => placing.start_anew(),
@@ -957,17 +1068,69 @@ fn quiet(
     !(busy || service_twice || placement.service_duplicated || !placement.emulators.is_empty())
 }
 
-/// What `placement` and the listing `listed` call for, by strong evidence only; `None`: nothing.
-fn placement_plan<'a>(
+/// Workflow #511 HOSTDESK-HELD: what `placement` and the listing `listed` call for.
+/// `Ok(None)`: nothing is the Runtime's to do, whatever the process table shows ([`due`]).
+/// `Ok(Some(plan))`: a start, a replacement or an end, on strong evidence. `Err(hold)`: one was
+/// due, and the first of these held it: an emulator's process or window (`emulator_running`), a
+/// service twice (`service_twice`), the host program to act on not told apart (`host_ambiguous`,
+/// or `changed_meanwhile` where the read and the listing disagree on whether it runs), and only
+/// then a busy process (`busy_process`), which so means that nothing else held it. A placement
+/// acts exactly where HOSTDESK-3 and HOSTDESK-4 acted: on what `quiet` calls strong evidence, and
+/// only then.
+fn assess<'a>(
     placement: &EmulatorHostPlacement,
     listed: &'a [ProcessSnapshotEntry],
     program: &HostProgram<'_>,
     target: &str,
-) -> Option<PlacementPlan<'a>> {
+) -> Result<Option<PlacementPlan<'a>>, EmulatorHostPlacementHold> {
     let roles = program.roles;
-    if !quiet(placement, listed, roles, program.processes) {
-        return None;
+    let called = due(placement, listed, roles, target);
+    if matches!(called, Ok(None)) {
+        return Ok(None);
     }
+    let emulator =
+        !placement.emulators.is_empty() || listed.iter().any(|entry| named(entry, roles.emulators));
+    if emulator {
+        return Err(EmulatorHostPlacementHold::EmulatorRunning);
+    }
+    let service_twice = placement.service_duplicated
+        || roles.services.iter().any(|service| {
+            listed
+                .iter()
+                .filter(|entry| service.eq_ignore_ascii_case(&entry.image_name))
+                .count()
+                > 1
+        });
+    if service_twice {
+        return Err(EmulatorHostPlacementHold::ServiceTwice);
+    }
+    let plan = called?;
+    if listed
+        .iter()
+        .any(|entry| named(entry, program.processes.busy))
+    {
+        return Err(EmulatorHostPlacementHold::BusyProcess);
+    }
+    Ok(plan)
+}
+
+/// Workflow #511 HOSTDESK-HELD: what where the host program runs calls for, the process table's
+/// evidence aside. `Ok(None)`: nothing is the Runtime's to do: the host program runs on the
+/// target already; it does not run and the Runtime's own desktop is the target (the vendor's
+/// command line brings it up there) or the target is the default desktop (HOSTDESK-4 fix round 2:
+/// the Runtime starts none there); it runs elsewhere, the target is the default desktop and the
+/// Runtime's own desktop is another (ending it would not bring it up there); the Runtime's own
+/// desktop could not be named; or the read could not tell. `Ok(Some(plan))`: a start, a
+/// replacement or an end. `Err(hold)`: one is due, but `listed` does not show the one host program
+/// to act on: more than one, or one without its creation time (`host_ambiguous`); or the read and
+/// the listing disagree (`changed_meanwhile`): it lists one that the read found not running, or
+/// (fix round 1) none where the read found one on a desktop.
+fn due<'a>(
+    placement: &EmulatorHostPlacement,
+    listed: &'a [ProcessSnapshotEntry],
+    roles: &HostProgramRoles,
+    target: &str,
+) -> Result<Option<PlacementPlan<'a>>, EmulatorHostPlacementHold> {
     let hosts = listed
         .iter()
         .filter(|entry| named(entry, roles.host))
@@ -975,30 +1138,65 @@ fn placement_plan<'a>(
     // HOSTDESK-4 fix round 2: the vendor's command line brings the host program up on the default
     // desktop; the Runtime starts none there.
     let to_default = target.eq_ignore_ascii_case(DEFAULT_DESKTOP);
+    let own = placement.runtime_desktop.as_deref();
     match &placement.host {
         EmulatorHostPlace::NotRunning => {
-            let own = placement.runtime_desktop.as_deref()?;
-            (hosts.is_empty() && !own.eq_ignore_ascii_case(target) && !to_default)
-                .then_some(PlacementPlan::Start)
+            let Some(own) = own else {
+                return Ok(None);
+            };
+            if own.eq_ignore_ascii_case(target) || to_default {
+                return Ok(None);
+            }
+            if !hosts.is_empty() {
+                return Err(EmulatorHostPlacementHold::ChangedMeanwhile);
+            }
+            Ok(Some(PlacementPlan::Start))
         }
         EmulatorHostPlace::OnDesktop { desktop } => {
             if desktop.eq_ignore_ascii_case(target) {
-                return None;
+                return Ok(None);
             }
-            let &[old] = hosts.as_slice() else {
-                return None;
+            // Only where the vendor's command line, run by the Runtime, brings it up there.
+            if to_default && !own.is_some_and(|own| own.eq_ignore_ascii_case(target)) {
+                return Ok(None);
+            }
+            // Fix round 1: none listed where the read found one is a change between the two.
+            let old = match hosts.as_slice() {
+                &[old] => old,
+                [] => return Err(EmulatorHostPlacementHold::ChangedMeanwhile),
+                _ => return Err(EmulatorHostPlacementHold::HostAmbiguous),
             };
-            let created = old.created?;
-            if to_default {
-                // Only where the vendor's command line, run by the Runtime, brings it up there.
-                let own = placement.runtime_desktop.as_deref()?;
-                return own
-                    .eq_ignore_ascii_case(target)
-                    .then_some(PlacementPlan::End { old, created });
-            }
-            Some(PlacementPlan::Replace { old, created })
+            let Some(created) = old.created else {
+                return Err(EmulatorHostPlacementHold::HostAmbiguous);
+            };
+            Ok(Some(if to_default {
+                PlacementPlan::End { old, created }
+            } else {
+                PlacementPlan::Replace { old, created }
+            }))
         }
-        EmulatorHostPlace::Unreadable { .. } => None,
+        EmulatorHostPlace::Unreadable { .. } => Ok(None),
+    }
+}
+
+/// Workflow #511 HOSTDESK-HELD: a due placement held by `hold`, as `placement` read where the host
+/// program runs and `listed` lists the processes (the first 32).
+fn held(
+    hold: EmulatorHostPlacementHold,
+    placement: &EmulatorHostPlacement,
+    listed: &[ProcessSnapshotEntry],
+) -> HostPlacementReport {
+    HostPlacementReport::Held {
+        hold,
+        host_desktop: match &placement.host {
+            EmulatorHostPlace::OnDesktop { desktop } => Some(desktop.clone()),
+            EmulatorHostPlace::NotRunning | EmulatorHostPlace::Unreadable { .. } => None,
+        },
+        running: listed
+            .iter()
+            .take(HELD_RUNNING_MAX)
+            .map(|entry| entry.image_name.clone())
+            .collect(),
     }
 }
 
@@ -1483,12 +1681,13 @@ enum Seen {
     Elsewhere,
 }
 
-/// One placement under way: its system interfaces, its program and target, and when it began
-/// and must end on the system's clock.
+/// One placement under way: its system interfaces, its program, the read it acts on (HOSTDESK-HELD)
+/// and its target, and when it began and must end on the system's clock.
 struct Placing<'a> {
     system: &'a dyn DesktopSystem,
     control: &'a dyn DesktopControl,
     program: &'a HostProgram<'a>,
+    placement: &'a EmulatorHostPlacement,
     target: &'a str,
     started: Duration,
     deadline: Duration,
@@ -1542,8 +1741,8 @@ impl Placing<'_> {
     }
 
     /// A fresh listing just before the end or the start: `Some` report when an emulator or a busy
-    /// process runs (`untouched`), when `with_hosts` and a host program runs (`untouched`), or
-    /// when the listing failed (`unread`).
+    /// process runs, or when `with_hosts` and a host program runs (HOSTDESK-HELD: `held`,
+    /// `changed_meanwhile`, naming that listing), or when the listing failed (`unread`).
     fn changed_meanwhile(&self, with_hosts: bool) -> Option<HostPlacementReport> {
         let roles = self.program.roles;
         let mut names = roles
@@ -1557,7 +1756,11 @@ impl Placing<'_> {
         }
         match self.system.processes_named(&names) {
             Ok(running) if running.is_empty() => None,
-            Ok(_) => Some(HostPlacementReport::Untouched),
+            Ok(running) => Some(held(
+                EmulatorHostPlacementHold::ChangedMeanwhile,
+                self.placement,
+                &running,
+            )),
             Err(error) => Some(unlisted(error)),
         }
     }
