@@ -2460,21 +2460,30 @@ service twice, and a read that could tell.
   `pid`): the vendor's command line, run next for the start, brings the host program up there. So a
   host program the Runtime starts only ever runs on a desktop other than the default one, and
   setting `foreground` again is a way back that always works.
-- Anything else is left as it is. With nothing to do (the host program is already there, or it
-  does not run and the Runtime's own desktop is the setting's, where the vendor's command line
-  brings it up) nothing is recorded. Workflow #511 HOSTDESK-HELD (since 0.12.155): a start, a
-  replacement or an end that was due but that the process table held is recorded as
+- Anything else is left as it is. With nothing to do nothing is recorded: the host program is
+  already there; it does not run and the setting's desktop is the Runtime's own (where the
+  vendor's command line brings it up) or the default one (where the Runtime starts none); it runs
+  elsewhere, the setting's desktop is the default one and the Runtime's own is another, so that
+  ending it would not bring it up there; or the Runtime's own desktop, which a start and an end
+  need, could not be named. Workflow #511 HOSTDESK-HELD (since 0.12.155): a start, a replacement
+  or an end that was due but that the process table held is recorded as
   `emulator_host_placement_held`, its `placement_hold` the first of `emulator_running` (an
-  emulator's process or window), `service_twice`, `host_ambiguous` (not exactly one host program,
-  or its creation time unread), `changed_meanwhile` (the processes changed under the placement)
-  and `busy_process`, with the host program's desktop (`host_desktop`, absent while it does not
-  run) and the image names listed (`running_images`, at most 32).
-- HOSTDESK-HELD: when nothing but a busy process (a virtual machine or a run of the vendor's
-  command line, as the emulator watch's reads of the other instances are) holds a due placement,
-  no updater runs and an attempt may be made, the placement waits for it: it reads and lists again
-  every 250 ms and acts as above once the table is quiet; when `emulator_host.placement_wait_ms`
-  since it began has passed first, it is held by `busy_process`. An emulator's process or window
-  holds it at once, with no wait.
+  emulator's process or window), `service_twice`, `host_ambiguous` (more than one host program, or
+  its creation time unread), `changed_meanwhile` (the processes changed under the placement: the
+  read and the listing disagree on whether the host program runs, or a fresh listing just before
+  the end or the start finds an emulator, a busy process or, before a start, a host program) and
+  `busy_process`, with the host program's desktop (`host_desktop`, absent while it does not run)
+  and the image names listed (`running_images`, at most 32).
+- HOSTDESK-HELD: when nothing but a busy process (a virtual machine of an emulator on its way out,
+  or a run of the vendor's command line) holds a due placement, no updater runs and an attempt may
+  be made, the placement waits for it: it reads and lists again every 250 ms. When a third of
+  `emulator_host.placement_wait_ms` since it began has passed first, it is held by
+  `busy_process`. A table found quiet before that is acted on as above once the listing one tick
+  later is quiet as well, within the whole `emulator_host.placement_wait_ms` from the beginning,
+  so the end, the start and the new host program showing keep the rest of the bound. An emulator's
+  process or window holds it at once, with no wait. While an updater runs or within the spacing a
+  busy process holds nothing: the placement does not wait and is `emulator_host_updater_running`
+  or `emulator_host_placement_spaced`, as without it.
 
 **Plain paths, and the rule of the withdrawal (Workflow #511 HOSTDESK-4, since 0.12.116).**
 On 12-02 the first replacement left a host program that the vendor's command line could not drive
@@ -2520,18 +2529,20 @@ rule itself is held by no spacing and counts nothing. A second launch only ever 
 withdrawal; the recovery ladder's time limits count one launch.
 
 **It holds the start no longer than `emulator_host.placement_wait_ms`** (HOSTDESK-HELD; before,
-it never held it): whatever it did, the start goes on as before. What it did is one record under
-the instance (an automatic start's also its report line): `emulator_host_started`,
-`emulator_host_replaced`, `emulator_host_placement_failed` (the step in `placement_failure`),
-`emulator_host_breakaway_refused` (the Runtime's job lets no child leave it: nothing is started
-inside it), `emulator_host_updater_running`, `emulator_host_placement_spaced` or
-`emulator_host_placement_held` (HOSTDESK-HELD; once per word within
-`emulator_host.placement_spacing_ms`, host-wide: a placement held by another word, one that placed
-the host program or one with nothing to do tells again from then on). Two attempts are at least
-`emulator_host.placement_spacing_ms` apart on the Runtime clock, by time and never by count; a held
-placement is no attempt. One placement, the wait for a busy process, the exit of the replaced host
-program and the new one showing included, is bounded by `emulator_host.placement_wait_ms`.
-Placements and withdrawals run one at a time; no thread or timer places.
+it never held it), beside a wait for its turn: placements and withdrawals run one at a time, so a
+start may first wait behind another start's placement or a withdrawal. Whatever it did, the start
+goes on as before. What it did is one record under the instance (an automatic start's also its
+report line): `emulator_host_started`, `emulator_host_replaced`, `emulator_host_placement_failed`
+(the step in `placement_failure`), `emulator_host_breakaway_refused` (the Runtime's job lets no
+child leave it: nothing is started inside it), `emulator_host_updater_running`,
+`emulator_host_placement_spaced` or `emulator_host_placement_held` (HOSTDESK-HELD; once per word
+within `emulator_host.placement_spacing_ms`, host-wide: a placement held by another word, one that
+placed the host program or one with nothing to do tells again from then on). Two attempts are at
+least `emulator_host.placement_spacing_ms` apart on the Runtime clock, by time and never by count; a
+held placement is no attempt. One placement, the wait for a busy process (a third of it at most),
+the exit of the replaced host program and the new one showing included, is bounded by
+`emulator_host.placement_wait_ms`. Placements and withdrawals run one at a time; no thread or timer
+places.
 
 **Not supported.** Whether the emulators on a desktop other than the default one keep running and
 showing frames is not guaranteed after the session is locked and unlocked, after the display has

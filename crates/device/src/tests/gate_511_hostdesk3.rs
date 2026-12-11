@@ -82,6 +82,9 @@ pub(super) struct World {
     pub(super) end_fails: Option<u32>,
     /// HOSTDESK-4: helpers (id, parent, creation time) born just before the first process ends.
     pub(super) born_at_end: Vec<(u32, u32, u64)>,
+    /// HOSTDESK-HELD fix round 1: processes (when on the clock, id, image name) that start by
+    /// themselves, without a window, once the clock reaches that time.
+    starting: Vec<(Duration, u32, String)>,
     opened: Vec<String>,
     started: Vec<Start>,
     ended: Vec<u32>,
@@ -130,6 +133,7 @@ impl Fake {
             exited_at_end: None,
             end_fails: None,
             born_at_end: Vec::new(),
+            starting: Vec::new(),
             opened: Vec::new(),
             started: Vec::new(),
             ended: Vec::new(),
@@ -182,6 +186,14 @@ impl Fake {
                     process.exits_at = Some(at);
                 }
             }
+        })
+    }
+
+    /// HOSTDESK-HELD fix round 1: the process `process_id` of `image_name` (a child of process 4,
+    /// created at 300, without a window) starts by itself once the clock reaches `at`.
+    pub(super) fn starts_at(self, at: Duration, process_id: u32, image_name: &str) -> Self {
+        self.change(|world| {
+            world.starting.push((at, process_id, image_name.to_owned()));
         })
     }
 
@@ -401,7 +413,8 @@ impl DesktopControl for Fake {
         Ok(ProcessEnd::Exited)
     }
 
-    /// HOSTDESK-HELD: a process whose exit time the clock reached is gone.
+    /// HOSTDESK-HELD: a process whose exit time the clock reached is gone. Fix round 1: one whose
+    /// start time it reached runs, after those already running.
     fn pause(&self, duration: Duration) {
         let mut world = self.0.borrow_mut();
         world.now += duration;
@@ -409,6 +422,13 @@ impl DesktopControl for Fake {
         world
             .processes
             .retain(|process| process.exits_at.is_none_or(|at| at > now));
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut world.starting)
+            .into_iter()
+            .partition(|(at, _, _)| *at <= now);
+        world.starting = later;
+        for (_, process_id, image_name) in due {
+            world.add(process_id, &image_name, 4, 300, None);
+        }
     }
 }
 
@@ -471,7 +491,8 @@ fn hostdesk3_a_host_program_on_another_desktop_is_replaced_and_only_its_own_help
 // vendor tool, or a service twice, nothing is opened, ended or started, whether the host program
 // runs on another desktop or does not run. HOSTDESK-HELD: each placement is held, by its word,
 // naming where the host program runs and the processes listed; the busy tool, which never exits
-// here, is waited for until the bound is over, the others hold it at once.
+// here, is waited for until a third of the bound has passed (fix round 1), the others hold it at
+// once.
 #[test]
 fn hostdesk3_while_an_emulator_or_a_busy_process_runs_the_host_program_is_untouched() {
     let held = |hold, host_desktop: Option<&str>, running: &[&str]| {
@@ -502,7 +523,7 @@ fn hostdesk3_while_an_emulator_or_a_busy_process_runs_the_host_program_is_untouc
                 Some(DEFAULT),
                 &[HOST, BUSY],
             ),
-            WAIT,
+            WAIT / 3,
         ),
         (
             Fake::new().running(20, EMULATOR, 4, 200, None),

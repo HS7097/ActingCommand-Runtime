@@ -256,7 +256,10 @@ pub enum EmulatorHostPlacementHold {
     /// An emulator's process runs, or an emulator's window shows: held at once, with no wait.
     EmulatorRunning,
     /// Only a busy process ran (a virtual machine of an emulator or a run of the vendor's command
-    /// line), and still did when the placement's bound was over: the placement waited for it.
+    /// line), and still did when a third of the placement's bound had passed since it began: the
+    /// placement waited for it until then (fix round 1). While an updater runs or within the
+    /// spacing a busy process holds nothing: the placement does not wait and is answered as
+    /// without it.
     BusyProcess,
     /// A service the emulators share runs twice.
     ServiceTwice,
@@ -264,8 +267,9 @@ pub enum EmulatorHostPlacementHold {
     /// creation time of the one that runs could not be read.
     HostAmbiguous,
     /// The processes changed under the placement: the listing found a host program the read did
-    /// not, or a fresh listing just before anything was ended or started found an emulator, a
-    /// busy process or, before a start, a host program.
+    /// not, or (fix round 1) none where the read found one, or a fresh listing just before
+    /// anything was ended or started found an emulator, a busy process or, before a start, a host
+    /// program.
     ChangedMeanwhile,
 }
 

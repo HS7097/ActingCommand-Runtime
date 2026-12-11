@@ -42,20 +42,21 @@
 //! acts only on strong evidence (the device crate's `place_host_program`): it starts the host
 //! program there when it does not run, or replaces it, back to back, when it runs on another
 //! desktop while no emulator runs; otherwise it does nothing. **Nothing of it holds the start
-//! beyond `emulator_host.placement_wait_ms`** (Workflow #511 HOSTDESK-HELD: a placement that only
-//! a busy process holds waits for it within that bound; HOSTDESK-3 never waited): whatever it did,
-//! the start goes on as before (the vendor's command line brings the host program up where it
-//! does). What it did is one record, `emulator_host_started`, `_replaced`, `_placement_failed`,
-//! `_breakaway_refused`, `_updater_running`, `_placement_spaced` or, HOSTDESK-HELD,
-//! `_placement_held`, under the instance (an automatic start's also its report line); a placement
-//! with nothing to do (`in_place`) is no record, and a read that could not tell is told as the
-//! start decision's own read is (`emulator_host_unreadable`, once per change). A held placement is
-//! told once per word within `placement_spacing_ms`, host-wide (`PlacementAttempts::held`): a
-//! placement held by another word, one that placed the host program, or one with nothing to do
-//! clears that memory. Two attempts are at least `emulator_host.placement_spacing_ms` apart on the
-//! Runtime clock, host-wide, and never counted; a held placement is no attempt. Placements run
-//! one at a time (`HostShared::emulator_host_placement`). No thread and no timer: only a start
-//! decision places.
+//! beyond `emulator_host.placement_wait_ms`**, its own (Workflow #511 HOSTDESK-HELD: a placement
+//! that only a busy process holds waits for it, fix round 1 until a third of that bound, so acting
+//! keeps the rest; HOSTDESK-3 never waited), beside its turn behind another placement or a
+//! withdrawal: whatever it did, the start goes on as before (the vendor's command line brings the
+//! host program up where it does). What it did is one record, `emulator_host_started`,
+//! `_replaced`, `_placement_failed`, `_breakaway_refused`, `_updater_running`, `_placement_spaced`
+//! or, HOSTDESK-HELD, `_placement_held`, under the instance (an automatic start's also its report
+//! line); a placement with nothing to do (`in_place`) is no record, and a read that could not tell
+//! is told as the start decision's own read is (`emulator_host_unreadable`, once per change). A
+//! held placement is told once per word within `placement_spacing_ms`, host-wide
+//! (`PlacementAttempts::held`): a placement held by another word, one that placed the host
+//! program, or one with nothing to do clears that memory. Two attempts are at least
+//! `emulator_host.placement_spacing_ms` apart on the Runtime clock, host-wide, and never counted; a
+//! held placement is no attempt. Placements run one at a time
+//! (`HostShared::emulator_host_placement`). No thread and no timer: only a start decision places.
 //!
 //! Workflow #511 HOSTDESK-4 (since 0.12.116): the provider starts the host program by plain paths,
 //! and a placement whose desktop is the default one starts none (it only ends one found on another
@@ -580,9 +581,10 @@ impl HostShared {
     /// for one on the setting's desktop, may it attempt now or not (`placement_spacing_ms` since
     /// the latest attempt), and records what it did (`placement_outcome`). Nothing it did holds the
     /// start: only a failure of the Runtime itself (a lock, the ledger) is an error.
-    /// HOSTDESK-HELD: the provider's placement may wait up to `placement_wait_ms` for a busy
-    /// process that alone holds it; a held one is recorded once per word within
-    /// `placement_spacing_ms` (`PlacementAttempts::tells`).
+    /// HOSTDESK-HELD: the provider's placement may wait for a busy process that alone holds it,
+    /// until a third of `placement_wait_ms` since it began (fix round 1), within its whole
+    /// `placement_wait_ms`; a held one is recorded once per word within `placement_spacing_ms`
+    /// (`PlacementAttempts::tells`).
     pub(super) fn place_emulator_host(
         &self,
         instance_id: InstanceId,

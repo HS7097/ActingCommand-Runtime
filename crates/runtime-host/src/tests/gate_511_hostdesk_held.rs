@@ -128,9 +128,12 @@ fn hostdesk_held_a_held_placement_is_one_warning_per_word_within_the_spacing() {
 }
 
 // The production shape: two instances, both configured to start and found stopped by the watch's
-// first poll. The poll reads both before it requests either restart (every changed reading comes
-// before every request in the ledger), so no emulator status read is under way when a start's
-// placement is asked for. Both restarts are requested, placed (in place) and started.
+// first poll. The poll reads both before it requests either restart: the ledger order (every
+// changed reading before every request) is what pins that, and would be reading, request, reading,
+// request with the reads made one instance at a time. Both restarts are requested, placed (in
+// place, by the script; the wait for a busy process is not in this shape) and started. The status
+// reads under way at each placement are counted too, but the fake's reads end at once, so that
+// count is no evidence of the order: it is only recorded here.
 #[test]
 fn hostdesk_held_the_watch_reads_every_instance_before_a_restart_places_the_host_program() {
     let root = TempDir::new().expect("tempdir");
@@ -179,12 +182,15 @@ fn hostdesk_held_the_watch_reads_every_instance_before_a_restart_places_the_host
         (script.requests.len(), script.in_flight_at_placement.clone())
     };
     assert_eq!(placed, 2);
+    // Not the check of the order (the fake's status reads end at once, so this holds whatever the
+    // order): only that no read was counted under way at either placement.
     assert_eq!(
         in_flight,
         vec![0, 0],
         "status reads under way at each placement"
     );
 
+    // The check of the order: every changed reading comes before every request in the ledger.
     let steps = watch_steps(&host);
     let codes = steps
         .iter()
