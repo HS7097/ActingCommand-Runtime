@@ -318,6 +318,13 @@ actingcommand_contract::outcome_codes! {
         /// under the instance; an automatic start's also its report line.
         EmulatorHostPlacementSpaced => "emulator_host_placement_spaced": info / none,
         // Workflow #511 HOSTDESK-3 end
+        /// Warning (Workflow #511 HOSTDESK-HELD). A placement of the emulator host program was
+        /// due before a start and the process table held it, so nothing was done (keys `alias`,
+        /// `desktop`, `placement_hold`, `host_desktop` when the host program runs,
+        /// `running_images`); the start goes on. Once per word within
+        /// `emulator_host.placement_spacing_ms`, host-wide. A `runtime.failed` record under the
+        /// instance; an automatic start's also its report line.
+        EmulatorHostPlacementHeld => "emulator_host_placement_held": warning / none,
         /// Info. A configured start was performed and the connection preparation after it passed
         /// (Workflow #369 S6c; keys `alias`). A report line.
         EmulatorAutostartStarted => "emulator_autostart_started": info / none,

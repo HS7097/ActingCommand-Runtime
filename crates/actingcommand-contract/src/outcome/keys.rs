@@ -106,6 +106,11 @@ outcome_keys! {
     // Workflow #511 HOSTDESK-3: the Runtime's placement of the emulator host program.
     placement_failure: vocab(host_placement_failure),
     replaced_pid: integer,
+    // Workflow #511 HOSTDESK-HELD: a placement that was due and held: what held it, where the host
+    // program ran and the processes the placement's listing found.
+    placement_hold: vocab(host_placement_hold),
+    host_desktop: name,
+    running_images: list(name),
     carried_bytes: integer,
     count_known: boolean,
     event_count: integer,

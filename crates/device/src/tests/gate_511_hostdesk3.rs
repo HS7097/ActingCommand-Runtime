@@ -8,6 +8,8 @@
 //! `Default`. Nothing of this machine is read, started or ended. Workflow #511 HOSTDESK-4: every
 //! start is the host program's, and the fake serves HOSTDESK-4's tests of the rule of the
 //! withdrawal (a process found exited or not ended at its end, a helper born just before it).
+//! Workflow #511 HOSTDESK-HELD: a process may exit by itself at a time on the fake's clock, and a
+//! placement that does nothing says whether it had nothing to do or what held it.
 
 use super::gate_511_hostdesk1::{BACKGROUND, DEFAULT, EMULATOR, HOST, SERVICE_A, SERVICE_B};
 use crate::desktop::{
@@ -16,7 +18,9 @@ use crate::desktop::{
     ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess, place_host_program,
     withdraw_host_program,
 };
-use actingcommand_contract::{EmulatorHostPlacementFailure, EmulatorHostUnreadable};
+use actingcommand_contract::{
+    EmulatorHostPlacementFailure, EmulatorHostPlacementHold, EmulatorHostUnreadable,
+};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -49,11 +53,13 @@ const PROCESSES: HostProgramProcesses = HostProgramProcesses {
 };
 
 /// One process the fake runs: its snapshot entry, the desktop of its window and from when on the
-/// clock it shows there, and its command line.
+/// clock it shows there, and its command line. HOSTDESK-HELD: and when on the clock it exits by
+/// itself (`None`: never).
 pub(super) struct Running {
     entry: ProcessSnapshotEntry,
     window: Option<(String, Duration)>,
     command_line: Option<String>,
+    exits_at: Option<Duration>,
 }
 
 /// One start the placement asked for: desktop, executable, arguments and directory.
@@ -76,6 +82,9 @@ pub(super) struct World {
     pub(super) end_fails: Option<u32>,
     /// HOSTDESK-4: helpers (id, parent, creation time) born just before the first process ends.
     pub(super) born_at_end: Vec<(u32, u32, u64)>,
+    /// HOSTDESK-HELD fix round 1: processes (when on the clock, id, image name) that start by
+    /// themselves, without a window, once the clock reaches that time.
+    starting: Vec<(Duration, u32, String)>,
     opened: Vec<String>,
     started: Vec<Start>,
     ended: Vec<u32>,
@@ -102,6 +111,7 @@ impl World {
             },
             window: window.map(|desktop| (desktop.to_owned(), now)),
             command_line: None,
+            exits_at: None,
         });
     }
 }
@@ -123,6 +133,7 @@ impl Fake {
             exited_at_end: None,
             end_fails: None,
             born_at_end: Vec::new(),
+            starting: Vec::new(),
             opened: Vec::new(),
             started: Vec::new(),
             ended: Vec::new(),
@@ -165,6 +176,25 @@ impl Fake {
     pub(super) fn change(self, change: impl FnOnce(&mut World)) -> Self {
         change(&mut self.0.borrow_mut());
         self
+    }
+
+    /// HOSTDESK-HELD: the process `process_id` exits by itself once the clock reaches `at`.
+    pub(super) fn exits_at(self, process_id: u32, at: Duration) -> Self {
+        self.change(|world| {
+            for process in &mut world.processes {
+                if process.entry.process_id == process_id {
+                    process.exits_at = Some(at);
+                }
+            }
+        })
+    }
+
+    /// HOSTDESK-HELD fix round 1: the process `process_id` of `image_name` (a child of process 4,
+    /// created at 300, without a window) starts by itself once the clock reaches `at`.
+    pub(super) fn starts_at(self, at: Duration, process_id: u32, image_name: &str) -> Self {
+        self.change(|world| {
+            world.starting.push((at, process_id, image_name.to_owned()));
+        })
     }
 
     pub(super) fn place(&self, target: &str, may_attempt: bool) -> Option<HostPlacementReport> {
@@ -218,7 +248,7 @@ impl Fake {
     }
 
     /// Where the fake's clock stands.
-    fn clock(&self) -> Duration {
+    pub(super) fn clock(&self) -> Duration {
         self.0.borrow().now
     }
 
@@ -334,6 +364,7 @@ impl DesktopControl for Fake {
             },
             window,
             command_line: None,
+            exits_at: None,
         });
         world.started.push((
             start.desktop.to_owned(),
@@ -382,9 +413,22 @@ impl DesktopControl for Fake {
         Ok(ProcessEnd::Exited)
     }
 
+    /// HOSTDESK-HELD: a process whose exit time the clock reached is gone. Fix round 1: one whose
+    /// start time it reached runs, after those already running.
     fn pause(&self, duration: Duration) {
         let mut world = self.0.borrow_mut();
         world.now += duration;
+        let now = world.now;
+        world
+            .processes
+            .retain(|process| process.exits_at.is_none_or(|at| at > now));
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut world.starting)
+            .into_iter()
+            .partition(|(at, _, _)| *at <= now);
+        world.starting = later;
+        for (_, process_id, image_name) in due {
+            world.add(process_id, &image_name, 4, 300, None);
+        }
     }
 }
 
@@ -445,28 +489,67 @@ fn hostdesk3_a_host_program_on_another_desktop_is_replaced_and_only_its_own_help
 
 // Strong evidence only: while an emulator's process runs, even without a window yet, or the busy
 // vendor tool, or a service twice, nothing is opened, ended or started, whether the host program
-// runs on another desktop or does not run.
+// runs on another desktop or does not run. HOSTDESK-HELD: each placement is held, by its word,
+// naming where the host program runs and the processes listed; the busy tool, which never exits
+// here, is waited for until a third of the bound has passed (fix round 1), the others hold it at
+// once.
 #[test]
 fn hostdesk3_while_an_emulator_or_a_busy_process_runs_the_host_program_is_untouched() {
+    let held = |hold, host_desktop: Option<&str>, running: &[&str]| {
+        Some(HostPlacementReport::Held {
+            hold,
+            host_desktop: host_desktop.map(str::to_owned),
+            running: running.iter().map(|name| (*name).to_owned()).collect(),
+        })
+    };
     let cases = [
-        Fake::new()
-            .host_on(Some(DEFAULT))
-            .running(20, EMULATOR, 10, 200, None),
-        Fake::new()
-            .host_on(Some(DEFAULT))
-            .running(21, BUSY, 4, 200, None),
-        Fake::new().running(20, EMULATOR, 4, 200, None),
-        Fake::new()
-            .host_on(Some(DEFAULT))
-            .running(30, SERVICE_A, 4, 90, None)
-            .running(31, SERVICE_A, 4, 91, None),
+        (
+            Fake::new()
+                .host_on(Some(DEFAULT))
+                .running(20, EMULATOR, 10, 200, None),
+            held(
+                EmulatorHostPlacementHold::EmulatorRunning,
+                Some(DEFAULT),
+                &[HOST, EMULATOR],
+            ),
+            Duration::ZERO,
+        ),
+        (
+            Fake::new()
+                .host_on(Some(DEFAULT))
+                .running(21, BUSY, 4, 200, None),
+            held(
+                EmulatorHostPlacementHold::BusyProcess,
+                Some(DEFAULT),
+                &[HOST, BUSY],
+            ),
+            WAIT / 3,
+        ),
+        (
+            Fake::new().running(20, EMULATOR, 4, 200, None),
+            held(
+                EmulatorHostPlacementHold::EmulatorRunning,
+                None,
+                &[EMULATOR],
+            ),
+            Duration::ZERO,
+        ),
+        (
+            Fake::new()
+                .host_on(Some(DEFAULT))
+                .running(30, SERVICE_A, 4, 90, None)
+                .running(31, SERVICE_A, 4, 91, None),
+            held(
+                EmulatorHostPlacementHold::ServiceTwice,
+                Some(DEFAULT),
+                &[HOST, SERVICE_A, SERVICE_A],
+            ),
+            Duration::ZERO,
+        ),
     ];
-    for (case, fake) in cases.iter().enumerate() {
-        assert_eq!(
-            fake.place(BACKGROUND, true),
-            Some(HostPlacementReport::Untouched),
-            "case {case}"
-        );
+    for (case, (fake, report, waited)) in cases.iter().enumerate() {
+        assert_eq!(fake.place(BACKGROUND, true), *report, "case {case}");
+        assert_eq!(fake.clock(), *waited, "case {case}");
         assert!(fake.untouched(), "case {case}");
     }
 }
@@ -522,7 +605,8 @@ fn hostdesk3_an_updater_running_keeps_the_host_program_where_it_is() {
 
 // The host program does not run and the Runtime's desktop (`Default`) is not the target: started
 // on `background` without arguments and seen there 1 s later. It does not run and the target is
-// the Runtime's own desktop, or it already runs on the target: untouched.
+// the Runtime's own desktop, or it already runs on the target: untouched (HOSTDESK-HELD: in place,
+// nothing to do).
 #[test]
 fn hostdesk3_a_host_program_that_does_not_run_is_started_on_the_target() {
     let fake = Fake::new().change(|world| world.window_after = Some(Duration::from_secs(1)));
@@ -545,15 +629,12 @@ fn hostdesk3_a_host_program_that_does_not_run_is_started_on_the_target() {
     assert!(fake.ended().is_empty());
 
     let own = Fake::new();
-    assert_eq!(
-        own.place(DEFAULT, true),
-        Some(HostPlacementReport::Untouched)
-    );
+    assert_eq!(own.place(DEFAULT, true), Some(HostPlacementReport::InPlace));
     assert!(own.untouched());
     let placed = Fake::new().host_on(Some(BACKGROUND));
     assert_eq!(
         placed.place(BACKGROUND, true),
-        Some(HostPlacementReport::Untouched)
+        Some(HostPlacementReport::InPlace)
     );
     assert!(placed.untouched());
 }
