@@ -1087,7 +1087,9 @@ fn loop_too_little_time_for_another_round_ends_the_loop_time_short() {
 // `contained_task_loop_condition_not_met` (two rounds made of five) and `close` runs. A decision
 // record per round, at its own step index. Where the second round's list shows a card open whose
 // name reads nothing, its identity unknown, the `empty` decision does not stand: the run fails
-// `selection_result_blocked`, nothing tapped in that round.
+// `selection_result_blocked`, nothing tapped in that round. Re-pinned by EMPTY-CONFIRM
+// (`contracts/selection-graph.md`, "Confirming a one-frame end"): the exit is confirmed on the next
+// frame of the list, whose decision is recorded too, so the third round's step has two records.
 #[test]
 fn loop_a_select_first_that_decides_empty_ends_the_loop_and_an_unknown_card_blocks_it() {
     let prepared = admitted("the select loop", &select_task(5));
@@ -1113,6 +1115,7 @@ fn loop_a_select_first_that_decides_empty_ends_the_loop_and_an_unknown_card_bloc
         [
             (1, TaskSelectionOutcome::Selected { count: 1 }),
             (3, TaskSelectionOutcome::Selected { count: 1 }),
+            (5, TaskSelectionOutcome::Empty),
             (5, TaskSelectionOutcome::Empty)
         ]
     );
@@ -2001,7 +2004,10 @@ fn capture_times(device: &Device) -> (Vec<Option<u64>>, Vec<Option<u64>>) {
 // off. Fix round 1 (ruling 2): what each round judged by is on record before its first input: one
 // row per round, told after 1, 3 and 5 inputs (before `pick`'s tap of rounds 1 and 2, and before
 // the exit of round 3), its number, and the balance with its confidence; each row's capture time is
-// that of the list frame the round judged, the frame handed off on that arrival.
+// that of the list frame the round judged, the frame handed off on that arrival. Re-pinned by
+// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): the third round's
+// exit is confirmed on the next frame of the list, decided with the round's readings and recorded
+// too; that frame is handed to no reading.
 #[test]
 fn s2_a_round_reads_its_balance_and_a_dearer_card_is_no_longer_chosen() {
     let prepared = admitted_priced(
@@ -2032,6 +2038,7 @@ fn s2_a_round_reads_its_balance_and_a_dearer_card_is_no_longer_chosen() {
         [
             (1, TaskSelectionOutcome::Selected { count: 1 }),
             (3, TaskSelectionOutcome::Selected { count: 1 }),
+            (5, TaskSelectionOutcome::Empty),
             (5, TaskSelectionOutcome::Empty)
         ]
     );
@@ -2118,6 +2125,8 @@ fn s2_a_reading_missed_in_a_round_is_unknown_not_the_stores_older_value() {
 // round's list reads 5, nothing is affordable and the loop ends (one round of five): six steps,
 // five taps, `close` running. Fix round 1 (ruling 2): only the select that opens a round judges and
 // writes a row: round 1's 30 after one input, round 2's 5 after four; `confirm` writes none.
+// Re-pinned by EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): the
+// second round's exit is confirmed on the next frame of the list and recorded too.
 #[test]
 fn s2_a_later_select_of_the_round_reads_the_rounds_readings() {
     let prepared = admitted_priced(
@@ -2147,6 +2156,7 @@ fn s2_a_later_select_of_the_round_reads_the_rounds_readings() {
         [
             (1, TaskSelectionOutcome::Selected { count: 1 }),
             (2, TaskSelectionOutcome::Selected { count: 1 }),
+            (4, TaskSelectionOutcome::Empty),
             (4, TaskSelectionOutcome::Empty)
         ]
     );
@@ -2950,6 +2960,8 @@ fn sold_out(executed_steps: u32) -> ContainedTaskOutcome {
 // read. `pick`'s `empty` decision with nothing unknown taps nothing: `pick` finishes on the list
 // and the run ends there Completed with `task_sold_out` after two steps, `open`'s tap its one
 // input; no end of the loop is written and `close`, the step after the loop, never starts.
+// Re-pinned by EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): the
+// end is confirmed on the next frame of the list, whose decision is recorded too.
 #[test]
 fn loop_empty_the_first_round_empty_ends_the_run_on_the_on_empty_key_with_no_input() {
     let prepared = admitted("the select loop with on_empty", &shop_task(5, None, true));
@@ -2965,7 +2977,13 @@ fn loop_empty_the_first_round_empty_ends_the_run_on_the_on_empty_key_with_no_inp
         .unwrap_or_else(|error| panic!("expected a keyed end, got {error:?}"));
 
     assert_eq!(outcome, sold_out(2));
-    assert_eq!(device.decisions(), [(1, TaskSelectionOutcome::Empty)]);
+    assert_eq!(
+        device.decisions(),
+        [
+            (1, TaskSelectionOutcome::Empty),
+            (1, TaskSelectionOutcome::Empty)
+        ]
+    );
     assert_eq!(
         step_lines(&device),
         lines_of(&[OPEN, ("pick", LIST_PAGE, None)])
@@ -2978,6 +2996,8 @@ fn loop_empty_the_first_round_empty_ends_the_run_on_the_on_empty_key_with_no_inp
 // selects and taps it and `ok` brings the list back; on the second round's list both cards are
 // closed, both read. `pick` taps nothing there and the run ends on the list with `task_sold_out`
 // after four steps and three inputs, `close` never started and no end of the loop written.
+// Re-pinned by EMPTY-CONFIRM: the second round's end is recorded on its frame and again on the
+// frame that confirmed it.
 #[test]
 fn loop_empty_a_later_round_empty_ends_the_run_on_the_on_empty_key() {
     let prepared = admitted("the select loop with on_empty", &shop_task(5, None, true));
@@ -2999,6 +3019,7 @@ fn loop_empty_a_later_round_empty_ends_the_run_on_the_on_empty_key() {
         device.decisions(),
         [
             (1, TaskSelectionOutcome::Selected { count: 1 }),
+            (3, TaskSelectionOutcome::Empty),
             (3, TaskSelectionOutcome::Empty)
         ]
     );
@@ -3089,7 +3110,15 @@ fn loop_empty_the_loops_other_ends_go_on_after_the_loop_with_or_without_on_empty
         .run(&mut device)
         .unwrap_or_else(|error| panic!("without on_empty, the empty exit: {error:?}"));
     assert_eq!(outcome, completed(DONE_PAGE, 3));
-    assert_eq!(device.decisions(), [(1, TaskSelectionOutcome::Empty)]);
+    // Re-pinned by EMPTY-CONFIRM: the exit is recorded on its frame and on the frame that
+    // confirmed it, on which `close` then decides.
+    assert_eq!(
+        device.decisions(),
+        [
+            (1, TaskSelectionOutcome::Empty),
+            (1, TaskSelectionOutcome::Empty)
+        ]
+    );
     assert_eq!(device.finished(), closing);
     assert_eq!(device.script.inputs().len(), 2);
     assert_eq!(device.ends(), [pick_end(NOT_MET, 0, 5)]);
@@ -3202,4 +3231,60 @@ fn loop_empty_admission_holds_the_loop_page_to_one_mapping_of_the_on_empty_key()
         assert_eq!(error.code().as_str(), code, "{case}: {error}");
         assert_eq!(error.detail(), detail, "{case}: {error}");
     }
+}
+
+// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"), the loop's exit
+// `[the end first, then not]`: S1's select loop, `pick` opening each round without `on_empty`. On
+// the first round's list both cards are closed on the frame the list arrived on, the loop's exit;
+// on every later frame of it the first card is open. The exit is recorded and the next frame taken:
+// its first slot changed (the open mark), so `pick` waits one capture interval and takes another,
+// on which the slots held still. That frame selects the first card: no exit, the frame is taken up
+// as the step's frame, the card confirmed on one more frame and tapped (x 3 or 4), and the round
+// goes on through `ok`. On the second round's list both cards are closed on every frame: its exit
+// holds on the next frame and the loop ends `contained_task_loop_condition_not_met` (one round of
+// five), `close` running: Completed on done after five steps and four inputs. The records: the
+// first round's `empty` then `selected`, the second round's `empty` on each of its two frames;
+// four frames of the first round's list.
+#[test]
+fn empty_confirm_a_loop_exit_that_does_not_hold_on_the_next_frame_makes_its_round() {
+    let prepared = admitted("the select loop", &select_task(5));
+    let closed = || cards((ALPHA, false), (BRAVO, false));
+    let screens = vec![
+        vec![plain(HOME)],
+        vec![closed(), cards((ALPHA, true), (BRAVO, false))],
+        vec![plain(DETAIL)],
+        vec![closed()],
+        vec![plain(DONE)],
+    ];
+    let mut device = Device::direct(screens);
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 5));
+    assert_eq!(
+        device.decisions(),
+        [
+            (1, TaskSelectionOutcome::Empty),
+            (1, TaskSelectionOutcome::Selected { count: 1 }),
+            (3, TaskSelectionOutcome::Empty),
+            (3, TaskSelectionOutcome::Empty)
+        ]
+    );
+    assert_eq!(
+        device.finished(),
+        [
+            (0, "open", LIST_PAGE),
+            (1, "pick", DETAIL_PAGE),
+            (2, "ok", LIST_PAGE),
+            (3, "pick", LIST_PAGE),
+            (4, "close", DONE_PAGE)
+        ]
+    );
+    let taps = tapped_x(&device);
+    assert_eq!(taps.len(), 4, "{taps:?}");
+    assert!((3..=4).contains(&taps[1]), "{taps:?}");
+    assert_eq!(device.ends(), [pick_end(NOT_MET, 1, 5)]);
+    assert_eq!(device.script.captures_after(1), 4);
 }

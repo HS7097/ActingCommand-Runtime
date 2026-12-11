@@ -116,6 +116,16 @@ impl StillScreen {
         }
     }
 
+    /// EMPTY-CONFIRM: `region` in base pixels at the frame-change default, as a `still_frames`
+    /// recheck that declares no threshold compares it (a select's slot, waited still before the
+    /// frame that confirms a one-frame end).
+    pub(super) const fn of_region(region: Rect) -> Self {
+        Self {
+            region: Some(region),
+            max_milli: FRAME_CHANGE_MAX_MILLI,
+        }
+    }
+
     /// Workflow #392 DA-2b-A, fix round 1: a `still_frames` region in base pixels at the
     /// frame-change default, as a recheck declares it, for the gate tests outside this module.
     #[cfg(test)]

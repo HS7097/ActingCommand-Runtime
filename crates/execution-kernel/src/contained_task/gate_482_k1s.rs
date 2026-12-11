@@ -939,6 +939,58 @@ fn row<'d>(case: &str, device: &'d RunDevice) -> &'d Outcome {
     }
 }
 
+// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): the run's decision
+// records, `count` of them, all deciding alike (a single-frame end is recorded on the step's frame
+// and again on the frame that confirmed it; a scan's end once); the last of them.
+fn records_alike(case: &str, device: &RunDevice, count: usize) -> TaskSelectionRecord {
+    let records = device
+        .script
+        .traces()
+        .iter()
+        .filter_map(|trace| match trace {
+            ContainedTaskTrace::SelectionEvaluated { selection, .. } => Some(selection.as_ref()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), count, "{case}: decision records");
+    let last = records.last().unwrap_or_else(|| panic!("{case}: a record"));
+    for record in &records {
+        assert_eq!(
+            (
+                &record.selection_result,
+                &record.outcome_key,
+                &record.selected,
+                &record.unknown_check,
+                &record.confirmation
+            ),
+            (
+                &last.selection_result,
+                &last.outcome_key,
+                &last.selected,
+                &last.unknown_check,
+                &last.confirmation
+            ),
+            "{case}: the records decide alike"
+        );
+    }
+    (*last).clone()
+}
+
+// EMPTY-CONFIRM: the run's rows of what its select passed over, `count` of them (one after each
+// decision record), all alike; the last of them.
+fn rows_alike<'d>(case: &str, device: &'d RunDevice, count: usize) -> &'d Outcome {
+    assert_eq!(device.rows.len(), count, "{case}: passed-over rows");
+    let last = device
+        .rows
+        .last()
+        .unwrap_or_else(|| panic!("{case}: a passed-over row"));
+    for row in &device.rows {
+        assert_eq!(row.code().as_str(), PASSED_OVER, "{case}");
+        assert_eq!(row, last, "{case}: the rows say alike");
+    }
+    last
+}
+
 // A value of `outcome`, `null` when it has none.
 fn value(outcome: &Outcome, key: &str) -> Value {
     outcome.value(key).cloned().unwrap_or(Value::Null)
@@ -1019,6 +1071,9 @@ fn assert_blocked(
 
 // Test 1 (fixed slots): both slots read a key and the wanted key is on neither. With `others` the
 // run ends on the `on_empty` key on the list, as without it; the row passes over nothing.
+// Re-pinned by EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): the
+// end is confirmed on the next frame, whose decision is recorded too, so there are two alike
+// records and, with `others`, two alike rows, one after each.
 #[test]
 fn k1s_fixed_slots_every_name_known_and_the_wanted_key_absent_ends_on_the_on_empty_key() {
     let screens = [two_cards((BRAVO, SURE), (CHARLIE, SURE)), page(DETAIL)];
@@ -1028,7 +1083,7 @@ fn k1s_fixed_slots_every_name_known_and_the_wanted_key_absent_ends_on_the_on_emp
         let (result, device) = run(&task, &screens);
         let outcome = result.unwrap_or_else(|error| panic!("{case}: the run ends: {error:?}"));
         assert_eq!(outcome, completed(LIST_PAGE, Some(ABSENT)), "{case}");
-        let record = record(&case, &device);
+        let record = records_alike(&case, &device, 2);
         assert_eq!(
             record.selection_result,
             TaskSelectionOutcome::Empty,
@@ -1044,7 +1099,7 @@ fn k1s_fixed_slots_every_name_known_and_the_wanted_key_absent_ends_on_the_on_emp
             "{case}"
         );
         if passing_over {
-            let row = row(&case, &device);
+            let row = rows_alike(&case, &device, 2);
             assert_eq!(value(row, "pack_operation_id"), json!("pick"));
             assert_eq!(value(row, "count"), json!(0));
             assert_eq!(value(row, "passed_over_slots"), Value::Null);
@@ -1488,18 +1543,20 @@ fn second_key_plan(scanned: bool, wanted: &[&str]) -> PreparedContainedTask {
     )
 }
 
-// The run ended on the list with `key`, tapping nothing, its one record an `empty` decision with
-// `unknown_instances` unknown instances and `blocking`.
+// The run ended on the list with `key`, tapping nothing, its `records` records each an `empty`
+// decision with `unknown_instances` unknown instances and `blocking`. Re-pinned by EMPTY-CONFIRM
+// (`contracts/selection-graph.md`, "Confirming a one-frame end"): two records over the fixed slots,
+// the step's frame's and the confirmation frame's, and one over a scan, which confirms no end.
 fn assert_ended_on_the_list(
     case: &str,
     (result, device): (RunResult, &RunDevice),
-    key: &str,
+    (key, records): (&str, usize),
     (unknown_instances, blocking): (u32, TaskSelectionBlocking),
 ) {
     let outcome = result.unwrap_or_else(|error| panic!("{case}: the run ends: {error:?}"));
     assert_eq!(outcome, completed(LIST_PAGE, Some(key)), "{case}");
     assert!(taps(device).is_empty(), "{case}: nothing tapped");
-    let record = record(case, device);
+    let record = records_alike(case, device, records);
     assert_eq!(
         record.selection_result,
         TaskSelectionOutcome::Empty,
@@ -1515,7 +1572,10 @@ fn assert_ended_on_the_list(
 // slot 0 out of the dictionary beside slot 1 read near `alpha` is blocked as before
 // (`selection_result_blocked`, `unknown_instances`, count 2), the row naming slot 0 alone; a slot
 // read near a key or below its floor beside `bravo` is blocked, nothing passed over; one wanted key
-// beside a name out of the dictionary is selected and tapped as without the second key.
+// beside a name out of the dictionary is selected and tapped as without the second key. Re-pinned
+// by EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): each of the two
+// ends is confirmed on the next frame and recorded there too, so it has two alike records and two
+// alike rows.
 #[test]
 fn k1s2_fixed_slots_an_empty_end_beside_passed_over_names_only_takes_the_second_key() {
     let task = second_key_plan(false, &["member_a"]);
@@ -1528,10 +1588,14 @@ fn k1s2_fixed_slots_an_empty_end_beside_passed_over_names_only_takes_the_second_
     assert_ended_on_the_list(
         case,
         (result, &device),
-        ABSENT,
+        (ABSENT, 2),
         (0, TaskSelectionBlocking::None),
     );
-    assert_eq!(value(row(case, &device), "count"), json!(0), "{case}");
+    assert_eq!(
+        value(rows_alike(case, &device, 2), "count"),
+        json!(0),
+        "{case}"
+    );
 
     let case = "a name out of the dictionary";
     let (result, device) = run(
@@ -1541,10 +1605,10 @@ fn k1s2_fixed_slots_an_empty_end_beside_passed_over_names_only_takes_the_second_
     assert_ended_on_the_list(
         case,
         (result, &device),
-        UNSURE_KEY,
+        (UNSURE_KEY, 2),
         (1, TaskSelectionBlocking::UnknownInstances),
     );
-    let passed = row(case, &device);
+    let passed = rows_alike(case, &device, 2);
     assert_eq!(value(passed, "count"), json!(1), "{case}");
     assert_eq!(
         value(passed, "passed_over_slots"),
@@ -1607,7 +1671,7 @@ fn k1s2_a_scanned_list_ends_on_the_second_key_only_when_every_unknown_card_was_p
     assert_ended_on_the_list(
         case,
         (result, &device),
-        ABSENT,
+        (ABSENT, 1),
         (0, TaskSelectionBlocking::None),
     );
 
@@ -1619,7 +1683,7 @@ fn k1s2_a_scanned_list_ends_on_the_second_key_only_when_every_unknown_card_was_p
     assert_ended_on_the_list(
         case,
         (result, &device),
-        UNSURE_KEY,
+        (UNSURE_KEY, 1),
         (1, TaskSelectionBlocking::UnknownInstances),
     );
     assert_eq!(
@@ -1666,7 +1730,7 @@ fn k1s2_a_scanned_list_ends_on_the_second_key_only_when_every_unknown_card_was_p
     assert_ended_on_the_list(
         case,
         (result, &device),
-        UNSURE_KEY,
+        (UNSURE_KEY, 1),
         (1, TaskSelectionBlocking::UnknownInstances),
     );
     assert_eq!(
@@ -1828,4 +1892,93 @@ fn k1s2_admission_takes_the_second_key_where_its_rules_hold_and_refuses_each_rul
         Some("reason=select_on_empty_terminal operation=pick"),
         "{case}"
     );
+}
+
+// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"), the passed-over end
+// `[the end first, then not]`: K1-S2's fixed slots with the second key, `member_a` wanted. On the
+// frame the list shows first, slot 0 reads `zulu` beside `bravo`: the end on `card_unsure`, its
+// record the blocked one and its row naming slot 0. On every later frame slot 0 reads `alpha`,
+// `member_a`: that frame selects it, so no end is taken there; the frame is taken up as the step's
+// frame, the card confirmed on one more frame as every selected card is (`matched`) and tapped inside
+// its click box, and the run ends on the detail page. Two records (the step's frame's `empty`, the
+// taken frame's `selected`) and two rows, one after each: slot 0 passed over, then nothing.
+#[test]
+fn empty_confirm_a_passed_over_end_that_does_not_hold_on_the_next_frame_selects_there() {
+    // The name index of `alpha`, `member_a`'s alias, and the first card's click box.
+    const ALPHA_NAME: usize = 0;
+    const FIRST_CLICK: [i32; 4] = [6, 11, 4, 4];
+    let task = second_key_plan(false, &["member_a"]);
+    let mut records = snapshot();
+    task.default_run_values().overlay(&mut records, NOW);
+    let mut device = RunDevice {
+        script: ScriptedRuntime::new(vec![
+            vec![
+                scripted(&two_cards((ZULU, SURE), (BRAVO, SURE))),
+                scripted(&two_cards((ALPHA_NAME, SURE), (BRAVO, SURE))),
+            ],
+            vec![scripted(&page(DETAIL))],
+        ]),
+        records: records.records,
+        ids: IdentifierIssuer::new().expect("identifier issuer"),
+        captured: Vec::new(),
+        rows: Vec::new(),
+    };
+    let case = "a name out of the dictionary, then the wanted name";
+
+    let outcome = task
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("{case}: the run ends: {error:?}"));
+
+    assert_eq!(outcome, completed(DETAIL_PAGE, None), "{case}");
+    let tapped = taps(&device);
+    assert!(
+        matches!(tapped.as_slice(), [point] if inside(*point, FIRST_CLICK)),
+        "{case}: {tapped:?}"
+    );
+    let decided = device
+        .script
+        .traces()
+        .iter()
+        .filter_map(|trace| match trace {
+            ContainedTaskTrace::SelectionEvaluated { selection, .. } => Some(selection.as_ref()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [ended, taken] = decided.as_slice() else {
+        panic!("{case}: two decision records, got {}", decided.len());
+    };
+    assert_eq!(
+        ended.selection_result,
+        TaskSelectionOutcome::Empty,
+        "{case}"
+    );
+    let (unknown_instances, blocking, _) = check(case, ended);
+    assert_eq!(
+        (unknown_instances, blocking),
+        (1, TaskSelectionBlocking::UnknownInstances),
+        "{case}"
+    );
+    assert_eq!(
+        taken.selection_result,
+        TaskSelectionOutcome::Selected { count: 1 },
+        "{case}"
+    );
+    assert_eq!(taken.selected, ["layout/slots#00"], "{case}");
+    assert!(
+        matches!(
+            taken.confirmation,
+            actingcommand_contract::TaskSelectionConfirmation::Matched { .. }
+        ),
+        "{case}: {:?}",
+        taken.confirmation
+    );
+    let [passed, nothing] = device.rows.as_slice() else {
+        panic!("{case}: two passed-over rows, got {}", device.rows.len());
+    };
+    assert_eq!(
+        value(passed, "passed_over_slots"),
+        json!([{"slot_index": 0, "selection_blocking": "unknown_instances"}]),
+        "{case}"
+    );
+    assert_eq!(value(nothing, "count"), json!(0), "{case}");
 }

@@ -44,6 +44,8 @@ use zip::{ZipWriter, write::FileOptions};
 mod linear_identity;
 // REPLAY-BIND: the dry run and the whole replay of this gate's card list package bind their frames.
 mod replay_bind;
+// EMPTY-CONFIRM: a one-frame end of `pick` confirmed on a further frame, on this gate's fixtures.
+mod empty_confirm;
 
 const LINEAR_INVALID: &str = ExecutionKernelCode::ContainedTaskLinearInvalid.as_str();
 const OPERATION_INVALID: &str = ExecutionKernelCode::ContainedTaskOperationInvalid.as_str();
@@ -1002,10 +1004,12 @@ fn k1_a_selected_card_is_tapped_once_after_its_confirmation_and_the_next_step_ru
 }
 
 // A.3: both cards are closed, both read, so the policy (`none_allowed`) admits nobody and decides
-// `empty` with nothing unknown. `pick` declares `on_empty`: no confirmation, no input, no effect
-// intent of its own; its record holds the decision with `unknown_check` and no confirmation, its
-// `StepFinished` names the list, and the run is Completed on the list with `NOT_FOUND`, both steps
-// dispatched counted.
+// `empty` with nothing unknown. `pick` declares `on_empty`: no input, no effect intent of its own;
+// its record holds the decision with `unknown_check` and no confirmation, its `StepFinished` names
+// the list, and the run is Completed on the list with `NOT_FOUND`, both steps dispatched counted.
+// Re-pinned by EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): the
+// end is confirmed on the next frame before the run ends, and that frame's decision is recorded
+// too, so `pick` writes two alike records and the list is captured twice.
 #[test]
 fn k1_an_empty_decision_with_on_empty_completes_the_run_on_the_list_with_its_key() {
     let task = base_package();
@@ -1028,32 +1032,35 @@ fn k1_an_empty_decision_with_on_empty_completes_the_run_on_the_list_with_its_key
             "step_finished",
             "step_started",
             "selection_evaluated",
+            "selection_evaluated",
             "step_finished",
             "finalizing"
         ]
     );
     let records = device.records();
-    let [(1, record)] = records.as_slice() else {
-        panic!("one decision record of step 1: {:?}", device.kinds());
+    let [(1, first), (1, confirming)] = records.as_slice() else {
+        panic!("two decision records of step 1: {:?}", device.kinds());
     };
-    assert_eq!(record.selection_result, TaskSelectionOutcome::Empty);
-    assert_eq!(record.outcome_key, "card_empty");
-    assert_eq!(
-        record.unknown_check,
-        Some(TaskSelectionUnknownCheck {
-            unknown_instances: 0,
-            blocking: TaskSelectionBlocking::None,
-            upper_bound: TaskSelectionUpperBound::NoneUnknown,
-        })
-    );
-    assert_eq!(record.confirmation, TaskSelectionConfirmation::NotAttempted);
+    for record in [first, confirming] {
+        assert_eq!(record.selection_result, TaskSelectionOutcome::Empty);
+        assert_eq!(record.outcome_key, "card_empty");
+        assert_eq!(
+            record.unknown_check,
+            Some(TaskSelectionUnknownCheck {
+                unknown_instances: 0,
+                blocking: TaskSelectionBlocking::None,
+                upper_bound: TaskSelectionUpperBound::NoneUnknown,
+            })
+        );
+        assert_eq!(record.confirmation, TaskSelectionConfirmation::NotAttempted);
+    }
     assert_eq!(
         device.finished(),
         [(0, "open", LIST_PAGE), (1, "pick", LIST_PAGE)]
     );
     assert_no_pick_input("an empty end", &device);
-    // Only the frame the list arrived on: no confirmation frame.
-    assert_eq!(device.script.captures_after(1), 1);
+    // The frame the list arrived on and the frame that confirmed the end.
+    assert_eq!(device.script.captures_after(1), 2);
 }
 
 // A.2 (selection-graph.md, "Record per path"): the first card reads `alpha` and is closed; the

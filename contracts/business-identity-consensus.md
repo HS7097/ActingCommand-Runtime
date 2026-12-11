@@ -384,6 +384,12 @@ and an H2 projection that adds frames also checks its guard on the final frame. 
 page transaction before StepStarted has its own entry-observation budget. The sum must fit
 the original step/task limits at preparation and the remaining budget before selection starts.
 The sum is taken where the pack declares target consensus or the layout declares consensus.
+EMPTY-CONFIRM: a single-frame select whose decision ends it on one frame confirms that end on a
+further frame with the H2 part of the same sum, `C + F*P` and its guards, which a selected
+candidate's confirmation spends; the sum and admission are unchanged, and with less than that part
+left the end stands unconfirmed ([selection-graph.md](selection-graph.md), "Confirming a one-frame
+end"). A layout with consensus takes that frame at once; without consensus the kernel may first
+wait for the layout's slots to be still, within the step's deadline.
 Workflow #448 SBUD-1 (since 0.12.57; [v012-register.md](v012-register.md) §1.333): a layout
 with consensus, or with a feature that reads an identity or an integer, is projected through
 the candidate sampling even without consensus, and the projection checks, once its frames are
