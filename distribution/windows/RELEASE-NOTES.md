@@ -9,6 +9,26 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.156
+
+本版是 v0.12.155 之后的 1 张 PR：切应用以前读不到前台应用的失败，现在算进恢复的计数，连着出现会自己去重启应用、重启模拟器 #2151。
+接口：都不变。`package` [3, 45]、`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 22]。
+新的码和词：没有新码，没有新配置键，没有新账本事件。出厂配置的 `recovery_ladder.triggers` 多一项 `foreground_lost`。
+**使用中的安装会碰到的**：
+- **模拟器里的系统不答 adb 了，以前只能等人，现在会自己起恢复。** 每次排程派发以前，Runtime 先用 adb 读一次前台是哪个应用；读不到时这次派发以 `application_switch_failed`（step `foreground_read`，原因 `application_foreground_unknown`）结束，过 `scheduling.device_group.switch_failure_cooldown_ms` 再试。以前这样的失败不进任何恢复：模拟器里的系统卡死以后，每过一个冷却失败一次，满 `scheduling.unavailable_probe.attention_after_ms`（出厂一小时）才报一次 `instance_switch_failing_awaiting_person`。现在：
+  - 读前台失败（没有围栏的那一种）另记一条 `runtime.failed`，码 `application_foreground_unknown`，挂在这台实例和这次派发的请求、租约下面，带着 adb 自己的原文。以后看账本就分得清是 adb 连不上，还是连得上但系统不答。
+  - 出厂的触发项多一项 `foreground_lost`：这个码在 30 分钟里出现 3 次，起一架恢复阶梯，从「重启应用」那一档开始（adb 不答时这一档跳过），再到「重启模拟器」。它排在 `stability_burst` 前面，只按码匹配。暂停、静默窗、阶梯冷却、内存闸、各台的档位配置照旧管着它。
+  - 阶梯把这台带回来以后（以 recovered 结束，或者「重启模拟器」那一档关了模拟器、因为内存交给空闲计划等唤醒），「连着失败的切换」那一串就结束，不会在已经带回来以后再报「等人」。没被带回来的（阶梯 exhausted、内存闸在关机以前就跳过了那一档、根本没起阶梯）照旧满一小时报一次。
+  - **跟着变的两处**：
+    - 发输入以前的前台检查、空闲 `close_app` 读前台失败，写的是同一个码，现在也归 `foreground_lost`（以前归 `stability_burst`：10 分钟 3 次、从「回首页」开始）。
+    - ①号方向记住一条失败的时长，取各触发项里最长的窗：从 10 分钟变成 30 分钟。
+  - **已知的后果，这一版没有加上限**：
+    - 中间成功一次不清零：30 分钟里断断续续 3 次读不到，也会重启一次。
+    - 主机一侧的 adb 坏了（adb server 被别的工具重启、两个版本的 adb 互相结束对方的 server、主机太忙读前台超时）的时候，每台走切换的模拟器都会各自凑够 3 次、各起一架阶梯。重启模拟器治不了主机的 adb，阶梯冷却照旧 600 秒，所以那段时间里每台大约每 15 到 20 分钟爬一次。
+    - 单独一台、声明了起动包的安卓真机线松了，读不到前台，也进这一项；`handset` 档位只有前两档，adb 不答时「重启应用」跳过，阶梯以 exhausted 结束。
+    - 档位里没有「重启模拟器」的实例（`handset`、`without_emulator_restart`），或者内存闸挡住那一档时，阶梯救不回来，照旧等满一小时报「等人」。
+  - 自己写了 `recovery_ladder.triggers` 的安装不会自动多出这一项，要用就自己加：`{"id":"foreground_lost","stages":["stability_warnings"],"codes":["application_foreground_unknown"],"count":3,"window_ms":1800000,"start_rung":2}`，放在按类匹配 `environment_fault` 的那一项前面。
+
 ## v0.12.155
 
 本版是 v0.12.154 之后的 2 张 PR：模拟器主程序没能搬到设定的桌面时说明原因、撞上厂商命令行时等一等 #2148；不滚动的选择在一帧上定下的成功结局，先在另一帧上确认再收工 #2149。
