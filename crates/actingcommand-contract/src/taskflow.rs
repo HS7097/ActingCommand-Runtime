@@ -2222,6 +2222,19 @@ pub const MAX_FIELD_LIST_PAGES: usize = 2;
 /// it forbids.
 pub const MAX_FIELD_LIST_CONDITION_TARGETS: usize = 8;
 
+/// READ-LOUD (`contracts/resource-readings.md`, "A list that must be read whole"; `package`
+/// revision 46): the closed vocabulary of `on_unresolved`, the member of a `read_list` step
+/// (Workflow #482 6b, `package` revision 39, `fail` only) and of a field list that says what a list
+/// that gives no reading does to its run. Absent, it fails the run, as `fail` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListOnUnresolved {
+    /// The run fails where the list gave no reading (`contained_task_list_reading_unresolved`).
+    Fail,
+    /// The run writes the miss's warning row and goes on, as every list did before READ-LOUD.
+    Warn,
+}
+
 /// Workflow #450 FL-1a (`contracts/resource-readings.md`, "Lists from fields"): one entry of a
 /// task's `field_lists`. The fields of one `group` of the task's `post_admission_ocr` (`fields_v1`)
 /// read one position per collected frame: `key_field` (a dictionary entry) gives the row's key,
@@ -2229,7 +2242,8 @@ pub const MAX_FIELD_LIST_CONDITION_TARGETS: usize = 8;
 /// under `fact_key`, whole or not at all, as a list reading does. Every value read must be
 /// resolved at `minimum_confidence_milli` or above, on top of each target's own floor. The list's
 /// first frame must meet `start` and its last `end`. The declaration never enters an event,
-/// artifact or report.
+/// artifact or report. READ-LOUD (`package` revision 46): `on_unresolved`, absent or `null` but
+/// for a list that only warns, says what a list that gives no reading does to its run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FieldListDeclaration {
@@ -2243,6 +2257,8 @@ pub struct FieldListDeclaration {
     pub valid_for_ms: u64,
     pub start: FieldListCondition,
     pub end: FieldListCondition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_unresolved: Option<ListOnUnresolved>,
 }
 
 /// Workflow #450 FL-1a: one declared column of a field list: the row member `column` holds the

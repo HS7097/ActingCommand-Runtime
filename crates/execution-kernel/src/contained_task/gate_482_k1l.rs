@@ -5,8 +5,9 @@
 // `read_list` that passes over may name an integer key its count of positions passed over is
 // written under (`passed_over_fact_key`), its note names where each position it passed over stands
 // (numbers only), and a reading may declare `on_unresolved: fail`, which makes a list that gives no
-// reading fail its run at the step. A reading without the two members reads, notes and ends as
-// before.
+// reading fail its run at the step. A reading without the two members reads and notes as before;
+// READ-LOUD: its list that gives no reading fails its run as with `fail`, unless it declares
+// `on_unresolved: warn`.
 //
 // The package, the screens and the scripted OCR provider are LIST-A's (`gate_503_list_a`): the
 // path `open`, `read_members` (operation 1) and `close` of a step plan, the wanted keys `member-a`
@@ -152,23 +153,27 @@ fn k1l_the_count_key_stands_beside_pass_over_outside_the_list_prefix() {
     }
 }
 
-// Test 2 (6b, admission): `on_unresolved` takes the one word `fail`, beside `others` or not, and a
-// `null` as an absent member; another word is `InvalidValue` and a number `InvalidType`, at its
-// pointer.
+// Test 2 (6b, admission): `on_unresolved` takes the word `fail` and (READ-LOUD, `package` 46, its
+// test T5) the word `warn`, beside `others` or not, and a `null` as an absent member; another word
+// is `InvalidValue` and a number `InvalidType`, at its pointer. Renamed by READ-LOUD: it took
+// `fail` only, and `warn` was its other word refused.
 #[test]
-fn k1l_on_unresolved_takes_only_fail() {
+fn k1l_on_unresolved_takes_fail_or_warn() {
     for others in [None, Some(json!("pass_over"))] {
-        admitted(
-            "fail",
-            &task_with(others.clone(), &[("on_unresolved", json!("fail"))]),
-        );
+        for word in ["fail", "warn"] {
+            admitted(
+                word,
+                &task_with(others.clone(), &[("on_unresolved", json!(word))]),
+            );
+        }
         admitted(
             "null",
             &task_with(others.clone(), &[("on_unresolved", Value::Null)]),
         );
     }
     for (value, reason) in [
-        (json!("warn"), ResourceDeclarationReason::InvalidValue),
+        (json!("skip"), ResourceDeclarationReason::InvalidValue),
+        (json!("Warn"), ResourceDeclarationReason::InvalidValue),
         (json!(7), ResourceDeclarationReason::InvalidType),
     ] {
         assert_eq!(
@@ -187,7 +192,8 @@ fn k1l_on_unresolved_takes_only_fail() {
 // over, each by the viewport that first read it and its index (`zulu` 1 and `yankee` 3, both on
 // viewport 0); its note says the count 2 and names those two places, and no card's text; the dry
 // run over the same screen answers the same declaration. A reading that passes over without the key
-// names the same places with no key; one without `others` names none and has no note.
+// names the same places with no key; one without `others` names none and has no note (READ-LOUD:
+// its list, unread, then fails its run at the step).
 #[test]
 fn k1l_the_run_records_the_count_key_and_where_each_passed_over_position_stands() {
     let places = vec![
@@ -248,7 +254,11 @@ fn k1l_the_run_records_the_count_key_and_where_each_passed_over_position_stands(
 
     let every_card = admitted("without others", &task_with(None, &[]));
     let (result, device) = run_path(&every_card, &[mixed()]);
-    ended("without others", result);
+    // READ-LOUD: a list that gives no reading fails its run unless it declares `warn`.
+    assert_eq!(
+        failed("without others", result).code().as_str(),
+        ExecutionKernelCode::ContainedTaskListReadingUnresolved.as_str()
+    );
     let recorded = lists(&device);
     let [list] = recorded.as_slice() else {
         panic!("without others: one list: {recorded:?}");
@@ -264,8 +274,9 @@ fn k1l_the_run_records_the_count_key_and_where_each_passed_over_position_stands(
 // warning), and the run then fails at the step with `contained_task_list_reading_unresolved`: the
 // operation, the list's key, `list_position_unread`, the count 1 and the stage `read_list`; `close`
 // never taps, so the run's one input is `open`'s. Over the mixed screen, read whole, the same
-// package ends as it would without the member, tapping `close`. Without the member the screen with
-// the unread card ends the run normally, as before, after the same miss.
+// package ends as it would without the member, tapping `close`. READ-LOUD: without the member the
+// screen with the unread card fails the run the same way, with the same values, after the same
+// miss (the default), where it ended the run normally before.
 #[test]
 fn k1l_6b_a_list_that_must_be_read_whole_fails_its_run_and_one_read_whole_does_not() {
     let task = admitted(
@@ -301,13 +312,60 @@ fn k1l_6b_a_list_that_must_be_read_whole_fails_its_run_and_one_read_whole_does_n
     assert_eq!(ended("fail, whole", result).outcome, TaskOutcome::Success);
     assert_eq!(device.inputs().len(), 2, "open's tap and close's");
 
-    let warning_only = admitted("without", &task_with(Some(json!("pass_over")), &[]));
-    let (result, device) = run_path(&warning_only, &[one_unread()]);
-    assert_eq!(ended("without", result).outcome, TaskOutcome::Success);
+    let by_default = admitted("without", &task_with(Some(json!("pass_over")), &[]));
+    // READ-LOUD: no `on_unresolved` is `fail`.
+    let (result, device) = run_path(&by_default, &[one_unread()]);
+    let default_error = failed("without, unread", result);
+    assert_eq!(default_error.code().as_str(), error.code().as_str());
+    assert_eq!(default_error.outcome().values(), outcome.values());
     let recorded = lists(&device);
     let [list] = recorded.as_slice() else {
         panic!("without: one list: {recorded:?}");
     };
     assert_eq!(list.list, unread(1));
-    assert_eq!(device.inputs().len(), 2, "without: open's tap and close's");
+    assert_eq!(device.inputs().len(), 1, "without: only open's tap");
+}
+
+// READ-LOUD test T4, a `read_list` step (`contracts/resource-readings.md`, "A list that must be
+// read whole"): a reading that declares `on_unresolved: warn` over the screen with the card it
+// cannot read (`alpzz`) records its miss, `list_position_unread` with the count 1, as every reading
+// does (the host writes its warning and publishes nothing), and its run then goes on and ends
+// normally, `close` tapping after `open`, as every reading ended before READ-LOUD. Over the mixed
+// screen, read whole, it records the wanted keys' list and ends the same way.
+#[test]
+fn read_loud_t4_a_reading_that_warns_ends_its_run_after_its_miss_as_before() {
+    let task = admitted(
+        "warn",
+        &task_with(
+            Some(json!("pass_over")),
+            &[("on_unresolved", json!("warn"))],
+        ),
+    );
+    let (result, device) = run_path(&task, &[one_unread()]);
+    assert_eq!(ended("warn, unread", result).outcome, TaskOutcome::Success);
+    let recorded = lists(&device);
+    let [list] = recorded.as_slice() else {
+        panic!("warn, unread: one list: {recorded:?}");
+    };
+    assert_eq!(list.list, unread(1));
+    assert_eq!(device.inputs().len(), 2, "warn: open's tap and close's");
+
+    let (result, device) = run_path(&task, &[mixed()]);
+    assert_eq!(ended("warn, whole", result).outcome, TaskOutcome::Success);
+    let recorded = lists(&device);
+    let [list] = recorded.as_slice() else {
+        panic!("warn, whole: one list: {recorded:?}");
+    };
+    assert_eq!(
+        list.list,
+        Ok(ListReadingRows {
+            rows: vec![row(MEMBERS[0]), row(MEMBERS[2])],
+            confidence_milli: 990,
+        })
+    );
+    assert_eq!(
+        device.inputs().len(),
+        2,
+        "warn, whole: open's tap and close's"
+    );
 }

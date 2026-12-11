@@ -5,7 +5,8 @@
 // board #428): a step of a `linear_steps` task may read a list. Its declaration is the page graph's;
 // it reads from the frame on which its page passed, its guard judged on every viewport, and ends as
 // "List readings" says: the list whole with the step finishing on its last viewport's page, on
-// which the next step decides; an unread position its warning and the run going on to its end; a
+// which the next step decides; an unread position its warning and (READ-LOUD) the run's failure at
+// the step, where the run went on to its end before; a
 // failed scan the run's end with the scan's code at the stage `read_list`, with no retry and no
 // closing decision. Admission runs the reading's member checks in a step plan too and refuses a
 // reading the plan cannot run; the declaration gate refuses a `key` beside `read_list` in both
@@ -43,6 +44,7 @@ use zip::{ZipWriter, write::FileOptions};
 const LINEAR_INVALID: &str = ExecutionKernelCode::ContainedTaskLinearInvalid.as_str();
 const READING_INVALID: &str = ExecutionKernelCode::ContainedTaskResourceReadingInvalid.as_str();
 const UNRESOLVED: &str = ExecutionKernelCode::ContainedTaskResourceReadingUnresolved.as_str();
+const LIST_UNRESOLVED: &str = ExecutionKernelCode::ContainedTaskListReadingUnresolved.as_str();
 const ALIGNMENT_REJECTED: &str = ExecutionKernelCode::SelectionScanAlignmentRejected.as_str();
 
 const WIDTH: u32 = 64;
@@ -727,7 +729,9 @@ fn lk_a_list_is_read_over_three_viewports_and_the_next_step_decides_on_the_last(
 // Test 2 (ruling 3): an empty list, both marks on its one viewport, is whole with no row at the
 // confidence 1000, observed on that frame, and the reading made no input. A list whose second card
 // reads as nothing gives the warning's miss, `list_position_unread` with the count 1, observed on
-// its last viewport, the frame its end check passed on, and the run still ends on done. A scan whose
+// its last viewport, the frame its end check passed on; READ-LOUD: the run then fails at the step
+// with `contained_task_list_reading_unresolved` (the miss's values, stage `read_list`), the
+// reading finishing no step and `close` never tapping, where it ended on done before. A scan whose
 // second viewport is misaligned ends the run with `selection_scan_alignment_rejected`
 // (`unexpected_displacement`) at the stage `read_list`: after the reading's one move nothing is
 // input (no retry), no frame is captured after its last viewport's settle (no closing decision),
@@ -757,8 +761,16 @@ fn lk_an_empty_list_an_unread_position_and_a_failed_scan_end_as_list_readings_sa
     assert_eq!(device.inputs().len(), 2, "empty: open's and close's taps");
 
     let (result, device) = run_path(&task, &[list_with_an_unread_card()]);
-    let outcome = result.unwrap_or_else(|error| panic!("unread: the run ends normally: {error:?}"));
-    assert_eq!(outcome, completed(DONE_PAGE, 3));
+    let error = failed("unread", result);
+    assert_eq!(error.code().as_str(), LIST_UNRESOLVED, "{error}");
+    assert_eq!(value(&error, "reading_id"), json!("read_members"));
+    assert_eq!(value(&error, "fact_key"), json!(LIST_KEY));
+    assert_eq!(
+        value(&error, "reading_problem"),
+        json!("list_position_unread")
+    );
+    assert_eq!(value(&error, "count"), json!(1));
+    assert_eq!(value(&error, "stage"), json!("read_list"));
     let ends = end_frames(&device);
     let [end_frame] = ends.as_slice() else {
         panic!("unread: one end frame: {:?}", kinds(&device));
@@ -774,14 +786,8 @@ fn lk_an_empty_list_an_unread_position_and_a_failed_scan_end_as_list_readings_sa
             }),
         }]
     );
-    assert_eq!(
-        finished(&device),
-        [
-            (0, "open", LIST_PAGE),
-            (1, "read_members", LIST_PAGE),
-            (2, "close", DONE_PAGE),
-        ]
-    );
+    assert_eq!(finished(&device), [(0, "open", LIST_PAGE)]);
+    assert_eq!(device.inputs().len(), 1, "unread: open's tap alone");
 
     let (result, device) = run_path(&task, &misaligned_viewports());
     let error = failed("misaligned", result);
@@ -1013,7 +1019,8 @@ fn lk_the_declaration_gate_refuses_a_key_beside_read_list_in_both_modes() {
 // the end check passing on the third viewport only, at content offsets 0, 24 and 48, and no
 // warning. The list with an unread card: the same miss, and the warning
 // `contained_task_resource_reading_unresolved` with the reading, the key, `list_position_unread` and
-// the count 1. The misaligned scan: the run's code, failure and stage. An operation that reads no
+// the count 1 (READ-LOUD: the run itself fails at the step after recording the miss, where it ended
+// on done before). The misaligned scan: the run's code, failure and stage. An operation that reads no
 // list is refused (`contained_task_resource_reading_invalid`, `close:read_list`).
 #[test]
 fn lk_the_offline_entry_answers_what_the_run_records_on_the_same_viewports() {
@@ -1043,8 +1050,8 @@ fn lk_the_offline_entry_answers_what_the_run_records_on_the_same_viewports() {
 
     let unread = [list_with_an_unread_card()];
     let (result, device) = run_path(&task, &unread);
-    let outcome = result.unwrap_or_else(|error| panic!("unread: the run ends normally: {error:?}"));
-    assert_eq!(outcome, completed(DONE_PAGE, 3));
+    // READ-LOUD: the run's list gives no reading, so the run fails at the step after recording it.
+    assert_eq!(failed("unread", result).code().as_str(), LIST_UNRESOLVED);
     let missed = lists(&device);
     let [recorded] = missed.as_slice() else {
         panic!("unread: one list: {:?}", kinds(&device));

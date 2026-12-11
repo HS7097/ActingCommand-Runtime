@@ -171,9 +171,10 @@ actingcommand_contract::outcome_codes! {
         /// `others: pass_over` passed over (keys `reading_id`, `fact_key`, `count`).
         ContainedTaskResourceReadingPassedOver => "contained_task_resource_reading_passed_over": info / none,
         // Workflow #482 6b (`contracts/resource-readings.md`, "List readings", "A list that must be
-        // read whole"): a list reading that declares `on_unresolved: fail` gave no reading, so its
-        // run fails at the step (keys `reading_id`, `fact_key`, `reading_problem`, `count`,
-        // `stage`).
+        // read whole"): a list reading gave no reading, so its run fails at the step (keys
+        // `reading_id`, `fact_key`, `reading_problem`, `count`, `stage`). READ-LOUD: every list
+        // that does not declare `on_unresolved: warn`, a field list too (`frame_indices` in place
+        // of `stage`).
         ContainedTaskListReadingUnresolved => "contained_task_list_reading_unresolved": error / pack_logic_mismatch,
         ContainedTaskStabilityComparisonFailed => "contained_task_stability_comparison_failed": error / environment_fault,
         ContainedTaskStabilityCounterInvalid => "contained_task_stability_counter_invalid": error / none,

@@ -74,10 +74,13 @@ const MAPPING_UNCERTAIN: &str = "uncertain";
 
 /// Workflow #482 K1-L and 6b (`package` revision 39): the optional members of a `read_list`
 /// object that name the key its count of positions passed over is written under, and what a list
-/// that gives no reading does to its run, with the one word of its closed vocabulary.
+/// that gives no reading does to its run, with the words of its closed vocabulary: `fail`, and
+/// (READ-LOUD, `package` revision 46) `warn`. READ-LOUD: a field list's member of the same name
+/// takes the same words.
 const READ_LIST_PASSED_OVER_FACT_KEY: &str = "passed_over_fact_key";
 const READ_LIST_ON_UNRESOLVED: &str = "on_unresolved";
 const READ_LIST_FAIL: &str = "fail";
+const READ_LIST_WARN: &str = "warn";
 
 /// The members a `read_list` object may hold: [`READ_LIST_MEMBERS`], [`READ_LIST_OTHERS`],
 /// [`READ_LIST_PASSED_OVER_FACT_KEY`] and [`READ_LIST_ON_UNRESOLVED`].
@@ -155,6 +158,22 @@ const FIELD_LIST_MEMBERS: &[&str] = &[
     "valid_for_ms",
     "start",
     "end",
+];
+
+/// The members a `field_lists` entry may hold: [`FIELD_LIST_MEMBERS`] and (READ-LOUD, `package`
+/// revision 46) the optional [`READ_LIST_ON_UNRESOLVED`].
+const FIELD_LIST_DECLARED: &[&str] = &[
+    "id",
+    "group",
+    "key_field",
+    "key_column",
+    "columns",
+    "minimum_confidence_milli",
+    "fact_key",
+    "valid_for_ms",
+    "start",
+    "end",
+    READ_LIST_ON_UNRESOLVED,
 ];
 
 /// Workflow #450 FL-1b: the members a field list's `start` or `end` may declare.
@@ -1719,18 +1738,8 @@ impl Declaration<'_> {
             }
         }
         // Workflow #482 6b: `on_unresolved`, when declared (a `null` is an absent one), is the
-        // word `fail`.
-        if declares(read, READ_LIST_ON_UNRESOLVED) {
-            let on_unresolved_pointer = member_pointer(READ_LIST_ON_UNRESOLVED);
-            let on_unresolved = &read[READ_LIST_ON_UNRESOLVED];
-            self.string(on_unresolved, &on_unresolved_pointer)?;
-            if on_unresolved.as_str() != Some(READ_LIST_FAIL) {
-                return Err(self.error(
-                    &on_unresolved_pointer,
-                    ResourceDeclarationReason::InvalidValue,
-                ));
-            }
-        }
+        // word `fail`, or (READ-LOUD) `warn`.
+        self.on_unresolved(read, &read_pointer)?;
         // Every position is read: the scan declares every member of a select step's but
         // `early_stop`; Runtime admission reads their values and runs a select step's static
         // checks.
@@ -1760,6 +1769,28 @@ impl Declaration<'_> {
             self.required(scan, &scan_pointer, member)?;
         }
         self.scan_end_stationary(scan, &scan_pointer)
+    }
+
+    /// Workflow #482 6b and READ-LOUD (`contracts/resource-readings.md`, "A list that must be read
+    /// whole"): the `on_unresolved` of a `read_list` object or (READ-LOUD, `package` revision 46)
+    /// of a field list, `object`, at `pointer`: when declared (a `null` is an absent one), the word
+    /// `fail` or `warn`; another word is `InvalidValue` and another type `InvalidType`, at
+    /// `<pointer>/on_unresolved`.
+    fn on_unresolved(&self, object: &Map<String, Value>, pointer: &str) -> CliOutcome<()> {
+        if !declares(object, READ_LIST_ON_UNRESOLVED) {
+            return Ok(());
+        }
+        let member_pointer = child(pointer, READ_LIST_ON_UNRESOLVED);
+        let word = &object[READ_LIST_ON_UNRESOLVED];
+        self.string(word, &member_pointer)?;
+        if word
+            .as_str()
+            .is_some_and(|word| word == READ_LIST_FAIL || word == READ_LIST_WARN)
+        {
+            Ok(())
+        } else {
+            Err(self.error(&member_pointer, ResourceDeclarationReason::InvalidValue))
+        }
     }
 
     /// Workflow #503 LIST-C (`contracts/selection-graph.md`, "Declaration"; `package` revision 30):
@@ -1945,19 +1976,22 @@ impl Declaration<'_> {
 
     /// Workflow #450 FL-1b (`contracts/resource-readings.md`, "Lists from fields",
     /// "Declaration"): the structure of a task's `field_lists`, entry by entry: an array, each
-    /// entry an object of exactly [`FIELD_LIST_MEMBERS`] (`UnknownField` for another member,
-    /// `MissingField` for a missing one), its names strings, its `columns` an array of
-    /// `{column, field}` strings, `minimum_confidence_milli` and `valid_for_ms` unsigned
-    /// (`InvalidValue` for a floor beyond 16 bits), and `start` and `end` objects of
-    /// [`FIELD_LIST_CONDITION_MEMBERS`], each an array of strings. The rules of the values, of the
-    /// whole task and of the references are [`Self::field_list_rules`]'.
+    /// entry an object of [`FIELD_LIST_MEMBERS`] (`UnknownField` for a member
+    /// [`FIELD_LIST_DECLARED`] does not hold, `MissingField` for a missing one), its names strings,
+    /// its `columns` an array of `{column, field}` strings, `minimum_confidence_milli` and
+    /// `valid_for_ms` unsigned (`InvalidValue` for a floor beyond 16 bits), and `start` and `end`
+    /// objects of [`FIELD_LIST_CONDITION_MEMBERS`], each an array of strings. READ-LOUD
+    /// (`package` revision 46): beside them the optional `on_unresolved`, [`Self::on_unresolved`]'s
+    /// word. The rules of the values, of the whole task and of the references are
+    /// [`Self::field_list_rules`]'.
     fn field_lists(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
         for (index, entry) in self.array(value, pointer)?.iter().enumerate() {
             let pointer = child(pointer, &index.to_string());
-            let object = self.object(entry, &pointer, FIELD_LIST_MEMBERS)?;
+            let object = self.object(entry, &pointer, FIELD_LIST_DECLARED)?;
             for member in FIELD_LIST_MEMBERS {
                 self.required(object, &pointer, member)?;
             }
+            self.on_unresolved(object, &pointer)?;
             for member in ["id", "group", "key_field", "key_column", "fact_key"] {
                 self.string(&object[member], &child(&pointer, member))?;
             }
@@ -8223,6 +8257,46 @@ mod tests {
                 .expect_err("the target is refused");
             assert_eq!(error.code, "package_invalid", "{}", error.message);
             assert!(error.message.contains(pointer), "{}", error.message);
+        }
+    }
+
+    /// READ-LOUD (`contracts/resource-readings.md`, "A list that must be read whole"; `package`
+    /// revision 46; the coordinator's test T5), the declaration gate's half for a field list: an
+    /// entry's `on_unresolved` takes the words `fail` and `warn`, and a `null` as an absent member,
+    /// on the source path and on the sealed one; any other word is `InvalidValue` and another type
+    /// `InvalidType`, at `/field_lists/0/on_unresolved`. A `read_list` step's member of the same
+    /// name is the execution-kernel test `gate_482_k1l::k1l_on_unresolved_takes_fail_or_warn`.
+    #[test]
+    fn read_loud_a_field_list_takes_on_unresolved_fail_or_warn_and_no_other_word() {
+        let with = |value: &Value| {
+            let mut task = field_list_task();
+            task["field_lists"][0]["on_unresolved"] = value.clone();
+            task
+        };
+        for value in [
+            serde_json::json!("fail"),
+            serde_json::json!("warn"),
+            Value::Null,
+        ] {
+            field_list_gate(&with(&value))
+                .unwrap_or_else(|error| panic!("{value}: refused: {error:?}"));
+            Declaration {
+                file: Path::new("resources/operations/task/task.json"),
+                schema: Some("0.8"),
+            }
+            .bundle(&with(&value), true)
+            .unwrap_or_else(|error| panic!("{value}: the sealed task is refused: {error:?}"));
+        }
+        for (value, reason) in [
+            (serde_json::json!("skip"), "invalid_value"),
+            (serde_json::json!("Warn"), "invalid_value"),
+            (serde_json::json!(7), "invalid_type"),
+        ] {
+            assert_eq!(
+                refusal_at(field_list_gate(&with(&value))),
+                ("/field_lists/0/on_unresolved".to_owned(), reason.to_owned()),
+                "{value}"
+            );
         }
     }
 }

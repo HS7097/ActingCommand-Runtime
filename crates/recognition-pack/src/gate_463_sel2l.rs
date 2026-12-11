@@ -829,9 +829,10 @@ fn sel2l_a_layout_without_the_member_projects_as_before_and_package_20_is_in_ran
     // device system and a shared interrupt's result `person_required`, and the drag within a
     // sought page and OCR-BAND to 42, a seek's `within_page` and a band of one line of a shared
     // read's lines, LINEAR-IDENTITY to 43, a `linear_steps` select step's own `expect_identity`,
-    // MAINT-HOLD to 44, a shared interrupt's result `maintenance`, and LINEAR-AGAIN to 45, a
-    // `linear_steps` task's block gone through again; 20 stays within it.
-    assert_eq!(own, [3, SHARED_READ_REVISION + 25]);
+    // MAINT-HOLD to 44, a shared interrupt's result `maintenance`, LINEAR-AGAIN to 45, a
+    // `linear_steps` task's block gone through again, and READ-LOUD to 46, a list that only warns
+    // when it gives no reading; 20 stays within it.
+    assert_eq!(own, [3, SHARED_READ_REVISION + 26]);
     assert!(package_edge_holds(own, needs));
     assert!(!package_edge_holds([3, SHARED_READ_REVISION - 1], needs));
     assert!(package_edge_holds(own, [3, SHARED_READ_REVISION - 1]));

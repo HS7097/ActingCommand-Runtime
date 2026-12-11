@@ -21,7 +21,10 @@
 //!   Known) is one row. A position read but never fixed, two positions of one key, or a position
 //!   past `MAX_LIST_READING_ROWS` (the 1025th since S168-LB1a, 0.12.55) is a miss: the warning
 //!   `contained_task_resource_reading_unresolved` with its `reading_problem` and `count`, and no
-//!   list. A failure of the scan itself ends the run with its code at the stage `read_list`.
+//!   list. READ-LOUD: the miss then fails the run at the step
+//!   (`contained_task_list_reading_unresolved`), unless the reading declares `on_unresolved:
+//!   warn`, which goes on as every reading did before. A failure of the scan itself ends the run
+//!   with its code at the stage `read_list`.
 //!   S168-LB1a: a list read whole whose record is larger than one observation holds is the miss
 //!   `list_bytes_exceeded`, which the host finds when it takes the list (it alone knows the
 //!   record the run's end would publish).
@@ -48,8 +51,8 @@ use super::{
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
 use actingcommand_contract::outcome::{Outcome, Record};
 use actingcommand_contract::{
-    CandidateFeature, CandidateLayoutKind, CandidateUnknownReason, FactScalar, MAX_FACT_TTL_MS,
-    MAX_LIST_READING_COLUMNS, MAX_LIST_READINGS, MIN_FACT_TTL_MS, TaskSchema,
+    CandidateFeature, CandidateLayoutKind, CandidateUnknownReason, FactScalar, ListOnUnresolved,
+    MAX_FACT_TTL_MS, MAX_LIST_READING_COLUMNS, MAX_LIST_READINGS, MIN_FACT_TTL_MS, TaskSchema,
     list_reading_column_valid, list_reading_fact_key_valid,
     list_reading_passed_over_fact_key_valid,
 };
@@ -90,9 +93,10 @@ struct TaskReadList {
     #[serde(default)]
     passed_over_fact_key: Option<String>,
     /// Workflow #482 6b (`package` revision 39): what a list that gives no reading does to its
-    /// run; absent (or `null`), the run goes on, as before.
+    /// run. READ-LOUD (`package` revision 46): absent (or `null`), the run fails, as with `fail`;
+    /// `warn` writes the warning and goes on, as every list did before.
     #[serde(default)]
-    on_unresolved: Option<TaskListOnUnresolved>,
+    on_unresolved: Option<ListOnUnresolved>,
 }
 
 /// Workflow #503 LIST-A: the closed vocabulary of `read_list.others`.
@@ -102,15 +106,6 @@ enum TaskListOthers {
     /// A position the identity mapping marks none of the wanted keys on every read makes no row
     /// and does not make the list unread.
     PassOver,
-}
-
-/// Workflow #482 6b: the closed vocabulary of `read_list.on_unresolved`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum TaskListOnUnresolved {
-    /// A list that gives no reading fails its run at the step
-    /// (`contained_task_list_reading_unresolved`).
-    Fail,
 }
 
 /// One declared column: the row member `column` holds the fixed reading of the layout's
@@ -138,8 +133,9 @@ pub(super) struct PreparedListReading {
     /// Workflow #482 K1-L: the key the count of positions passed over is written under, beside
     /// the list read whole.
     passed_over_fact_key: Option<String>,
-    /// Workflow #482 6b: the reading declares `on_unresolved: fail`.
-    fails_unresolved: bool,
+    /// READ-LOUD: the reading declares `on_unresolved: warn`; every other reading fails its run
+    /// on a list that gives no reading (Workflow #482 6b's `fail` before it).
+    warns_unresolved: bool,
 }
 
 impl PreparedListReading {
@@ -298,20 +294,34 @@ impl ListReadingMiss {
     }
 
     /// Workflow #482 6b (`contracts/resource-readings.md`, "List readings", "A list that must be
-    /// read whole"): the run's failure for this miss of the `read_list` step `operation_id`, whose
-    /// list is `fact_key` and which declares `on_unresolved: fail`:
+    /// read whole"): the run's failure for this miss of the list `declaration`:
     /// `contained_task_list_reading_unresolved` with the warning's values (`reading_id`,
-    /// `fact_key`, `reading_problem`, `count`) at the stage `read_list`.
-    fn failure(&self, operation_id: &str, fact_key: &str) -> ContainedTaskError {
+    /// `fact_key`, `reading_problem`, `count`). READ-LOUD: every list that does not declare
+    /// `on_unresolved: warn` fails so; a `read_list` step's at the stage `read_list` (`stage`), a
+    /// field list's at its own frames, the warning's `frame_indices` (none for its
+    /// `list_bytes_exceeded`).
+    pub(super) fn failure(
+        &self,
+        declaration: &ListReadingDeclaration,
+        stage: Option<ExecutionKernelLocation>,
+    ) -> ContainedTaskError {
         ContainedTaskError::valued(
             ExecutionKernelCode::ContainedTaskListReadingUnresolved.code(),
             |outcome| {
-                outcome
-                    .reading_id(operation_id)
-                    .fact_key(fact_key)
+                let outcome = outcome
+                    .reading_id(declaration.operation_id.as_str())
+                    .fact_key(declaration.fact_key.as_str())
                     .reading_problem(self.problem)
-                    .count(self.count)
-                    .stage(ExecutionKernelLocation::ReadList)
+                    .count(self.count);
+                let outcome = match stage {
+                    Some(stage) => outcome.stage(stage),
+                    None => outcome,
+                };
+                if declaration.frame_indices.is_empty() {
+                    outcome
+                } else {
+                    outcome.frame_indices(declaration.frame_indices.iter().copied())
+                }
             },
         )
     }
@@ -805,7 +815,7 @@ pub(super) fn prepare_list_readings(
             scan: read.scan,
             pass_over: read.others == Some(TaskListOthers::PassOver),
             passed_over_fact_key: read.passed_over_fact_key,
-            fails_unresolved: read.on_unresolved == Some(TaskListOnUnresolved::Fail),
+            warns_unresolved: read.on_unresolved == Some(ListOnUnresolved::Warn),
         }));
     }
     Ok(())
@@ -991,10 +1001,11 @@ impl PreparedContainedTask {
     /// ListReading`]; the step's last viewport is returned, on which the step finishes. A failure
     /// of the scan ends the run with its code at the stage `read_list`, publishing nothing.
     /// Workflow #428 S168-LK: the step of a page graph and of a step plan alike; its scan and its
-    /// list are [`Self::scan_list`]'s. Workflow #482 6b: a reading that declares `on_unresolved:
-    /// fail` whose list gave no reading (its miss, or the one the runtime found of the list it was
-    /// given whole, [`ContainedTaskRuntime::list_reading_unkept`]) ends the run with
-    /// `contained_task_list_reading_unresolved` once the list's record is made.
+    /// list are [`Self::scan_list`]'s. Workflow #482 6b: a reading whose list gave no reading (its
+    /// miss, or the one the runtime found of the list it was given whole,
+    /// [`ContainedTaskRuntime::list_reading_unkept`]) ends the run with
+    /// `contained_task_list_reading_unresolved` once the list's record is made. READ-LOUD: so does
+    /// every reading but one that declares `on_unresolved: warn`, which goes on after its warning.
     pub(super) fn read_list_step<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -1012,13 +1023,11 @@ impl PreparedContainedTask {
             false,
         )?;
         let missed = scanned.list.as_ref().err().copied();
+        let declaration =
+            prepared.declaration(&operation.id, scanned.passed_over, &scanned.positions);
         runtime
             .record(ContainedTaskTrace::ListReading {
-                declaration: prepared.declaration(
-                    &operation.id,
-                    scanned.passed_over,
-                    &scanned.positions,
-                ),
+                declaration: declaration.clone(),
                 captured_at: scanned.captured_at,
                 list: scanned.list,
             })
@@ -1026,10 +1035,12 @@ impl PreparedContainedTask {
         // Asked after every list read whole, so that what the runtime found of one list is never
         // read for another.
         let missed = missed.or_else(|| runtime.list_reading_unkept());
-        if prepared.fails_unresolved
+        if !prepared.warns_unresolved
             && let Some(miss) = missed
         {
-            return Err(miss.failure(&operation.id, &prepared.fact_key).into());
+            return Err(miss
+                .failure(&declaration, Some(ExecutionKernelLocation::ReadList))
+                .into());
         }
         Ok(scanned.last)
     }

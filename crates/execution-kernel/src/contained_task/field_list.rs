@@ -25,6 +25,11 @@
 //! - **The traces.** A whole list records [`ContainedTaskTrace::ListReadingFrame`] for its end
 //!   frame, then [`ContainedTaskTrace::ListReading`]; a miss records only the latter, with the
 //!   frames it names (`frame_indices`). The host takes them as a `read_list` step's.
+//! - **READ-LOUD.** Once the list's record is made, a list that gave no reading (its miss, or the
+//!   one the runtime found of the list it was given whole,
+//!   `ContainedTaskRuntime::list_reading_unkept`) fails the run with
+//!   `contained_task_list_reading_unresolved` at its frames, as a `read_list` step's fails at its
+//!   step, unless the list declares `on_unresolved: warn`, which goes on as every list did before.
 //!
 //! The core never folds, sums or picks: a key read on two frames is `list_duplicate_key`.
 
@@ -38,9 +43,9 @@ use crate::codes::ExecutionKernelCode;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Outcome, StateProblem};
 use actingcommand_contract::{
-    FactScalar, FieldListCondition, FieldListDeclaration, FieldListTask, MAX_LIST_READING_ROWS,
-    OcrFieldPrivacy, OcrFieldReason, OcrFieldRecord, OcrFieldType, OcrFieldValue,
-    OcrFieldsDeclaration, ocr_confidence_milli, validate_field_lists,
+    FactScalar, FieldListCondition, FieldListDeclaration, FieldListTask, ListOnUnresolved,
+    MAX_LIST_READING_ROWS, OcrFieldPrivacy, OcrFieldReason, OcrFieldRecord, OcrFieldType,
+    OcrFieldValue, OcrFieldsDeclaration, ocr_confidence_milli, validate_field_lists,
 };
 use actingcommand_recognition_pack::{RecognitionEvaluator, TargetKind};
 use serde::{Deserialize, Deserializer};
@@ -145,6 +150,9 @@ pub(super) struct PreparedFieldList {
     valid_for_ms: u64,
     start: FieldListCondition,
     end: FieldListCondition,
+    /// READ-LOUD: the list declares `on_unresolved: warn`; every other list fails its run when it
+    /// gives no reading.
+    warns_unresolved: bool,
 }
 
 impl PreparedFieldList {
@@ -174,6 +182,7 @@ impl PreparedFieldList {
             valid_for_ms: declaration.valid_for_ms,
             start: declaration.start.clone(),
             end: declaration.end.clone(),
+            warns_unresolved: declaration.on_unresolved == Some(ListOnUnresolved::Warn),
         }
     }
 
@@ -619,6 +628,8 @@ impl PreparedContainedTask {
     /// on every frame its `end`. A frame that meets `end` decides the list: a whole list records
     /// `ListReadingFrame` and `ListReading` on this frame, a miss `ListReading` alone. A frame
     /// collected after the list was decided fails the run (`contained_task_state_invalid`).
+    /// READ-LOUD: so does a list decided on this frame that gives no reading, with
+    /// `contained_task_list_reading_unresolved`, unless it declares `on_unresolved: warn`.
     pub(super) fn judge_field_list_frame<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -677,7 +688,8 @@ impl PreparedContainedTask {
 
     /// Workflow #450 FL-1b: at a successful end, before the readings join, each list that
     /// collected frames and was not decided records its miss `list_end_unseen` on the frame
-    /// captured last.
+    /// captured last. READ-LOUD: the miss then fails the run, unless the list declares
+    /// `on_unresolved: warn`.
     pub(super) fn record_field_lists_end_unseen<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -704,10 +716,14 @@ impl PreparedContainedTask {
 }
 
 /// The traces of a decided list on the frame captured last (`captured_at`): a whole list binds
-/// that frame (`ListReadingFrame`) and records its rows; a miss records itself.
+/// that frame (`ListReadingFrame`) and records its rows; a miss records itself. READ-LOUD: then a
+/// list that gave no reading, its miss or the one the runtime found of the list it was given whole
+/// ([`ContainedTaskRuntime::list_reading_unkept`], asked after every list read whole as a
+/// `read_list` step asks), fails the run with `contained_task_list_reading_unresolved` and the
+/// warning's values, its `frame_indices` among them, unless it declares `on_unresolved: warn`.
 fn record_field_list<R: ContainedTaskRuntime>(
     runtime: &mut R,
-    list: &PreparedFieldList,
+    prepared: &PreparedFieldList,
     read: FieldListRead,
     captured_at: SystemTime,
 ) -> Result<(), ContainedTaskRunError<R::Error>> {
@@ -716,18 +732,24 @@ fn record_field_list<R: ContainedTaskRuntime>(
             runtime
                 .record(ContainedTaskTrace::ListReadingFrame { captured_at })
                 .map_err(ContainedTaskRunError::Boundary)?;
-            (list.declaration(Vec::new()), Ok(rows))
+            (prepared.declaration(Vec::new()), Ok(rows))
         }
         FieldListRead::Missed {
             miss,
             frame_indices,
-        } => (list.declaration(frame_indices), Err(miss)),
+        } => (prepared.declaration(frame_indices), Err(miss)),
     };
+    let missed = list.as_ref().err().copied();
     runtime
         .record(ContainedTaskTrace::ListReading {
-            declaration,
+            declaration: declaration.clone(),
             captured_at,
             list,
         })
-        .map_err(ContainedTaskRunError::Boundary)
+        .map_err(ContainedTaskRunError::Boundary)?;
+    let missed = missed.or_else(|| runtime.list_reading_unkept());
+    match missed {
+        Some(miss) if !prepared.warns_unresolved => Err(miss.failure(&declaration, None).into()),
+        _ => Ok(()),
+    }
 }

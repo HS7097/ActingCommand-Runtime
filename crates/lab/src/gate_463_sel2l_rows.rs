@@ -1127,9 +1127,10 @@ fn sel2l_rows_the_generated_package_is_admitted_at_package_20_and_refused_below(
     // within a sought page and OCR-BAND to [3, 42], a seek's `within_page` and a band of one line
     // of a shared read's lines, LINEAR-IDENTITY to [3, 43], a select step's own
     // `expect_identity` in a step plan, MAINT-HOLD to [3, 44], an interrupt page's result
-    // `maintenance`, and LINEAR-AGAIN to [3, 45], a step plan's block gone through again; [20, 20]
-    // stays within it.
-    assert_eq!(own, [3, 45]);
+    // `maintenance`, LINEAR-AGAIN to [3, 45], a step plan's block gone through again, and
+    // READ-LOUD to [3, 46], a list that only warns when it gives no reading; [20, 20] stays within
+    // it.
+    assert_eq!(own, [3, 46]);
     assert!(package_edge_holds(own, [20, 20]));
     assert!(!package_edge_holds([3, 19], [20, 20]));
 }

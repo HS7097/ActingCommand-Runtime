@@ -3438,10 +3438,10 @@ pub trait ContainedTaskRuntime {
     }
 
     /// Workflow #482 6b (`contracts/resource-readings.md`, "List readings", "A list that must be
-    /// read whole"): asked once a `read_list` step's `ListReading` record carried its list whole,
-    /// the miss this runtime found of that list itself and for which it keeps nothing for the
-    /// run's end (`list_bytes_exceeded`: only the runtime that writes the list's record measures
-    /// it), `None` when it keeps the list. The default keeps every list.
+    /// read whole"): asked once a `read_list` step's `ListReading` record carried its list whole (and,
+    /// READ-LOUD, a field list's), the miss this runtime found of that list itself and for which
+    /// it keeps nothing for the run's end (`list_bytes_exceeded`: only the runtime that writes the
+    /// list's record measures it), `None` when it keeps the list. The default keeps every list.
     fn list_reading_unkept(&mut self) -> Option<ListReadingMiss> {
         None
     }

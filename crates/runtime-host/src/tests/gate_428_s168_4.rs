@@ -421,6 +421,33 @@ pub(super) fn completed(host: &RuntimeHost, receipt: &RuntimeReceipt) {
     );
 }
 
+// READ-LOUD: the run of `read_members` failed because its list of `fact_key` gave no reading,
+// `contained_task_list_reading_unresolved` with the step's id, the key, `problem`, `count` and the
+// stage `read_list`.
+fn list_unresolved(receipt: &RuntimeReceipt, fact_key: &str, problem: &str, count: u32) {
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Failed,
+        "{problem}: {:?}",
+        receipt.outcome()
+    );
+    let outcome = receipt.outcome();
+    assert_eq!(
+        outcome.code().as_str(),
+        "contained_task_list_reading_unresolved",
+        "{problem}: {outcome:?}"
+    );
+    for (key, value) in [
+        ("reading_id", serde_json::json!("read_members")),
+        ("fact_key", serde_json::json!(fact_key)),
+        ("reading_problem", serde_json::json!(problem)),
+        ("count", serde_json::json!(count)),
+        ("stage", serde_json::json!("read_list")),
+    ] {
+        assert_eq!(outcome.value(key), Some(&value), "{problem}: {key}");
+    }
+}
+
 // Every `fact.published` record of `key`, in ledger order.
 pub(super) fn publications(host: &RuntimeHost, key: &str) -> Vec<FactRecord> {
     let mut events = host
@@ -799,11 +826,13 @@ fn list_reading_empty_list_is_known() {
 }
 
 // S168-4 test 3, the host: after a run published the list, a run whose list shows a card whose
-// name reads as nothing, and a run whose list shows two cards that read `member-00`, each succeed
-// and publish nothing: the key's record from before stays byte for byte, and each writes one
-// warning row of the task diagnostic, `contained_task_resource_reading_unresolved` with the
-// step's id, the key, `list_position_unread` or `list_duplicate_key` and the count 1, an error row
-// of the post-admission phase without a target.
+// name reads as nothing, and a run whose list shows two cards that read `member-00`, each publish
+// nothing: the key's record from before stays byte for byte, and each writes one warning row of
+// the task diagnostic, `contained_task_resource_reading_unresolved` with the step's id, the key,
+// `list_position_unread` or `list_duplicate_key` and the count 1, an error row of the
+// post-admission phase without a target. READ-LOUD: each run then fails with
+// `contained_task_list_reading_unresolved` (the same values, stage `read_list`), where it
+// succeeded before.
 #[test]
 fn list_reading_miss_publishes_nothing() {
     let root = TempDir::new().expect("tempdir");
@@ -825,7 +854,7 @@ fn list_reading_miss_publishes_nothing() {
     ] {
         device.shows(vec![screen, detail()]);
         let (receipt, correlation_id) = run(&host, ALIAS, &package);
-        completed(&host, &receipt);
+        list_unresolved(&receipt, LIST_KEY, problem, 1);
         assert_eq!(
             record(&host, ALIAS, LIST_KEY).as_ref(),
             Some(&before),
@@ -1236,10 +1265,12 @@ fn list_reading_full_store_refused() {
 // lowers, for its own key only, the bound the host measures a list's record against, so the fake
 // device's six rows meet it (`set_list_observation_bytes_for_test`; the 512 KiB itself is
 // `gate_428_s168_lb1a::lb1a_a_list_is_measured_against_the_observation_bytes`). After a run
-// published the list, a run whose list is over the bound succeeds and publishes nothing: the key's
-// record from before stays byte for byte, and the step writes one warning row,
+// published the list, a run whose list is over the bound publishes nothing: the key's record from
+// before stays byte for byte, and the step writes one warning row,
 // `contained_task_resource_reading_unresolved` with the step's id, the key,
 // `list_bytes_exceeded` and `count` 6, the rows read, an error row of the post-admission phase.
+// READ-LOUD: the run then fails with `contained_task_list_reading_unresolved` (the same values,
+// stage `read_list`), where it succeeded before.
 #[test]
 fn list_reading_over_observation_bytes_is_a_miss() {
     const BYTES_KEY: &str = "inventory.list.example_kind_e";
@@ -1255,7 +1286,7 @@ fn list_reading_over_observation_bytes_is_a_miss() {
     crate::host::set_list_observation_bytes_for_test(BYTES_KEY, 64);
     device.shows(vec![list(0..6), detail()]);
     let (receipt, correlation_id) = run(&host, ALIAS, &package);
-    completed(&host, &receipt);
+    list_unresolved(&receipt, BYTES_KEY, "list_bytes_exceeded", 6);
     assert_eq!(
         record(&host, ALIAS, BYTES_KEY).as_ref(),
         Some(&before),

@@ -1086,6 +1086,10 @@ mod gate_482_t;
 // over beside its list read whole, and a list that must be read whole fails its run when it
 // cannot be written.
 mod gate_482_k1l;
+// READ-LOUD: a scheduled run whose list gives no reading fails, no outcome of it says it recorded
+// its list and the rule that stops on that outcome is not stopped; one read whole without a row
+// succeeds and its pool reads that row 0.
+mod gate_read_loud;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`.
 mod gate_511_hostdesk1;
