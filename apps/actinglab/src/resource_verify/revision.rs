@@ -129,6 +129,9 @@
 //! - **A `linear_steps` task's block gone through again**, 45 (LINEAR-AGAIN): the member `again`
 //!   of a task file, whatever it holds, in a `linear_steps` pack, read where the kernel's admission
 //!   reads it, a row of [`ROWS`].
+//! - **A list that only warns when it gives no reading**, 46 (READ-LOUD): the word `warn` of a list
+//!   reading's `on_unresolved`, and a field list's `on_unresolved`, whatever it holds, in a pack of
+//!   either mode, two rows of [`ROWS`].
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -276,6 +279,10 @@ const MAINTENANCE_REVISION: u64 = 44;
 /// Revision 45: a `linear_steps` task's block gone through again when its round did not take
 /// (LINEAR-AGAIN), the member `again` of a task file (a row of [`ROWS`]).
 const AGAIN_REVISION: u64 = 45;
+/// Revision 46: a list that only warns when it gives no reading (READ-LOUD), the word `warn` of an
+/// operation's `read_list.on_unresolved` and the member `on_unresolved` of a field list (two rows
+/// of [`ROWS`]).
+const READ_LOUD_REVISION: u64 = 46;
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
 /// and the members it reads: an operation's `expect_after`, its `expect_identity` and that one's
 /// `choice_of` (beside [`OPERATIONS`], [`SELECT`] and [`OPERATION_ID`]).
@@ -420,10 +427,10 @@ const fn when(
 /// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
 /// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and (the
 /// drag within a sought page, and OCR-BAND) 42, and (MAINT-HOLD) 44, and (LINEAR-AGAIN) 45, and
-/// the register sections they cite, and the B train's sections, put into a revision: each with
-/// its file, its place, what it holds, its condition and its revision
+/// (READ-LOUD) 46, and the register sections they cite, and the B train's sections, put into a
+/// revision: each with its file, its place, what it holds, its condition and its revision
 /// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
-const ROWS: [Row; 75] = [
+const ROWS: [Row; 77] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -902,6 +909,26 @@ const ROWS: [Row; 75] = [
         Place::Top,
         Condition::LinearSteps,
         AGAIN_REVISION,
+    ),
+    // 46, READ-LOUD (contracts/resource-readings.md, "A list that must be read whole"): a list
+    // reading's `on_unresolved` holding the word `warn`, which every Runtime before it refuses at
+    // its declaration gate (`InvalidValue` at `/operations/<i>/read_list/on_unresolved`: it took the
+    // word `fail` alone), in a pack of either mode; `fail` and `null` keep row 39's revision. And a
+    // field list's `on_unresolved`, the member of an entry of a task file's `field_lists`, whatever
+    // it holds (`null` too), which every Runtime before it refuses at its declaration gate
+    // (`UnknownField` at `/field_lists/<i>/on_unresolved`), in a pack of either mode.
+    holding(
+        TASK,
+        "on_unresolved",
+        Place::Under("read_list"),
+        Holds::Text("warn"),
+        READ_LOUD_REVISION,
+    ),
+    row(
+        TASK,
+        "on_unresolved",
+        Place::Under("field_lists"),
+        READ_LOUD_REVISION,
     ),
 ];
 

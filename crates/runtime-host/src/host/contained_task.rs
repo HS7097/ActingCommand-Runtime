@@ -5552,9 +5552,9 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         self.within_run(|run| run.diagnostic_select_passed_over(outcome))
     }
 
-    /// Workflow #482 6b: the list the step recorded last whole and this host did not keep, its
-    /// record being over the observation's bytes (`list_bytes_exceeded`, whose warning row is
-    /// already written).
+    /// Workflow #482 6b: the list the step (READ-LOUD: or a field list) recorded last whole and
+    /// this host did not keep, its record being over the observation's bytes
+    /// (`list_bytes_exceeded`, whose warning row is already written).
     fn list_reading_unkept(&mut self) -> Option<ListReadingMiss> {
         self.unkept_list.take()
     }

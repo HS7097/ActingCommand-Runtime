@@ -12,7 +12,7 @@
 //   x 0 (`item`, or `last`, the last item), the item's name code at x 1 (its red level; a code past
 //   the dictionary reads `unlisted`), its amount at x 2 (red level), the two confidences at x 3 (red
 //   for the name, green for the amount, in hundredths), the previous arrow at x 4 and a final mark
-//   at x 5. The fields `name` (a dictionary entry, `member-00` to `member-06`) and `amount` (an
+//   at x 5. The fields `name` (a dictionary entry, `member-00` to `member-31`) and `amount` (an
 //   integer) of the group `row` are read on both pages; the step `next` taps from `item` to the
 //   next item or to `last`. Its field list `list_a` is keyed by the name (`id`), with the column
 //   `count` of the amount or without columns, a floor of 900, starts where the previous arrow does
@@ -35,7 +35,9 @@
 // of this build.
 
 use super::gate_308_l4b::{ALIAS, CardNames, HEIGHT, WIDTH, member, single_frame_select_package};
+use super::gate_373_nav6::b43_recorded_failure;
 use super::gate_387_d1c::ladder_manifest;
+use super::gate_read_loud::Scheduled;
 use super::instance_workers::{phases, wait_for_ladder_end};
 use super::*;
 use actingcommand_contract::outcome::StateProblem;
@@ -59,6 +61,8 @@ use serde_json::{Value, json};
 const LIST_KEY: &str = "inventory.list.example_kind_a";
 const OTHER_KEY: &str = "inventory.list.example_kind_b";
 const UNRESOLVED: &str = "contained_task_resource_reading_unresolved";
+// READ-LOUD: the run's failure of a list that gave no reading.
+const LIST_UNRESOLVED: &str = "contained_task_list_reading_unresolved";
 // The documents of the fields collector's evidence: one per collected frame, and the fields report.
 const OBSERVATION_SCHEMA: &str = "actingcommand.runtime.post-admission-ocr-observation.v1";
 const REPORT_SCHEMA: &str = "actingcommand.runtime.post-admission-ocr-comparison-envelope.v1";
@@ -73,9 +77,9 @@ const AMOUNT_X: usize = 2;
 const CONFIDENCE_X: usize = 3;
 const PREVIOUS_X: usize = 4;
 const FINAL_X: usize = 5;
-// Name codes below it read `member-0<code>`; the code `UNLISTED` reads a name out of the
-// dictionary.
-const KNOWN_NAMES: u8 = 7;
+// Name codes below it read `member-<code>`, two digits; the code `UNLISTED` reads a name out of the
+// dictionary. READ-LOUD (its test T2, a list of thirty items) raised it from 7.
+const KNOWN_NAMES: u8 = 32;
 const UNLISTED: u8 = 200;
 
 const ITEM: [u8; 3] = [200, 0, 200];
@@ -447,6 +451,13 @@ struct ListRun {
 
 // The request of one manual run of `package` on the device, with its correlation.
 fn run_request(package: &Path) -> (RuntimeRequest, CorrelationId) {
+    run_request_on(ALIAS, package)
+}
+
+// The request of one manual run of `package` on the instance `alias`, with its correlation.
+// READ-LOUD fix round 1: the direct runs of tests T1 and T2 on the policy instance, processed in
+// process ([`process`]) as every run of this file is, with no client's bounded wait for the receipt.
+pub(super) fn run_request_on(alias: &str, package: &Path) -> (RuntimeRequest, CorrelationId) {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let correlation = ids.mint_correlation_id().expect("correlation");
     let correlation_id = *correlation.transport();
@@ -458,7 +469,7 @@ fn run_request(package: &Path) -> (RuntimeRequest, CorrelationId) {
         EventSource::Cli,
         unix_ms_now().expect("wall clock"),
         RuntimeOperation::run_contained_task(
-            ALIAS,
+            alias,
             ids.mint_holder_id().expect("holder"),
             ContainedTaskRequest::new(package.display().to_string()).expect("task request"),
         ),
@@ -467,7 +478,7 @@ fn run_request(package: &Path) -> (RuntimeRequest, CorrelationId) {
     (request, correlation_id)
 }
 
-fn process(host: &RuntimeHost, request: &RuntimeRequest) -> RuntimeReceipt {
+pub(super) fn process(host: &RuntimeHost, request: &RuntimeRequest) -> RuntimeReceipt {
     let connection =
         ConnectionId::new(NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed)).expect("connection");
     host.process_request_for_test(request, connection)
@@ -567,6 +578,42 @@ fn completed(host: &RuntimeHost, receipt: &RuntimeReceipt) {
     );
 }
 
+// READ-LOUD: the run failed because its list gave no reading,
+// `contained_task_list_reading_unresolved` with the producer's `id` and `fact_key`, `problem` and
+// `count`; the `read_list` step's (`READ_ID`) at the stage `read_list`, a field list's with no stage
+// and the warning's `frame_indices` (none when it names no frame).
+fn assert_list_unresolved(
+    run: &ListRun,
+    (id, fact_key): (&str, &str),
+    problem: &str,
+    count: u32,
+    frame_indices: &[u32],
+) {
+    let outcome = run.receipt.outcome();
+    assert_eq!(
+        run.receipt.state(),
+        RuntimeReceiptState::Failed,
+        "{problem}: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.code().as_str(),
+        LIST_UNRESOLVED,
+        "{problem}: {outcome:?}"
+    );
+    assert_eq!(outcome.value("reading_id"), Some(&json!(id)), "{problem}");
+    assert_eq!(
+        outcome.value("fact_key"),
+        Some(&json!(fact_key)),
+        "{problem}"
+    );
+    assert_eq!(outcome.value("reading_problem"), Some(&json!(problem)));
+    assert_eq!(outcome.value("count"), Some(&json!(count)), "{problem}");
+    let stage = (id == READ_ID).then(|| json!("read_list"));
+    assert_eq!(outcome.value("stage"), stage.as_ref(), "{problem}");
+    let named = (!frame_indices.is_empty()).then(|| json!(frame_indices));
+    assert_eq!(outcome.value("frame_indices"), named.as_ref(), "{problem}");
+}
+
 fn ended_on_success(receipt: &RuntimeReceipt) -> bool {
     matches!(
         receipt.result(),
@@ -601,6 +648,8 @@ struct Fields {
     // `back` taps from `last` to an item or to `done`: a run shown an item after `last` collects a
     // frame of the list after its end; one shown `done` ends there.
     back_after_end: bool,
+    // READ-LOUD: the list's `on_unresolved` word, when it declares one.
+    on_unresolved: Option<&'static str>,
 }
 
 impl Fields {
@@ -610,6 +659,7 @@ impl Fields {
             count: false,
             max_frames: 256,
             back_after_end: false,
+            on_unresolved: None,
         }
     }
 }
@@ -654,6 +704,9 @@ fn fields_package(fields: Fields) -> Vec<u8> {
         "start": {"forbidden": ["mark/previous"]},
         "end": {"page_ids": ["last"]}
     });
+    if let Some(word) = fields.on_unresolved {
+        list["on_unresolved"] = json!(word);
+    }
     let mut operations = vec![json!({
         "id": "next", "from": "item", "to": ["item", "last"],
         "click": {"kind": "point", "x": 40, "y": 50}, "unguarded_trusted_coordinate": true
@@ -700,7 +753,7 @@ fn fields_package(fields: Fields) -> Vec<u8> {
                 field("amount", json!({"type": "unsigned_integer", "min": 0, "max": 999}))
             ],
             "limits": {"max_frames": fields.max_frames, "max_items": 512, "max_string_bytes": 64,
-                       "max_total_bytes": 65_536, "max_truth_entries": 16},
+                       "max_total_bytes": 65_536, "max_truth_entries": 32},
             "outcome_key": "fields_recorded"
         },
         "scheduling_outcome": {"mappings": [
@@ -801,6 +854,12 @@ fn scan() -> Value {
 // The package `neutral.list.task` of the S168-4 host gate, its step `read_members` reading the
 // cards' keys only into `fact_key`, then `leave` to the detail page.
 fn read_list_package(fact_key: &str) -> Vec<u8> {
+    read_list_package_with(fact_key, None)
+}
+
+// READ-LOUD: [`read_list_package`] whose reading declares the `on_unresolved` word `on_unresolved`,
+// when one is given.
+fn read_list_package_with(fact_key: &str, on_unresolved: Option<&str>) -> Vec<u8> {
     let identities = (0..=6).map(member).collect::<Vec<_>>();
     let space = json!({"width": WIDTH, "height": HEIGHT});
     let layout = json!({
@@ -836,7 +895,7 @@ fn read_list_package(fact_key: &str) -> Vec<u8> {
         "timeout_ms": 40_000,
         "max_steps": 2
     });
-    let task = json!({
+    let mut task = json!({
         "schema_version": "0.9",
         "task_id": "task",
         "game": "neutral",
@@ -874,6 +933,9 @@ fn read_list_package(fact_key: &str) -> Vec<u8> {
             }
         ]
     });
+    if let Some(word) = on_unresolved {
+        task["operations"][0]["read_list"]["on_unresolved"] = json!(word);
+    }
     let color = |id: &str, x: u32, expected: [u8; 3]| {
         json!({"type": "color", "id": id, "region": {"x": x, "y": 0, "width": 1, "height": 1},
                "expected": expected})
@@ -1364,9 +1426,12 @@ struct MissCase<'a> {
     frame_indices: Vec<u32>,
 }
 
-// FL-2 test 2: after a run published the list, each way a list is not whole succeeds as a
-// `read_list` miss does (in the same host, a `read_list` step whose card reads as nothing), publishes
-// nothing, keeps the key's record byte for byte and writes exactly one warning row,
+// FL-2 test 2: after a run published the list, each way a list is not whole ends as a `read_list`
+// miss does (in the same host, a `read_list` step whose card reads as nothing): READ-LOUD, it fails
+// with `contained_task_list_reading_unresolved` and the warning's values (the field list's with its
+// `frame_indices` and no stage, the `read_list` step's at the stage `read_list`), where it succeeded
+// before. Each publishes nothing, keeps the key's record byte for byte and writes exactly one warning
+// row,
 // `contained_task_resource_reading_unresolved` with the list's id and key, its `reading_problem`,
 // `count` and `frame_indices` (the fields report's frame indices): an item whose name is out of the
 // dictionary (`list_position_unread`, 1, [1]; its values are the `read_list` miss's plus
@@ -1412,8 +1477,13 @@ fn field_list_miss_keeps_record() {
     unread[2] = UNREADABLE;
     device.shows(vec![Screen::Cards(unread), Screen::Detail]);
     let listed = run(&host, &read_list);
-    completed(&host, &listed.receipt);
-    assert!(ended_on_success(&listed.receipt), "{:?}", listed.receipt);
+    assert_list_unresolved(
+        &listed,
+        (READ_ID, OTHER_KEY),
+        "list_position_unread",
+        1,
+        &[],
+    );
     let read_list_miss = one_miss_row(&root, &host, listed.correlation_id);
     assert_eq!(
         read_list_miss["data"]["error"]["outcome"]["values"]["reading_problem"],
@@ -1475,12 +1545,7 @@ fn field_list_miss_keeps_record() {
     {
         device.shows(screens);
         let miss = run(&host, package);
-        completed(&host, &miss.receipt);
-        assert!(
-            ended_on_success(&miss.receipt),
-            "{problem}: {:?}",
-            miss.receipt
-        );
+        assert_list_unresolved(&miss, (LIST_ID, LIST_KEY), problem, count, &frame_indices);
         assert_kept(&host, LIST_KEY, &before);
         assert_eq!(publications(&host, LIST_KEY).len(), 1, "{problem}");
         let row = one_miss_row(&root, &host, miss.correlation_id);
@@ -1519,7 +1584,17 @@ fn field_list_miss_keeps_record() {
         .collect::<Vec<_>>();
     device.shows(items(&shown));
     let long = run(&host, &list);
-    completed(&host, &long.receipt);
+    assert_list_unresolved(
+        &long,
+        (LIST_ID, LIST_KEY),
+        "list_position_unread",
+        65,
+        &(0..64).collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        long.receipt.outcome().value("frame_indices_total"),
+        Some(&json!(65))
+    );
     assert_kept(&host, LIST_KEY, &before);
     let row = one_miss_row(&root, &host, long.correlation_id);
     assert_field_list_miss(
@@ -1721,9 +1796,11 @@ fn fill_store(host: &RuntimeHost) {
 
 // FL-2 test 4, the store's refusals as for a `read_list` step, both producers in one host. The byte
 // bound (lowered for each producer's own key, as S168-LB1a's host test lowers it): after each
-// published its list of six rows, a list over the bound succeeds, publishes nothing, keeps the
-// record from before and writes one warning row `list_bytes_exceeded` with `count` 6, and the two
-// rows' values are the same but the producer's id and key: the field list's names no frame. A full
+// published its list of six rows, a list over the bound publishes nothing, keeps the record from
+// before and writes one warning row `list_bytes_exceeded` with `count` 6, and the two rows' values
+// are the same but the producer's id and key: the field list's names no frame. READ-LOUD: each such
+// run then fails with `contained_task_list_reading_unresolved` (`list_bytes_exceeded`, 6; the field
+// list's with no frame and no stage, the step's at `read_list`), where it succeeded before. A full
 // store: each producer's list under a new key is refused at its publication, the run fails
 // `contained_task_resource_reading_rejected`, the reason is the failure's native detail
 // `<list id>:fact_store_capacity_exceeded` (as the contract keeps it), nothing is published or
@@ -1777,7 +1854,7 @@ fn field_list_full_store_refused() {
         let before = record(&host, key).expect("the list's record");
         device.shows(screens);
         let over = run(&host, package);
-        completed(&host, &over.receipt);
+        assert_list_unresolved(&over, (id, key), "list_bytes_exceeded", 6, &[]);
         assert_kept(&host, key, &before);
         assert_eq!(
             publications(&host, key).len(),
@@ -1864,7 +1941,8 @@ fn field_list_full_store_refused() {
 // end: each miss row is an error row of the post-admission phase without a target whose outcome,
 // `contained_task_resource_reading_unresolved`, carries `list_start_unseen` (3, [0]) or
 // `list_end_unseen` (2, [1]) with `frame_indices`, and its values are, member for member, the
-// values the host wrote.
+// values the host wrote. READ-LOUD: both runs fail (`contained_task_list_reading_unresolved`), where
+// they succeeded before; the rows are written all the same.
 #[test]
 fn field_list_row_read_by_ledger_8() {
     let root = TempDir::new().expect("tempdir");
@@ -1881,10 +1959,16 @@ fn field_list_row_read_by_ledger_8() {
     let host = start(&root, &device);
     device.shows(changed(three_items(), 0, |item| item.previous = true));
     let started_inside = run(&host, &list);
-    completed(&host, &started_inside.receipt);
+    assert_list_unresolved(
+        &started_inside,
+        (LIST_ID, LIST_KEY),
+        "list_start_unseen",
+        3,
+        &[0],
+    );
     device.shows(three_items());
     let no_end = run(&host, &short);
-    completed(&host, &no_end.receipt);
+    assert_list_unresolved(&no_end, (LIST_ID, LIST_KEY), "list_end_unseen", 2, &[1]);
     let written = [
         (
             "list_start_unseen",
@@ -2123,7 +2207,9 @@ fn field_list_read_by_the_lists_reader() {
 
 // One producer of FL-2 test 4's refusals on a full store: its package, which publishes under a new
 // key, the screens on which the store refuses its list, and the screens on which its list is not
-// whole (a miss: the run completes and publishes nothing).
+// whole (a miss: the run completes and publishes nothing). READ-LOUD: so that a miss still completes
+// its run, each producer's list declares `on_unresolved: warn`, which keeps the run of a list that
+// gives no reading as it was before; a list read whole is the same with or without it.
 struct Producer {
     package: PathBuf,
     key: &'static str,
@@ -2141,14 +2227,21 @@ fn producers(packages: &TempDir) -> [Producer; 2] {
             package: write_package(
                 packages,
                 "fields-new.zip",
-                fields_package(Fields::list(OTHER_KEY)),
+                fields_package(Fields {
+                    on_unresolved: Some("warn"),
+                    ..Fields::list(OTHER_KEY)
+                }),
             ),
             key: OTHER_KEY,
             refused: items(&[(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]),
             missed: changed(three_items(), 1, |item| item.name = UNLISTED),
         },
         Producer {
-            package: write_package(packages, "read-new.zip", read_list_package(READ_KEY)),
+            package: write_package(
+                packages,
+                "read-new.zip",
+                read_list_package_with(READ_KEY, Some("warn")),
+            ),
             key: READ_KEY,
             refused: vec![cards(0..6), Screen::Detail],
             missed: vec![Screen::Cards(unread), Screen::Detail],
@@ -2639,4 +2732,153 @@ fn refused_run_starts_the_ladder_a_failed_direct_run_starts() {
         assert!(host.fatal_error().expect("runtime health").is_none());
         host.close().expect("close the host");
     }
+}
+
+// ---- READ-LOUD (contracts/resource-readings.md, "A list that must be read whole").
+
+// READ-LOUD test T2, a field list on a scheduled run (the host and the policy of
+// `gate_read_loud`'s test T1: the budget fixture's one task, its `feedback_stop` its own outcome
+// `fields_recorded`, the policy instance alone on the fake provider, the wall clock): after
+// a direct run published the list of thirty items (`member-00` to `member-29`, thirty frames), a
+// run the policy dispatches over the same thirty items, the sixteenth of which (frame 15) shows a
+// name out of the dictionary, fails with `contained_task_list_reading_unresolved`: the list's id
+// and key, `list_position_unread`, the count 1 and `frame_indices` [15], no stage. The run's records
+// hold `task.failed` and no completed terminal, so no outcome of it says `fields_recorded`; the
+// pair's latest run is this failed one; nothing more is published, so the record from before
+// stays; and the next round of the policy does not stop the task by its `feedback_stop`: its
+// decision says `task_eligible`, which the evaluator writes only when the stop is false (the pair's
+// latest run failed, so no outcome of the pair is projected), and not `feedback_stop_true`.
+// READ-LOUD fix round 1: the direct run is processed in process (`run_request_on`, `process`), as
+// every run of this file is; over a client connection its thirty items outran the client's wait for
+// the receipt on CI.
+#[test]
+fn read_loud_t2_a_scheduled_field_list_whose_middle_frame_names_no_entry_fails_its_run() {
+    const ITEMS: u8 = 30;
+    let root = TempDir::new().expect("tempdir");
+    let device = Device::new();
+    let fixture = Scheduled::start(
+        &root,
+        &fields_package(Fields::list(LIST_KEY)),
+        &device.state,
+        device.id,
+        Arc::new(ShownFields::default()),
+    );
+    let thirty = || items(&(0..ITEMS).map(|code| (code, code + 1)).collect::<Vec<_>>());
+    device.shows(thirty());
+    let (direct, _) = run_request_on(POLICY_INSTANCE_ALIAS, &fixture.path);
+    completed(&fixture.host, &process(&fixture.host, &direct));
+    let before = publications(&fixture.host, LIST_KEY);
+    let [published] = before.as_slice() else {
+        panic!("one publication of the list: {before:#?}");
+    };
+    assert_eq!(rows_of(published).len(), usize::from(ITEMS));
+
+    device.shows(changed(thirty(), 15, |item| item.name = UNLISTED));
+    let (context, answer) = fixture.dispatch(61);
+    let error = answer.expect_err("the scheduled run fails");
+    assert!(!error.is_fatal(), "{error:?}");
+    assert_eq!(error.code(), LIST_UNRESOLVED, "{error:?}");
+    let failure = b43_recorded_failure(&fixture.host, context.run_id());
+    for (key, value) in [
+        ("reading_id", json!(LIST_ID)),
+        ("fact_key", json!(LIST_KEY)),
+        ("reading_problem", json!("list_position_unread")),
+        ("count", json!(1)),
+        ("frame_indices", json!([15])),
+    ] {
+        assert_eq!(failure.outcome.value(key), Some(&value), "{key}");
+    }
+    assert_eq!(failure.outcome.value("stage"), None);
+    let types = fixture.run_record_types(context.run_id());
+    assert!(types.contains(&EventType::TaskFailed), "{types:?}");
+    assert!(!types.contains(&EventType::TaskCompleted), "{types:?}");
+    assert_eq!(fixture.latest_run(), (context.run_id(), true));
+    assert_eq!(publications(&fixture.host, LIST_KEY), before);
+
+    let reasons = Scheduled::reasons(&fixture.next_round(62));
+    assert!(
+        !reasons.iter().any(|code| code == "feedback_stop_true"),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons.iter().any(|code| code == "task_eligible"),
+        "{reasons:?}"
+    );
+    assert!(
+        fixture
+            .host
+            .fatal_error()
+            .expect("runtime health")
+            .is_none()
+    );
+    fixture.host.close().expect("close the host");
+}
+
+// READ-LOUD test T4, the host's half: a field list and a `read_list` step that each declare
+// `on_unresolved: warn`, each after a run that published its list read whole, end a run whose list
+// gives no reading as every list did before READ-LOUD: the run completes on success, writes exactly
+// one warning row (`list_position_unread`, the field list's naming frame 1), publishes nothing and
+// keeps the record from before byte for byte.
+#[test]
+fn read_loud_t4_a_list_that_warns_completes_writes_its_row_and_publishes_nothing() {
+    let root = TempDir::new().expect("tempdir");
+    let fields = write_package(
+        &root,
+        "fields-warn.zip",
+        fields_package(Fields {
+            on_unresolved: Some("warn"),
+            ..Fields::list(LIST_KEY)
+        }),
+    );
+    let read_list = write_package(
+        &root,
+        "read-warn.zip",
+        read_list_package_with(OTHER_KEY, Some("warn")),
+    );
+    let device = Device::new();
+    let host = start(&root, &device);
+    device.shows(three_items());
+    completed(&host, &run(&host, &fields).receipt);
+    device.shows(vec![cards(0..6), Screen::Detail]);
+    completed(&host, &run(&host, &read_list).receipt);
+    let field_before = record(&host, LIST_KEY).expect("the field list's record");
+    let read_before = record(&host, OTHER_KEY).expect("the read_list step's record");
+
+    device.shows(changed(three_items(), 1, |item| item.name = UNLISTED));
+    let field_miss = run(&host, &fields);
+    completed(&host, &field_miss.receipt);
+    assert!(
+        ended_on_success(&field_miss.receipt),
+        "{:?}",
+        field_miss.receipt
+    );
+    assert_field_list_miss(
+        &one_miss_row(&root, &host, field_miss.correlation_id),
+        "list_position_unread",
+        1,
+        &[1],
+    );
+
+    let mut unread = (0..6).map(patch).collect::<Vec<_>>();
+    unread[2] = UNREADABLE;
+    device.shows(vec![Screen::Cards(unread), Screen::Detail]);
+    let read_miss = run(&host, &read_list);
+    completed(&host, &read_miss.receipt);
+    assert!(
+        ended_on_success(&read_miss.receipt),
+        "{:?}",
+        read_miss.receipt
+    );
+    let row = one_miss_row(&root, &host, read_miss.correlation_id);
+    assert_eq!(
+        row["data"]["error"]["outcome"]["values"]["reading_problem"],
+        "list_position_unread"
+    );
+
+    assert_kept(&host, LIST_KEY, &field_before);
+    assert_kept(&host, OTHER_KEY, &read_before);
+    assert_eq!(publications(&host, LIST_KEY).len(), 1);
+    assert_eq!(publications(&host, OTHER_KEY).len(), 1);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
 }

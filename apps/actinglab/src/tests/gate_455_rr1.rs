@@ -527,10 +527,10 @@ fn rr1_lab_both_files_need_package_28_and_a_bundle_below_it_is_refused() {
     // to [3, 35], Workflow #506 S4 (register §1.572) to [3, 36], Workflow #500 SEEK to [3, 37],
     // Workflow #482 K1-S1 to [3, 38], Workflow #482 K1-L and K1-S2 to [3, 39], Workflow #482
     // LOOP-EMPTY to [3, 40], Workflow #479 APP-SYS and PERSON to [3, 41], the drag within a
-    // sought page and OCR-BAND to [3, 42], LINEAR-IDENTITY to [3, 43], MAINT-HOLD to [3, 44], and
-    // LINEAR-AGAIN to [3, 45].
+    // sought page and OCR-BAND to [3, 42], LINEAR-IDENTITY to [3, 43], MAINT-HOLD to [3, 44],
+    // LINEAR-AGAIN to [3, 45], and READ-LOUD to [3, 46].
     let own = own_package();
-    assert_eq!(own, [3, 45]);
+    assert_eq!(own, [3, 46]);
     let needed = [GOAL_TABLES_PACKAGE_REVISION, GOAL_TABLES_PACKAGE_REVISION];
     assert!(package_edge_holds(own, needed));
     assert!(
@@ -578,13 +578,13 @@ fn named_tables(class: &str) -> Value {
 // revision table (`standard-pack build`'s): a zip whose `goal-tables.json` writes `names` needs
 // 32, whatever the member holds, and the same file without the member keeps 28; the name
 // written inside a table counts nothing (the reader refuses it there). This build declares
-// [3, 45] (Workflow #506 S1, register §1.564, raised it from [3, 32] to [3, 33], Workflow #506 S2,
+// [3, 46] (Workflow #506 S1, register §1.564, raised it from [3, 32] to [3, 33], Workflow #506 S2,
 // register §1.570, to [3, 34], Workflow #506 S5, register §1.571, to [3, 35], Workflow #506 S4,
 // register §1.572, to [3, 36], Workflow #500 SEEK to [3, 37], Workflow #482 K1-S1 to [3, 38],
 // Workflow #482 K1-L and K1-S2 to [3, 39], Workflow #482 LOOP-EMPTY to [3, 40], Workflow #479
 // APP-SYS and PERSON to [3, 41], the drag within a sought page and OCR-BAND to [3, 42],
-// LINEAR-IDENTITY to [3, 43], MAINT-HOLD to [3, 44], and LINEAR-AGAIN to [3, 45]) and places such
-// a zip; an installer of [3, 31] refuses it at its
+// LINEAR-IDENTITY to [3, 43], MAINT-HOLD to [3, 44], LINEAR-AGAIN to [3, 45], and READ-LOUD to
+// [3, 46]) and places such a zip; an installer of [3, 31] refuses it at its
 // `package` edge and places the zip of 28.
 #[test]
 fn rr4a_lab_a_tables_file_that_writes_names_needs_package_32_and_one_without_keeps_28() {
@@ -608,7 +608,7 @@ fn rr4a_lab_a_tables_file_that_writes_names_needs_package_32_and_one_without_kee
     assert_eq!(revision_of(&inside), 28, "the member of the document only");
 
     let own = own_package();
-    assert_eq!(own, [3, 45]);
+    assert_eq!(own, [3, 46]);
     let named = [
         GOAL_TABLE_NAMES_PACKAGE_REVISION,
         GOAL_TABLE_NAMES_PACKAGE_REVISION,

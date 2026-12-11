@@ -296,10 +296,12 @@ the frames it reaches their pages on:
   instants they convert to (each frame's capture time plus the countdown it shows) lie within
   (`frames` - 1) × `interval_ms` + 1000 ms of one another, the latest minus the earliest;
   otherwise the miss is `no_agreement`. Its reading is the handed-off frame's countdown.
-- **A miss never fails the run.** Each mark that gave no reading is the warning
+- **A mark's miss never fails the run.** Each mark that gave no reading is the warning
   `contained_task_resource_reading_unresolved` (`reading_id`, `fact_key`, `reading_problem`;
   [Host](#host) writes it), the run settles as it would without the mark, and an earlier fact of
-  the key stays until its own expiry. A run that fails or is cancelled joins nothing and
+  the key stays until its own expiry. READ-LOUD (`package` revision 46): this holds for a mark
+  only; a list that gives no reading fails its run unless it declares `on_unresolved: warn`
+  (section "A list that must be read whole" below). A run that fails or is cancelled joins nothing and
   publishes nothing. Workflow #506 S5: a text that a declared word stands for, and a frame on
   which a declared check passed, are no miss: each gives its number, a published integer as any
   ("A check that stands for the number" above); a text no word declares stays
@@ -487,7 +489,15 @@ The detail `<id>:fact_observation_invalid` also names a reading that a fact reco
 A refused run is a failed run for the policy (`failure_streak`). None of these codes triggers
 stuck recovery. `contained_task_resource_reading_unresolved` is no failure code since Workflow
 #384 D2-S2: a mark that gives no reading is a warning (task diagnostic row above) and the run
-settles as it would without it; it adds nothing to `failure_streak`.
+settles as it would without it; it adds nothing to `failure_streak`. A list that gives no reading
+writes the same warning and then, unless it declares `on_unresolved: warn`, fails its run with
+`contained_task_list_reading_unresolved` (READ-LOUD; "A list that must be read whole" below).
+That code is none of the codes above, and unlike them it can start stuck recovery: its class is
+`pack_logic_mismatch`, so with the shipped triggers a scheduled run's failure on a physical
+instance starts the recovery ladder at its first rung, `return_home` (within the instance's
+cool-down window, the ladder is kept for the window's end), and its pair waits for that window to
+end. For the policy it is a failure that is rerun only, which repeating never pauses; "A list that
+must be read whole" says what follows it.
 
 **What the Lab shows of a miss** (Workflow #482 6a, 0.12.111). The Lab's `run show` and
 `standard-pack trial` answer an ended run's misses, read from its task diagnostic stream, as
@@ -760,7 +770,7 @@ only; the numbers and names are neutral examples, not values:
 | `guard` | required, any guard a select step takes; judged on every viewport | `MissingField` @ `/operations/<i>/guard` |
 | `others` | optional (Workflow #503 LIST-A, since 0.12.90, `package` revision 27): the one word `pass_over` of a closed vocabulary, `null` being an absent member; a card the identity mapping marks none of the wanted keys then makes no row and does not make the list unread (section "A list of the wanted keys only" below). Without it every rule of this section is as before, byte for byte | another word: `InvalidValue` @ `…/read_list/others`; another type: `InvalidType` @ `…/read_list/others`; a Runtime before 0.12.90: `UnknownField` @ `…/read_list/others`; Workflow #503 LIST-B: `pass_over` over a picture identity whose pool holds no `other` entry, which could never pass a card over: admission's `read_list/others` |
 | `passed_over_fact_key` | optional (Workflow #482 K1-L, since 0.12.112, `package` revision 39), beside `others: pass_over` only, `null` being an absent member: the integer instance fact key the count of positions passed over is written under, beside the list read whole (section "How many were passed over" below); a mark's key rule (under `resource.` or `inventory.`, never under `inventory.list.`) and unique among every key the task writes, its own list's included | beside no `others`, under `inventory.list.`, outside a mark's key rule, or a key the task writes elsewhere (a mark's keys, another list's count): `InvalidValue` @ `…/read_list/passed_over_fact_key`; another type: `InvalidType`; a Runtime before 0.12.112: `UnknownField` |
-| `on_unresolved` | optional (Workflow #482 6b, since 0.12.112, `package` revision 39): the one word `fail` of a closed vocabulary, `null` being an absent member; a list that gives no reading then fails its run at the step (section "A list that must be read whole" below). Without it a list that gives no reading warns and the run goes on, as before | another word: `InvalidValue` @ `…/read_list/on_unresolved`; another type: `InvalidType`; a Runtime before 0.12.112: `UnknownField` |
+| `on_unresolved` | optional (Workflow #482 6b, since 0.12.112, `package` revision 39): a word of a closed vocabulary, `null` being an absent member: `fail`, and (READ-LOUD, `package` revision 46) `warn`. A list that gives no reading fails its run at the step, absent or with `fail`; with `warn` it warns and the run goes on, as every list did before READ-LOUD (section "A list that must be read whole" below) | another word: `InvalidValue` @ `…/read_list/on_unresolved`; another type: `InvalidType`; a Runtime before 0.12.112: `UnknownField`; `warn` before READ-LOUD: `InvalidValue` |
 | the operation's other members | as the table "Members of a `read_list` step" below says | as that table says |
 | any other member of `read_list` | none | `UnknownField` @ `…/read_list/<member>` |
 
@@ -875,10 +885,12 @@ id, `fact_key`, `reading_problem`, and `count`: the unread positions, the repeat
 `count` is an optional value S168-4 adds to that code, [v012-register.md](v012-register.md)
 §1.291 S168C-3),
 written at once as one task diagnostic row of kind `error` (`TaskDiagnosticErrorData::Recognition`,
-phase `post_admission`, without `target_id`) on the step's last viewport. The step completes, the
-run goes on and settles as it would without the list, and the key's earlier record stays until
-its own expiry. A list that gave no reading is never written in part: no row, no empty list and
-no earlier value is published for it.
+phase `post_admission`, without `target_id`) on the step's last viewport, and the key's earlier
+record stays until its own expiry. READ-LOUD: the run then fails at the step (section "A list
+that must be read whole" below), unless the reading declares `on_unresolved: warn`, whose step
+completes and whose run goes on and settles as it would without the list, as every reading did
+before. A list that gave no reading is never written in part: no row, no empty list and no
+earlier value is published for it.
 
 A failure of the scan itself (the start, a settle, an alignment, a gap, the spacing,
 `selection_scan_identity_mismatch`, the end, `selection_scan_bounds_exceeded`, the page, the
@@ -981,7 +993,8 @@ scan's `spacing.columns`.
   reading.
 
 A list without the member reads every card as before: an unwanted card is
-`list_position_unread`, and the run writes no count. A selection step that reads the same mark,
+`list_position_unread` (READ-LOUD: which fails the run unless the reading declares
+`on_unresolved: warn`), and the run writes no count. A selection step that reads the same mark,
 the end of a field list on a page outside its capture, and a single reading that takes "no card"
 for zero are not part of Workflow #503 LIST-A.
 
@@ -1014,7 +1027,7 @@ an instance fact the rule reads as any integer fact (`{"source": "fact"}`,
 - **Its cost.** One more fact identity of the instance's bound, as a list's
   (section "Capacity and reserved keys").
 
-### A list that must be read whole (Workflow #482 6b, since 0.12.112)
+### A list that must be read whole (Workflow #482 6b, since 0.12.112; READ-LOUD, the default)
 
 A `read_list` that declares `"on_unresolved": "fail"` makes a list that gives no reading a failure
 of its run: after the step records its miss (its warning row is written as for every list, on the
@@ -1023,8 +1036,48 @@ step's last viewport), the run ends at the step with `contained_task_list_readin
 `count` as the warning gives them, `stage` `read_list`), before any later step, and counts as a
 failed run. `list_bytes_exceeded`, which only the host finds when it takes the list, fails the run
 the same way: the kernel asks the host after every list it handed over whole
-(`ContainedTaskRuntime::list_reading_unkept`). A list read whole ends the run as before, and a
-reading without the member warns and goes on, as before.
+(`ContainedTaskRuntime::list_reading_unkept`). A list read whole ends the run as before.
+
+READ-LOUD (the coordinator's ruling; `package` revision 46): this is the default. A list that
+gives no reading, of a `read_list` step or of a field list ("Lists from fields" below), by any of
+its misses (`list_position_unread`, `list_duplicate_key`, `list_rows_exceeded`, `list_start_unseen`,
+`list_end_unseen`, `list_bytes_exceeded`), fails its run so, whether it declares `fail` or nothing:
+a run that settled as a success without the list's reading said a failure was a success, and the
+warning reached only the run's diagnostic stream. Only a list that declares
+`"on_unresolved": "warn"` warns and goes on, as every list did before. A field list fails at its own
+frames: the same code and values, no `stage`, and the warning's `frame_indices` (none for
+`list_bytes_exceeded`); its run ends on the frame the list was decided on, or at its successful end
+for `list_end_unseen`. Nothing else changes: the warning row is written first, the list is written
+whole or not at all, and a key the whole list does not hold still counts 0. The failed run
+publishes none of its other readings either and runs no later step, and a rule's `feedback_stop`
+that reads the run's outcome is no longer met by it (a failed run projects no outcome). What
+follows the failure (READ-LOUD fix round 1; [policy-suspension.md](policy-suspension.md), with the
+shipped values of `distribution/windows/actingd.defaults.json`):
+
+- *Rerun only.* The code is not one of the failures that accumulate (policy-suspension.md, "Which
+  failures accumulate"): its failure identity never repeats the one before, its count of the same
+  error stays 1, and failures in a row never pause the rule. A rule that pauses at a first failure
+  still pauses at this one: a task marked `sensitive`, an `escalation_threshold` of 1, a
+  `retry_limit` of 0 with `action` `pause`.
+- *Stuck recovery.* Its class is `pack_logic_mismatch`, which the shipped trigger `pack_logic` takes
+  at the stage `task`: a scheduled run's failure on a physical instance (its `stuck_recovery` not
+  `false`) starts the recovery ladder at its first rung, `return_home`, or, within the instance's
+  cool-down window (`cooldown_secs`, 600 by default), has it suppressed and kept for that window's
+  end. Either way the pair (instance, task) is not dispatched on that instance again before the
+  window ends, its first failure included (#503 LADDER-HOLD; policy-suspension.md, "A pair whose
+  runs keep failing", *A failure that met the recovery ladder*). A direct run starts no ladder
+  (`rules.direct_runs` `exempt`) and holds nothing.
+- *Failures in a row* (#503 PACE, the same section). From the pair's second failure in a row in one
+  activity window, it waits `scheduling.unavailable_probe`'s interval after each failure's
+  settlement: 1, 2, 4, 8 and 16 minutes, then 30 for every later one, never past the window's end.
+  A failure whose wait is the longest counts against the pair when another scheduled run succeeded
+  on the instance since the pair's previous failure (and its record is not
+  `performance_tax_exempt`); when that count reaches the rule's `on_failure.escalation_threshold`,
+  in a window the policy knows, the pair is set aside on that instance until the window's end,
+  which ends it by itself. While nothing else succeeds there it is never set aside, and once its
+  waits reach the longest it is tried again every 30 minutes.
+
+A mark's miss still never fails its run.
 
 ### A list of cards identified by pictures (Workflow #503 LIST-B, since 0.12.93)
 
@@ -1402,6 +1455,7 @@ names are neutral examples:
 | `valid_for_ms` | `1..=31_536_000_000` | `…/valid_for_ms` |
 | `start` | `{page_ids?, required?, forbidden?}` with at least one condition: `page_ids` 1 or 2 distinct field pages; `required` and `forbidden` each 0 to 8 distinct template or colour targets of the task (no OCR, so a condition makes no provider call) | `…/start`, `…/start/<member>`, `…/start/<member>/<k>` |
 | `end` | `{page_ids, required?, forbidden?}`: `page_ids` 1 or 2 distinct pages, each a field page and a terminal page of the fields' `fields_recorded` mapping; the rest as `start` | `…/end/<member>`, `…/end/<member>/<k>` |
+| `on_unresolved` | optional (READ-LOUD, `package` revision 46): `fail` or `warn`, a `read_list` step's words, `null` being an absent member. Absent or `fail`, a list that gives no reading fails its run; `warn`, it warns and the run goes on, as every field list did before (section "A list that must be read whole" above) | another word: `InvalidValue` @ `…/on_unresolved`; another type: `InvalidType`; a Runtime before READ-LOUD: `UnknownField` |
 | any other member | none | `UnknownField` @ `…/<member>` |
 
 The pointers lie below `/field_lists/<i>`. Wrong JSON types are `InvalidType` and absent members
@@ -1447,8 +1501,9 @@ report and its projection do not change.
 3. **A frame's reading.** The key and every column are `resolved` ([ocr-fields.md](ocr-fields.md))
    and each observation's confidence (`ocr_confidence_milli`) is present and at least
    `minimum_confidence_milli`. Otherwise the frame is unresolved: `list_position_unread`. A
-   low-confidence key or value therefore fails the list, never the run (a field the package marks
-   `required` still ends the run when it does not resolve, as every field does).
+   low-confidence key or value therefore fails the list (a field the package marks `required`
+   still ends the run when it does not resolve, as every field does); READ-LOUD: and the list's
+   miss fails the run, unless the list declares `on_unresolved: warn`.
 4. **Repeats.** A key read on two frames of the list, adjacent or not, with equal or different
    columns, is `list_duplicate_key`. The core never folds, never sums and never picks one (the
    coordinator's decision of 11-13: the measured repeats were different items sharing a display
@@ -1486,7 +1541,12 @@ frame indices in ascending order, at most 64 with `frame_indices_total` past tha
 as one task diagnostic row, on the frame the list was decided on, or for `list_end_unseen` on the
 frame captured last at the run's successful end. With the frame index, `run evidence` and the
 fields projection show that frame's text, reason and confidence. A list that is not whole writes
-nothing, in part or empty, and the key's earlier record stays. A failed or cancelled run publishes
+nothing, in part or empty, and the key's earlier record stays. READ-LOUD: after the row the run
+fails with `contained_task_list_reading_unresolved` (`reading_id` the list's `id`, `fact_key`,
+`reading_problem`, `count` and `frame_indices` as the warning gives them, no `stage`), on that
+frame or at that end, unless the list declares `on_unresolved: warn`; `list_bytes_exceeded`, which
+the host finds when it takes the list whole, fails it the same way, the kernel asking after every
+field list it handed over whole as after a `read_list` step's. A failed or cancelled run publishes
 nothing; its fields report is saved as before.
 
 **Bounds.** Rows: at most `max_frames`, at most 256, so the 1024-row bound of a record list
@@ -1513,7 +1573,14 @@ one end and one key per tab or category; a list maximum reads 1 to 16 lists), no
   `ListReading` with the list's declaration (`operation_id` the list's `id`), the frames a miss
   names riding with it. At a successful end, before the readings join, a list that collected frames
   and was not decided records `ListReading` with `list_end_unseen` on the frame captured last; the
-  kernel notes every frame a run captures for it.
+  kernel notes every frame a run captures for it. READ-LOUD: once `ListReading` is recorded, a list
+  that gave no reading (its miss, or `ContainedTaskRuntime::list_reading_unkept` asked after a list
+  handed over whole) fails the run with `contained_task_list_reading_unresolved`, unless the list
+  declares `on_unresolved: warn`. Fix round 1: the kernel judges every list due on the same frame,
+  or at the successful end, and records each one's `ListReading` before it fails the run with the
+  first such list's values, so no list's warning row is lost (this revision admits one list per
+  task; the order holds for more). A record that fails, and a frame collected after its list was
+  decided, still end the run at once.
 - **The host.** Every trace is one the host takes for a `read_list` step, in an order it accepts:
   a whole list is published at the run's successful end with `source_detector`
   `list_reading:<entry task>/<list id>` and `source_snapshot_id`

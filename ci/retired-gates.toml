@@ -2222,3 +2222,11 @@ test = "actingcommand-runtime-host::lib::tests::gate_503_pace::pace_p8_a_an_acti
 ruling = "SETASIDE-KEEP (the coordinator's ruling of 12-10; contracts/policy-suspension.md, \"A pair whose runs keep failing\", *Released, its evidence kept*)"
 reason = "Renamed: the name said that a catalogue's activation clears every pair, while since SETASIDE-KEEP an activation keeps a pair whose task it binds as before, releases one whose task it binds otherwise (its failures in a row kept) and drops one whose task it holds no more; the test now pins those three, and keeps its second half (a restart starts with no pair)."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_503_pace::pace_p8_a_an_activation_releases_only_a_pair_whose_task_it_binds_anew_and_a_restart_clears_every_pair, in the same host.toml row (#503 PACE), with the same fixture and the same restart half."
+
+# exec.toml, the row of Workflow #482 K1-L (its test 2; READ-LOUD).
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_482_k1l::k1l_on_unresolved_takes_only_fail"
+ruling = "READ-LOUD (the coordinator's ruling L2 and its test T5; package 46; contracts/resource-readings.md, \"A list that must be read whole\")"
+reason = "Renamed: the name said that on_unresolved takes the one word fail, and the test refused warn as its other word, while since READ-LOUD the member takes fail and warn; the test now admits both and refuses other words."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_482_k1l::k1l_on_unresolved_takes_fail_or_warn, in the exec.toml row of READ-LOUD: fail, warn and null admitted beside others or not, skip and Warn InvalidValue and a number InvalidType at the member's pointer."

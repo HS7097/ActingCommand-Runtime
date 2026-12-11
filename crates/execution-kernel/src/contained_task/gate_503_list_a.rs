@@ -699,7 +699,8 @@ fn list_a_a_position_known_in_one_viewport_and_passed_over_in_another_is_unread(
 // the offline entry over the same screen answers the same declaration and list. The note the host
 // writes for it is `contained_task_resource_reading_passed_over` with the reading, the key and the
 // count 2, and no card's text. The same run without the member records the miss of the two other
-// cards, a declaration that counts nothing and no note.
+// cards, a declaration that counts nothing and no note (READ-LOUD: and then fails at the step,
+// `contained_task_list_reading_unresolved`, where it ended normally before).
 #[test]
 fn list_a_the_run_says_how_many_positions_it_passed_over() {
     let task = passing_over();
@@ -738,9 +739,13 @@ fn list_a_the_run_says_how_many_positions_it_passed_over() {
     }
 
     let (result, device) = run_path(&reading_every_card(), &[mixed()]);
-    let outcome =
-        result.unwrap_or_else(|error| panic!("without: the run ends normally: {error:?}"));
-    assert_eq!(outcome.outcome, TaskOutcome::Success);
+    match result {
+        Err(ContainedTaskRunError::Task(error)) => assert_eq!(
+            error.code().as_str(),
+            ExecutionKernelCode::ContainedTaskListReadingUnresolved.as_str()
+        ),
+        other => panic!("without: the run fails at the step, got {other:?}"),
+    }
     let recorded = lists(&device);
     let [list] = recorded.as_slice() else {
         panic!("without: one list: {recorded:?}");

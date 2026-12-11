@@ -455,6 +455,10 @@ mod gate_linear_identity;
 // pack, and nothing else so.
 #[path = "gate_linear_again.rs"]
 mod gate_linear_again;
+// READ-LOUD: the revision table counts a list reading's `on_unresolved: warn` and a field list's
+// `on_unresolved` as `package` 46, in a pack of either mode, and nothing else so.
+#[path = "gate_read_loud.rs"]
+mod gate_read_loud;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

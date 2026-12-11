@@ -437,8 +437,10 @@ fn k1l_a_list_read_whole_publishes_how_many_it_passed_over_beside_it() {
 }
 
 // Test 2 (K1-L): after a run published the list and its count, a run whose list shows a card that
-// reads as nothing (card 6) succeeds, warns `list_position_unread`, and publishes neither the list
-// nor the count: both records from before stay byte for byte.
+// reads as nothing (card 6) warns `list_position_unread`, and publishes neither the list nor the
+// count: both records from before stay byte for byte. READ-LOUD: the run then fails with
+// `contained_task_list_reading_unresolved` (`list_position_unread`, count 1), where it succeeded
+// before; its warning row stays.
 #[test]
 fn k1l_a_list_that_gives_no_reading_publishes_neither_the_list_nor_its_count() {
     let root = TempDir::new().expect("tempdir");
@@ -461,7 +463,24 @@ fn k1l_a_list_that_gives_no_reading_publishes_neither_the_list_nor_its_count() {
 
     device.shows(vec![list([0, 3, 6]), detail()]);
     let (receipt, correlation_id) = run(&host, ALIAS, &package);
-    completed(&host, &receipt);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Failed,
+        "{:?}",
+        receipt.outcome()
+    );
+    assert_eq!(
+        receipt.outcome().code().as_str(),
+        ExecutionKernelCode::ContainedTaskListReadingUnresolved.as_str()
+    );
+    assert_eq!(
+        receipt.outcome().value("reading_problem"),
+        Some(&serde_json::json!("list_position_unread"))
+    );
+    assert_eq!(
+        receipt.outcome().value("count"),
+        Some(&serde_json::json!(1))
+    );
     assert_eq!(
         (
             publications(&host, LIST_KEY),
