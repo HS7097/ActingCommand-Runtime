@@ -2448,19 +2448,17 @@ impl PreparedContainedTask {
                 self.still_slots_frame(runtime, &StillSlots::of(layout), first, timing, still_for)?;
             FirstCapture::holding(held, started)
         };
-        let captured = self
-            .capture_frame_from(
-                runtime,
-                observation,
-                None,
-                None,
-                timing,
-                None,
-                scoped.then_some(deadline),
-                None,
-                None,
-            )
-            .map_err(ContainedTaskRunError::from)?;
+        let captured = self.capture_frame_from(
+            runtime,
+            observation,
+            None,
+            None,
+            timing,
+            None,
+            scoped.then_some(deadline),
+            None,
+            None,
+        )?;
         let mut frame = match captured {
             Ok(frame)
                 if crate::page_anchor_matches(
