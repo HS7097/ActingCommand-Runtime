@@ -2754,7 +2754,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's confirmation frame shows another page.",
+      "description": "A select step's confirmation frame shows another page: a selected candidate's confirmation frame, or (EMPTY-CONFIRM) the frame that confirms the end a single-frame select decided on its one frame (on_empty, a passed-over end or a linear loop's exit).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2797,9 +2797,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.10",
-      "description": "The confirmation frame of a select step that confirms by its decision (select.confirm decision) led to a different decision than the frame it was chosen on: the actionable candidates' IDs, click boxes or statuses, the selected candidate or the outcome key differ. Workflow #404 FS-3 (since 0.12.43): for a step that confirms by tracking (select.confirm track, confirm track), the confirmation frame's decision selected no candidate (selection_kind names its kind) or one whose anchor match origin lies farther than the step's track_px from the chosen one's (shift_px, the Chebyshev distance in pixels). No input was made.",
-      "common_causes": "The list moved or changed between the two frames; for confirm track, the target moved farther than track_px, left the frame, or another candidate now ranks first.",
-      "handling": "Retry on the next frame; if it repeats, the layout's rows are unstable. For confirm track, compare shift_px with track_px: a target that moves this far between two frames needs a larger track_px."
+      "description": "The confirmation frame of a select step that confirms by its decision (select.confirm decision) led to a different decision than the frame it was chosen on: the actionable candidates' IDs, click boxes or statuses, the selected candidate or the outcome key differ. Workflow #404 FS-3 (since 0.12.43): for a step that confirms by tracking (select.confirm track, confirm track), the confirmation frame's decision selected no candidate (selection_kind names its kind) or one whose anchor match origin lies farther than the step's track_px from the chosen one's (shift_px, the Chebyshev distance in pixels). No input was made. EMPTY-CONFIRM: also a single-frame select whose decision on its one frame ended it (on_empty, a passed-over end or a linear loop's exit), when the frame that was to confirm that end decided another end, the step took that frame up in its one redo, and the frame that was to confirm the new end decided neither it nor a failure (selection_kind names that frame's decision kind).",
+      "common_causes": "The list moved or changed between the two frames; for confirm track, the target moved farther than track_px, left the frame, or another candidate now ranks first; for a one-frame end, the screen kept changing for three frames, beyond the wait for its slots to be still.",
+      "handling": "Retry on the next frame; if it repeats, the layout's rows are unstable. For confirm track, compare shift_px with track_px: a target that moves this far between two frames needs a larger track_px. For a one-frame end, read the step's task.selection_evaluated records: the screen the step decided on did not settle, which the pack author fixes by waiting for it before the step."
     },
     "selection_confirmation_capture_failed": {
       "category": "error",

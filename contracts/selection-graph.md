@@ -996,7 +996,10 @@ One attempt of a single-frame select runs, before any input:
    compares the decisions instead, section Confirming by the decision; one that declares
    `confirm: "track"` finds its choice again on P2, section Confirming by tracking).
 5. The decision is recorded once as `task.selection_evaluated` (section Records). A step that
-   declares `on_empty` adds `unknown_check` to its v1 record.
+   declares `on_empty` adds `unknown_check` to its v1 record. EMPTY-CONFIRM: a decision that
+   ends the step on its one frame also has the decision of each further frame it confirms that
+   end on recorded: two records in all, three after a frame the step took up, one where the end
+   stood unconfirmed (section Ending empty, "Confirming a one-frame end").
 6. On a match, one tap is sampled inside the chosen candidate's `click` rectangle (taken from
    P2, equal to P1's since the hashes are equal; for `confirm: "track"`, the click of the
    candidate found again on P2) as a `rect` click is sampled, with the step's action seed.
@@ -1037,6 +1040,7 @@ before its tap, so its failures follow other rules (section Select over a scan).
 | `confirm: "decision"`: F2's decision hashes differently | `selection_decision_mismatch` | `decision_mismatched` |
 | `confirm: "track"`: F2 cannot be decided, its decision hash cannot be formed, or its choice has no anchor match origin | that failure's code (`selection_evaluation_failed`) | `capture_failed` with that code |
 | `confirm: "track"`: F2's decision selects nobody, or a candidate farther than `track_px` | `selection_decision_mismatch`, values `confirm` `track` and `selection_kind` (nobody) or `shift_px` (too far) | `track_lost` |
+| EMPTY-CONFIRM: the frame that confirms a one-frame end is not the step's page, or the guard fails on it; or, once the step took a frame up, it decides neither that frame's end nor a failure (section Ending empty, "Confirming a one-frame end") | `selection_page_changed`, the guard's own code; `selection_decision_mismatch`, value `selection_kind` | none of that frame for the page or the guard; that frame's decision, `not_attempted`, for `selection_decision_mismatch`; the end's own frame keeps its `not_attempted` record |
 | The record exceeds 64 KiB or is invalid | `selection_record_too_large`, or the record's own validation code | none |
 
 A failure before the decision writes no `task.selection_evaluated` record, because the record
@@ -1420,7 +1424,7 @@ viewports a list reaches 1024 rows only when each advance brings about 8 new pos
 
 Workflow #308 SEL-L4b (S0 §3.4). A failure before the decision exists writes no record, as for a
 single-frame select. Once the decision exists, exactly one `task.selection_evaluated` precedes
-the step's return, with these members:
+the step's return (a select over a scan confirms no one-frame end), with these members:
 
 | Path | `selection_result` | `confirmation` | `unknown_check.blocking` | `coverage.state` | Task result |
 | --- | --- | --- | --- | --- | --- |
@@ -1453,17 +1457,22 @@ without a record.
 
 A single-frame select that declares `on_empty` keeps its v1 record and adds `unknown_check`. Its
 paths are those above without `coverage`, and in place of the identity variants it records
-`matched` or `mismatched` as before.
+`matched` or `mismatched` as before. EMPTY-CONFIRM: where its decision ends the step on its one
+frame (the `on_empty` end, a passed-over end, a loop's exit), the records of the frames that
+confirm that end follow its record: two in all, three after a frame the step took up, one only
+where the end stood unconfirmed ("Confirming a one-frame end" below).
 
 ### Ending empty
 
 Workflow #308 SEL-L4b (S0 §1.4). A select step that declares `on_empty` ends the run normally
 when rule 1 holds: the evaluator decided `empty` (mode `none_allowed`), the coverage is complete
-(for a single-frame select, its frame is the coverage), and no instance is unknown. No further
-operation runs and no input follows: the step records no tap, no `task.effect_intent` for it and
-no `task.effect_completed`. After the step's record, the kernel records the step's
-`StepFinished` with `page_label` the step's page as recognized on its last frame (a scan's last
-viewport, a single-frame select's frame) and, for a phased task, `phase` with
+(for a single-frame select, its frame is the coverage, and since EMPTY-CONFIRM a further frame must
+decide the same before the step ends, "Confirming a one-frame end" below), and no instance is
+unknown. No further operation runs and no input follows: the step records no tap, no
+`task.effect_intent` for it and no `task.effect_completed`. After the step's records, the kernel
+records the step's `StepFinished` with `page_label` the step's page as recognized on its last
+frame (a scan's last viewport; a single-frame select's confirmation frame, or its own frame when the
+end stood unconfirmed) and, for a phased task, `phase` with
 `completed: false`, because the step completes no stage. It moves the run to Completed on that
 page (a `linear_steps` task, which builds no run state machine, records the same `StepFinished` and
 finishes the same way; Workflow #463 K1, [linear-steps.md](linear-steps.md), "Select steps") and
@@ -1564,6 +1573,76 @@ declare `"uncertain": true`. The names are neutral examples:
   ([standard-pack-authoring.md](standard-pack-authoring.md), "What is derived").
 - **Persistence.** No persisted record carries either member; a declaration without them
   serializes byte for byte as before.
+
+#### Confirming a one-frame end
+
+EMPTY-CONFIRM. A single-frame select (one without `scan`) whose decision on its frame F1 would end
+the step successfully confirms that end on a further frame F2 before the step ends. The ends are
+three: the `on_empty` end, the end on `passed_over_key` (section "A second key for a passed-over
+end" above), and the `empty` decision of the step that opens a round of a linear loop, the loop's
+exit ([linear-steps.md](linear-steps.md), "A bounded loop"). Two frames decide the same end when
+both decide the same one of the three with the same key. A select over a scan reads every viewport,
+its first included, on a frame its settle accepted, and confirms no end; a judge step confirms
+nothing either (section Judge step). A selected candidate's path is unchanged, frame for frame.
+
+1. F1's decision is recorded at once, as before: `not_attempted`, with its `unknown_check` (and,
+   for a step that passes over, its row `selection_passed_over` after it).
+2. F2 needs the step's time. Where the step's selection has a sampling budget (the pack declares
+   target consensus or the layout consensus), F2 needs the part of the admitted sum a selected
+   candidate's confirmation frame takes: one page capture, the projection with its further frames
+   and the guard (`C + F·P` and `G`, or `2·G` when the projection adds frames;
+   [business-identity-consensus.md](business-identity-consensus.md)). Otherwise only the candidate
+   projection compares with the step's deadline, by its own need, where the layout has one (an
+   identity or integer feature: the layout's declared worst provider time). When nothing of the
+   step's time is left, or less than F2 needs, the end stands on F1 unconfirmed, as before this
+   confirmation existed; so does it when a check of the step's time refuses F2
+   (`recognition_sample_budget_insufficient`, `recognition_sample_deadline_exceeded`,
+   `candidate_sample_budget_insufficient`, `candidate_sample_deadline_exceeded`). The time never
+   turns an end into a failure, and admission is unchanged.
+3. A layout that declares consensus takes F2 at once, as a selected candidate's confirmation frame
+   is taken. Any other first waits for its slots to be still: it takes a frame at once and compares
+   each slot's rectangle with the frame before (F1 for the first) by the Runtime's one frame-change
+   measure at its default threshold, the default of an input recheck's `still_frames`
+   ([color-digest.md](color-digest.md), "Frame change"). While a slot changed by more, it waits one
+   capture interval of the control and takes another frame, for at most 1000 ms (a kernel constant;
+   no configuration key sets it) and never into the time F2 then takes: what is left of the step's
+   time less F2's need above and, where the selection has no sampling budget, F2's own page
+   recognition and guard (their declared worst provider times), so that a wait never leaves F2 too
+   little time. The frame taken when the slots held still, or when that time is up, is F2. Each
+   wait is a page-recognition wait. A frame the wait passes over is captured and recorded as every
+   capture is (its `CaptureCompleted`, within the `CapturePage` timing boundary), and only its
+   slots are compared: it is not recognized as a page and writes no recognition record. Only F2 is
+   recognized.
+4. F2 is captured and recognized as a selected candidate's confirmation frame is: it feeds neither
+   the stability sampling nor the post-admission OCR, and no reading mark reads it. It must be the
+   step's page (`selection_page_changed`, detail `operation=<id> from=<page> observed_page=<page>`),
+   the step's guard must pass on it (the guard's own failure otherwise) and the layout is projected
+   on it (its own failures otherwise); a projection that takes further frames makes the last of
+   them F2, and its guard is judged again there.
+5. F2 is decided with F1's fact snapshot, tables and instant, and that decision is recorded as F1's
+   was: a second `task.selection_evaluated` of the step.
+   - The same end: the step ends there, on F2's page; after a loop's exit the next operation
+     decides on F2. For a step that passes over, F2's record has no row `selection_passed_over`
+     after it: the end's row is the one after F1's record, written once, so a reader of the rows
+     lists each passed-over cell of the step once.
+   - A selected candidate, or another of the three ends: F2 is taken up as the step's frame, once,
+     its row after its record for a step that passes over. A selected candidate is confirmed on a
+     further frame and tapped exactly as on any frame (section Execution). Another end is confirmed
+     on a further frame by these same rules, except that a decision there which is neither that end
+     nor a failure is recorded (`not_attempted`, with its row for a step that passes over) and then
+     fails `selection_decision_mismatch` (`selection_kind` the kind of that frame's decision)
+     before any input.
+   - A decision that fails (`selection_result_blocked`, `selection_not_selected`): the step fails
+     with it, as it would on F1.
+
+The records tell what was confirmed. An end confirmed on F2 holds two records of the step, F1's and
+F2's, deciding the same end; one confirmed after a frame the step took up holds three, F1's, the
+taken frame's and that of the frame that confirmed (or, with `selection_decision_mismatch`, did not
+confirm) the taken frame's end; an end that stood unconfirmed holds F1's alone. No member or kind is
+added to the record, so the `ledger` revision is unchanged; a confirmation is attempted only for a
+`selected` outcome, as before. A loop's exit is no end of the run, so the step leaves the loop also
+when its exit stood unconfirmed (step 2), and the next operation then decides on the frame the exit
+was decided on.
 
 ### Expected identity
 
@@ -1687,6 +1766,20 @@ run's clock on by its full declared length, while the time recognition takes cou
 so every limit falls where it would on a device. A whole `replay` keeps time the same way, and a
 time its answer reports, such as an outcome's `remaining_ms`, is read on that clock, every declared
 wait counted in full.
+
+EMPTY-CONFIRM: a whole `replay` takes the frame that confirms a single-frame select's one-frame end
+(section Ending empty, "Confirming a one-frame end") from the sequence, as it takes every capture.
+A sequence holds one frame more than before right after the frame such a step decided on, and one
+more for each further capture while the step's slots change between saved frames (its waits pass
+at once). Where the run ends on that end, the frame is the sequence's last, and without it the
+replay ends `offline_fixture_exhausted`, as for any frame. A loop's exit does not end the run: its
+confirmation frame sits in the middle of the sequence, before the frames of the operations after
+the loop. A sequence saved before this confirmation existed has the next operation's first frame
+there (a page after the loop, say), which the replay takes as the confirmation frame: it then ends
+`selection_page_changed` (or decides on that frame), not `offline_fixture_exhausted`, though the
+package itself is unchanged; such a sequence needs the frame inserted, or a new recording.
+`package dry-run` confirms such an end on the same saved frame, as it confirms a selected
+candidate, so it needs no further frame.
 
 `actinglab replay --package <path> --frames <directory> --select <operation> --scan <file>
 [--facts <file>]` (Workflow #308 SEL-L6b) replays the scan of the select step `<operation>`
@@ -2060,8 +2153,11 @@ A select step records its decision in the task ledger as the event
 ```
 
 Each select attempt that reaches a decision appends exactly one. A single select appends it
-before any input and before any failure return (section Select step). A multi select (section
-Multi select below) appends it once, when its tap sequence ends, at its first failure or where
+before any input and before any failure return (section Select step). EMPTY-CONFIRM: a
+single-frame select whose decision ends the step on one frame appends one more for the frame that
+confirms that end, and a frame it takes up appends its own, as does the frame that then fails
+`selection_decision_mismatch` (section Ending empty, "Confirming a one-frame end"). A multi
+select (section Multi select below) appends it once, when its tap sequence ends, at its first failure or where
 it stops, before the step's `task.effect_completed`; a decision with nothing to tap is appended
 after the decision, as for a single select. The host appends it linked to the step's action and
 to the last frame the attempt read. A judge step (Workflow #428 S168-5b, section Judge step)

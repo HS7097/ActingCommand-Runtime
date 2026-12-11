@@ -11,6 +11,9 @@
 //! evaluated one. Only then is one tap sampled inside the candidate's click rectangle, bound to
 //! the confirmation frame. An attempt that reaches a decision records it exactly once, before
 //! any input and before any failure return; every selection failure comes before the input.
+//! EMPTY-CONFIRM: a single-frame select whose decision ends it on its one frame confirms that end
+//! on a further frame, whose decision it records too ("Confirming a one-frame end"), so such a step
+//! holds two records, or three when it took a further frame up once.
 //!
 //! Workflow #308 slice SEL-L4b (frozen selector model S0 v2.1 §1.2-§1.4, §2.1, §3.2): a step may
 //! declare `scan`, a select over a list read across viewports (the scan session's `select`), and
@@ -36,6 +39,10 @@
 
 // Workflow #506 S2: a round's readings, which a select of a loop's body decides with.
 use super::linear_loop::RoundReadings;
+// EMPTY-CONFIRM: the Runtime's one frame-change measure, which a one-frame end's wait reads, and
+// the observation that recognizes the frame that wait ended on.
+use super::observation_window::StillScreen;
+use super::sample_retry::FirstCapture;
 use super::scan::{
     Bound, CellPlace, PassedOverCell, RuntimeScanSource, ScanDeclaration, ScanSelectEnd,
     ScanSelection, ScanSession, SelectionKind, bound_inputs, cell_blocking, decision_blocking,
@@ -48,6 +55,7 @@ use super::{
     RunParameters, SampleRetries, TaskControl, TaskIdentityTemplate, TaskOperation, TaskProgram,
     TouchChoice, drawn_tap, safe_task_local_path, sample_budget_insufficient, step_point_draw,
 };
+use crate::ObservedFrame;
 use crate::codes::ExecutionKernelCode;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome};
@@ -60,7 +68,7 @@ use actingcommand_contract::{
 };
 use actingcommand_device::Frame;
 use actingcommand_pack_containment::LoadedBundle;
-use actingcommand_recognition::Scene;
+use actingcommand_recognition::{Rect, Scene};
 use actingcommand_recognition_pack::{
     CandidateFeatureValue, CandidateIdentityDeclaration, CandidateIdentityRecognition,
     CandidateLayout, CandidateNameMark, CandidateNameRead, CandidatePoolJudgements,
@@ -99,6 +107,10 @@ const SELECTION_CONFIRMATION_CAPTURE_FAILED: Code =
     ExecutionKernelCode::SelectionConfirmationCaptureFailed.code();
 /// A dry run's frame is not the step's page.
 const SELECT_PAGE_MISMATCH: Code = ExecutionKernelCode::SelectPageMismatch.code();
+/// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): the longest a
+/// single-frame select waits for its slots to be still before it takes the frame that confirms a
+/// one-frame end. A kernel constant: no configuration key sets it.
+const END_CONFIRMATION_STILL_MS: u64 = 1_000;
 
 /// What a select step asks its runtime for (Workflow #308).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -394,6 +406,8 @@ pub(super) enum SelectAttempt {
     /// the step's last frame. Workflow #506 S1: or the step opens a round of its task's linear
     /// loop, whose exit this is. `last_frame` is that last frame when a scan's moves took it
     /// (boxed, as `Selected` is), `None` when it is the frame the attempt was handed.
+    /// EMPTY-CONFIRM: a single-frame select's end is on the frame that confirmed it, or that the
+    /// attempt took up, when it is not the frame the attempt was handed.
     Empty {
         outcome_key: String,
         page_label: String,
@@ -1097,6 +1111,45 @@ pub(super) fn step_provider_need_ms(
     Ok(candidate_provider_need_ms(layout, evaluator))
 }
 
+/// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): what the frame
+/// that confirms a single-frame select's one-frame end needs of the step's time, in milliseconds,
+/// as `(checked, taken)`. `checked` is what the checks of the step's time on that frame compare.
+/// Where the step's selection has a sampling budget (`scoped`, [`sampling_budget_ms`]), it is the
+/// part of that sum the confirmation frame of a selected candidate takes, which admission already
+/// counted: one page capture `P`, the projection `C` with its further frames `(F-1)·P`, and the
+/// guard `G` once, or twice when the projection adds frames. Otherwise only the candidate
+/// projection compares with the step's deadline, by its own need
+/// ([`candidate_provider_need_ms`]), and a layout without one needs nothing. `taken` is what the
+/// frame takes once the wait for the slots to be still has ended, which that wait leaves: the same
+/// where the selection is scoped; otherwise `checked` with the frame's own page capture `P` and
+/// its guard `G` before it (such a layout declares no consensus, so its projection adds no frame).
+fn end_confirmation_need_ms(
+    operation: &TaskOperation,
+    layout: &CandidateLayout,
+    evaluator: &RecognitionEvaluator,
+    detector: &actingcommand_page_detector::PageDetector,
+    scoped: bool,
+) -> Result<(u64, u64), ContainedTaskError> {
+    let guard = if operation.unguarded_trusted_coordinate {
+        0
+    } else {
+        evaluator
+            .maximum_provider_ms(operation.guard.iter().map(|guard| guard.target_id.as_str()))
+            .map_err(|error| ContainedTaskError::with_detail(SELECT_INVALID, error.to_string()))?
+    };
+    let pages = page_recognition_budget_ms(evaluator, detector, None)?;
+    if !scoped {
+        let checked = candidate_provider_need_ms(layout, evaluator).unwrap_or(0);
+        return Ok((checked, checked.saturating_add(pages).saturating_add(guard)));
+    }
+    let frames = layout.required_frames() as u64;
+    let checked = layout
+        .maximum_provider_and_wait_ms(evaluator)
+        .saturating_add(pages.saturating_mul(frames))
+        .saturating_add(guard.saturating_mul(if frames > 1 { 2 } else { 1 }));
+    Ok((checked, checked))
+}
+
 /// The selection-policy crate's own reading: the byte limit, the typed decode, the canonical
 /// form (no floats, no unsafe integers, no duplicate keys) and the document validation.
 fn read_policy(bytes: &[u8]) -> Result<SelectionPolicy, String> {
@@ -1564,13 +1617,6 @@ type Confirmation<E> = (
     Result<SelectedCandidate, ContainedTaskRunError<E>>,
 );
 
-/// How an attempt ended once its decision existed: the record's `confirmation`, and the attempt's
-/// end or the failure it returns once the record is written (Workflow #308 SEL-L4b).
-type Attempted<E> = (
-    TaskSelectionConfirmation,
-    Result<SelectAttempt, ContainedTaskRunError<E>>,
-);
-
 /// What a single-frame select step evaluated, as its confirmation frame is checked against it:
 /// the projection with each candidate's anchor match origin (`origins`, in candidate order;
 /// Workflow #404 FS-3), the decision, and the facts, tables and instant it was decided with.
@@ -1581,6 +1627,236 @@ struct Evaluated<'a> {
     facts: &'a SelectionFactSnapshot,
     tables: &'a SelectionTables,
     now_unix_ms: u64,
+}
+
+/// The pinned state a single-frame select decides with: the instance fact snapshot, the facts and
+/// tables read from it and the instant. EMPTY-CONFIRM: every frame of one attempt is decided with
+/// the same, as a confirmation frame decided again is (Workflow #411 B4).
+struct Pinned<'a> {
+    snapshot: &'a InstanceFactSnapshot,
+    facts: &'a SelectionFactSnapshot,
+    tables: &'a SelectionTables,
+    now_unix_ms: u64,
+}
+
+/// EMPTY-CONFIRM: one frame's decision in a single-frame select's attempt, with the record it
+/// writes (its `confirmation` set once the attempt knows it), the unknown check and passed-over
+/// cells beside it, and the `passed_over_key` it ends on when every unknown instance was passed
+/// over (Workflow #482 K1-S2).
+struct Decided {
+    projection: CandidateProjection,
+    origins: Vec<PackPoint>,
+    decision: SelectionDecision,
+    record: TaskSelectionRecord,
+    checked: Option<(TaskSelectionUnknownCheck, Vec<PassedOverCell>)>,
+    passed_over_end: Option<String>,
+}
+
+/// EMPTY-CONFIRM: the frame that confirms a one-frame end and the layout's projection on it.
+type EndFrame = (PageObservation, TransactionProjection);
+
+/// EMPTY-CONFIRM: how one frame's decision would end a single-frame select's attempt: its one
+/// chosen candidate, whose confirmation follows; a one-frame end; or a failure, before any input.
+enum Verdict {
+    Select(String),
+    End(FrameEnd),
+    Fail(ContainedTaskError),
+}
+
+/// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): a successful end a
+/// single-frame select decides on one frame: `on_empty` (Workflow #308 SEL-L4b) or a linear loop's
+/// exit (Workflow #506 S1) with `outcome_key` the step's `on_empty` key, empty for an exit without
+/// one; or, `passed_over`, the end on the step's `passed_over_key` (Workflow #482 K1-S2). Two
+/// frames decide the same end when these are equal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FrameEnd {
+    passed_over: bool,
+    outcome_key: String,
+}
+
+impl Decided {
+    /// The decision on one frame's projection `projected`, with `pinned`'s facts, tables and
+    /// instant, as a single-frame select decides: its record, the unknown-instance rules of a
+    /// step that may end empty or passes over, and the end of a step whose every unknown instance
+    /// was passed over.
+    fn on(
+        prepared: &PreparedSelect,
+        layout: &CandidateLayout,
+        pinned: &Pinned<'_>,
+        projected: TransactionProjection,
+    ) -> Result<Self, ContainedTaskError> {
+        let TransactionProjection {
+            projection,
+            origins,
+            judged,
+            ..
+        } = projected;
+        let decision = decide(
+            &prepared.policy,
+            pinned.tables,
+            layout,
+            &projection,
+            pinned.facts,
+            pinned.now_unix_ms,
+        )?;
+        let mut record = selection_record(
+            prepared,
+            &projection,
+            pinned.snapshot,
+            pinned.now_unix_ms,
+            &decision,
+        )?;
+        // Workflow #482 K1-S1: the candidates a step that declares `others: pass_over` passes
+        // over; none for every other step.
+        let passed_over = if prepared.pass_over {
+            passed_over_candidates(layout, &projection, &judged, prepared.identity_feature())
+        } else {
+            BTreeSet::new()
+        };
+        // Workflow #308 SEL-L4b: rules 2 and 3 of S0 §3.2 apply to a single-frame select that
+        // declares `on_empty`, whose record then carries `unknown_check` (§1.9). Workflow #506
+        // S1: and to one that opens a round of a linear loop. Workflow #482 K1-S1: and to one
+        // that passes over, whose passed-over candidates those rules judge.
+        let checked = if prepared.ends_empty() || prepared.pass_over {
+            Some(single_frame_unknown_check(
+                prepared,
+                layout,
+                &projection,
+                &decision,
+                &passed_over,
+                (pinned.facts, pinned.tables, pinned.now_unix_ms),
+            )?)
+        } else {
+            None
+        };
+        record.unknown_check = checked.as_ref().map(|(check, _)| *check);
+        // Workflow #482 K1-S2 (`contracts/selection-graph.md`, "A second key for a passed-over
+        // end"): an empty decision whose every unknown instance the step passed over ends on its
+        // `passed_over_key`, the record as a blocked one's; any other unknown instance keeps it
+        // blocked.
+        let passed_over_end = prepared.passed_over_key.clone().filter(|_| {
+            checked
+                .as_ref()
+                .is_some_and(|(check, cells)| ends_passed_over(&decision, check, cells.len()))
+        });
+        Ok(Self {
+            projection,
+            origins,
+            decision,
+            record,
+            checked,
+            passed_over_end,
+        })
+    }
+
+    /// How this decision ends the attempt (S0 §3.4, the paths of a single-frame select): a
+    /// passed-over end; a decision unknown instances block (`selection_result_blocked`); an empty
+    /// one with nothing unknown of a step that ends empty; any other decision that chose nobody
+    /// (`selection_not_selected`); or the one chosen candidate. A `selected` decision that chose
+    /// more than one is `selection_evaluation_failed`, before any record.
+    fn verdict(&self, prepared: &PreparedSelect) -> Result<Verdict, ContainedTaskError> {
+        let chosen = chosen(&self.decision)?;
+        let unknown_check = self.record.unknown_check;
+        if let (None, Some(_), Some(outcome_key)) = (chosen, unknown_check, &self.passed_over_end) {
+            return Ok(Verdict::End(FrameEnd {
+                passed_over: true,
+                outcome_key: outcome_key.clone(),
+            }));
+        }
+        Ok(match (chosen, unknown_check) {
+            (_, Some(check)) if check.blocking != TaskSelectionBlocking::None => Verdict::Fail(
+                result_blocked(&self.decision, check.blocking, check.unknown_instances),
+            ),
+            (None, Some(_))
+                if prepared.ends_empty()
+                    && matches!(self.decision.outcome, SelectionOutcome::Empty) =>
+            {
+                Verdict::End(FrameEnd {
+                    passed_over: false,
+                    outcome_key: prepared.on_empty_key.clone().unwrap_or_default(),
+                })
+            }
+            (None, _) => Verdict::Fail(ContainedTaskError::with_detail(
+                SELECTION_NOT_SELECTED,
+                format!(
+                    "{}:{}",
+                    outcome_kind(&self.decision.outcome),
+                    self.decision.outcome_key
+                ),
+            )),
+            (Some(candidate_id), _) => Verdict::Select(candidate_id.to_owned()),
+        })
+    }
+}
+
+/// EMPTY-CONFIRM: the slots of a `fixed_slots` layout as the Runtime's one frame-change measure
+/// compares two frames, each slot's rectangle at the default threshold of a recheck's
+/// `still_frames` (Workflow #411 B12): the slots are still while no slot's rectangle changed by
+/// more.
+struct StillSlots(Vec<StillScreen>);
+
+impl StillSlots {
+    fn of(layout: &CandidateLayout) -> Self {
+        Self(
+            layout
+                .slots
+                .iter()
+                .map(|slot| StillScreen::of_region(Rect::from(slot.rect)))
+                .collect(),
+        )
+    }
+
+    /// Each slot's frame-change digest of `scene`.
+    fn digests(&self, scene: &Scene) -> Result<Vec<super::ColorDigest>, ContainedTaskError> {
+        self.0.iter().map(|still| still.digest(scene)).collect()
+    }
+
+    /// Whether any slot changed by more than the threshold between `previous` and `current`.
+    fn moved(
+        &self,
+        previous: &[super::ColorDigest],
+        current: &[super::ColorDigest],
+    ) -> Result<bool, ContainedTaskError> {
+        for ((still, before), after) in self.0.iter().zip(previous).zip(current) {
+            if still.moved(before, after)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// EMPTY-CONFIRM: whether `error` is a check of the step's time on the frame that confirms a
+/// one-frame end: the sampling budget or deadline of its page recognition or of its candidate
+/// projection.
+fn short_of_time(error: &ContainedTaskError) -> bool {
+    [
+        ExecutionKernelCode::RecognitionSampleBudgetInsufficient,
+        ExecutionKernelCode::RecognitionSampleDeadlineExceeded,
+        ExecutionKernelCode::CandidateSampleBudgetInsufficient,
+        ExecutionKernelCode::CandidateSampleDeadlineExceeded,
+    ]
+    .into_iter()
+    .any(|code| error.code().as_str() == code.as_str())
+}
+
+/// EMPTY-CONFIRM: the failure of a frame that was to confirm the one-frame end `end` of a step that
+/// already took a frame up once, and that decided otherwise (`decision`, of the kind
+/// `selection_kind`): `selection_decision_mismatch`, before any input.
+fn end_not_confirmed(
+    operation_id: &str,
+    end: &FrameEnd,
+    decision: &SelectionDecision,
+) -> ContainedTaskError {
+    let kind = SelectionKind::of(&decision.outcome);
+    ContainedTaskError::with_detail(
+        SELECTION_DECISION_MISMATCH,
+        format!(
+            "operation={operation_id} end={} passed_over={} selection_kind={kind}",
+            end.outcome_key, end.passed_over
+        ),
+    )
+    .with_values(Outcome::new(SELECTION_DECISION_MISMATCH).selection_kind(kind))
 }
 
 impl PreparedContainedTask {
@@ -1834,6 +2110,19 @@ impl PreparedContainedTask {
     /// reads hold each key the round read as the round's entry for it, in place of the snapshot's
     /// record ([`RoundReadings::overlay`]), for the decision and its confirmation alike; without
     /// them (every other select, the page graph's) the facts are the snapshot's as before.
+    ///
+    /// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): a decision
+    /// that ends a single-frame select on its frame (`on_empty`, a passed-over end, a linear
+    /// loop's exit) is recorded at once and confirmed on a further frame before the step ends
+    /// ([`Self::end_confirmation`]): that frame's decision, with the same pinned state, is
+    /// recorded too. The same end there ends the step on that frame; its record writes no row of
+    /// what the step passed over, the end's row being its own frame's. A selected candidate or
+    /// another end takes that frame up as the step's frame, once: a selected candidate is then
+    /// confirmed as on any frame, another end on a further frame, where anything but that end or
+    /// a failure is recorded (`not_attempted`) and fails `selection_decision_mismatch`
+    /// ([`end_not_confirmed`]). A failure the frame decides is the step's. With too little of the
+    /// step's time left the end stands on its own frame, unconfirmed: its one record. A selected
+    /// candidate's path is unchanged.
     pub(super) fn select_attempt<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -1882,12 +2171,7 @@ impl PreparedContainedTask {
         }
         // Workflow #482 K1-S1: with what the identity mapping judged beside the projection, which
         // a step that passes over marks its candidates' names by.
-        let TransactionProjection {
-            projection,
-            origins,
-            judged,
-            ..
-        } = self.project_transaction_judged(
+        let projected = self.project_transaction_judged(
             runtime,
             operation,
             observation,
@@ -1908,112 +2192,161 @@ impl PreparedContainedTask {
             round_readings.overlay(&mut facts);
         }
         let tables = step_tables(runtime, &prepared.policy)?;
-        let decision = decide(
-            &prepared.policy,
-            &tables,
-            layout,
-            &projection,
-            &facts,
+        let pinned = Pinned {
+            snapshot: &snapshot,
+            facts: &facts,
+            tables: &tables,
             now_unix_ms,
-        )?;
-        let mut record =
-            selection_record(prepared, &projection, &snapshot, now_unix_ms, &decision)?;
-        // Workflow #482 K1-S1: the candidates a step that declares `others: pass_over` passes
-        // over; none for every other step.
-        let passed_over = if prepared.pass_over {
-            passed_over_candidates(layout, &projection, &judged, prepared.identity_feature())
-        } else {
-            BTreeSet::new()
         };
-        // Workflow #308 SEL-L4b: rules 2 and 3 of S0 §3.2 apply to a single-frame select that
-        // declares `on_empty`, whose record then carries `unknown_check` (§1.9). Workflow #506
-        // S1: and to one that opens a round of a linear loop. Workflow #482 K1-S1: and to one
-        // that passes over, whose passed-over candidates those rules judge.
-        let checked = if prepared.ends_empty() || prepared.pass_over {
-            Some(single_frame_unknown_check(
-                prepared,
-                layout,
-                &projection,
-                &decision,
-                &passed_over,
-                (&facts, &tables, now_unix_ms),
-            )?)
-        } else {
-            None
-        };
-        let unknown_check = checked.as_ref().map(|(check, _)| *check);
-        record.unknown_check = unknown_check;
-        // Workflow #482 K1-S2 (`contracts/selection-graph.md`, "A second key for a passed-over
-        // end"): an empty decision whose every unknown instance the step passed over ends on its
-        // `passed_over_key`, the record as a blocked one's; any other unknown instance keeps it
-        // blocked.
-        let passed_over_end = prepared.passed_over_key.clone().filter(|_| {
-            checked
-                .as_ref()
-                .is_some_and(|(check, cells)| ends_passed_over(&decision, check, cells.len()))
-        });
-        let not_attempted = TaskSelectionConfirmation::NotAttempted;
-        let (confirmation, result): Attempted<R::Error> = match (chosen(&decision)?, unknown_check)
-        {
-            (None, Some(_)) if passed_over_end.is_some() => (
-                not_attempted,
-                Ok(SelectAttempt::Empty {
-                    outcome_key: passed_over_end.unwrap_or_default(),
-                    page_label: observation.page_label.clone(),
-                    last_frame: None,
-                }),
-            ),
-            (_, Some(check)) if check.blocking != TaskSelectionBlocking::None => (
-                not_attempted,
-                Err(result_blocked(&decision, check.blocking, check.unknown_instances).into()),
-            ),
-            (None, Some(_))
-                if prepared.ends_empty() && matches!(decision.outcome, SelectionOutcome::Empty) =>
-            {
-                (
-                    not_attempted,
-                    Ok(SelectAttempt::Empty {
-                        outcome_key: prepared.on_empty_key.clone().unwrap_or_default(),
-                        page_label: observation.page_label.clone(),
-                        last_frame: None,
-                    }),
-                )
+        let mut decided = Decided::on(prepared, layout, &pinned, projected)?;
+        // EMPTY-CONFIRM: the frame a later decision was taken on (`None`: the step's own frame),
+        // the one-frame end that frame is to confirm, and whether the attempt may still take a
+        // frame that decided otherwise up as its step frame.
+        let mut latest: Option<PageObservation> = None;
+        let mut confirming: Option<FrameEnd> = None;
+        let mut redo_left = true;
+        loop {
+            let verdict = decided.verdict(prepared)?;
+            if let Some(end) = confirming.take() {
+                match &verdict {
+                    // The end held on the further frame: the step ends there, confirmed. Its
+                    // record writes no row of what the step passed over: the end's row is the
+                    // one after the record of the frame it was decided on, written once.
+                    Verdict::End(again) if *again == end => {
+                        let page_label = latest.as_ref().unwrap_or(observation).page_label.clone();
+                        self.record_decided(
+                            runtime,
+                            (operation, step_index, prepared),
+                            Decided {
+                                checked: None,
+                                ..decided
+                            },
+                            TaskSelectionConfirmation::NotAttempted,
+                            Ok(()),
+                            (timing, deadline, false),
+                        )?;
+                        return Ok(SelectAttempt::Empty {
+                            outcome_key: end.outcome_key,
+                            page_label,
+                            last_frame: latest.map(Box::new),
+                        });
+                    }
+                    // A failure the frame decided is the step's, below.
+                    Verdict::Fail(_) => {}
+                    // A selected candidate or another end: the frame is taken up, once.
+                    _ if redo_left => redo_left = false,
+                    // Its one redo spent: the frame's decision is recorded, then the step fails.
+                    _ => {
+                        let failure = end_not_confirmed(&operation.id, &end, &decided.decision);
+                        return self.record_decided(
+                            runtime,
+                            (operation, step_index, prepared),
+                            decided,
+                            TaskSelectionConfirmation::NotAttempted,
+                            Err(failure.into()),
+                            (timing, deadline, false),
+                        );
+                    }
+                }
             }
-            (None, _) => (
-                not_attempted,
-                Err(ContainedTaskError::with_detail(
-                    SELECTION_NOT_SELECTED,
-                    format!(
-                        "{}:{}",
-                        outcome_kind(&decision.outcome),
-                        decision.outcome_key
-                    ),
-                )
-                .into()),
-            ),
-            (Some(candidate_id), _) => {
-                let (confirmation, selected) = self.confirm(
-                    runtime,
-                    operation,
-                    Evaluated {
-                        projection: &projection,
-                        origins: &origins,
-                        decision: &decision,
-                        facts: &facts,
-                        tables: &tables,
-                        now_unix_ms,
-                    },
-                    candidate_id,
-                    timing,
-                    deadline,
-                    sampling,
-                )?;
-                (
-                    confirmation,
-                    selected.map(|selected| SelectAttempt::Selected(Box::new(selected))),
-                )
+            match verdict {
+                Verdict::Select(candidate_id) => {
+                    let (confirmation, selected) = self.confirm(
+                        runtime,
+                        operation,
+                        Evaluated {
+                            projection: &decided.projection,
+                            origins: &decided.origins,
+                            decision: &decided.decision,
+                            facts: &facts,
+                            tables: &tables,
+                            now_unix_ms,
+                        },
+                        &candidate_id,
+                        timing,
+                        deadline,
+                        sampling,
+                    )?;
+                    return self.record_decided(
+                        runtime,
+                        (operation, step_index, prepared),
+                        decided,
+                        confirmation,
+                        selected.map(|selected| SelectAttempt::Selected(Box::new(selected))),
+                        (timing, deadline, sampling_budget.is_some()),
+                    );
+                }
+                Verdict::Fail(error) => {
+                    return self.record_decided(
+                        runtime,
+                        (operation, step_index, prepared),
+                        decided,
+                        TaskSelectionConfirmation::NotAttempted,
+                        Err(error.into()),
+                        (timing, deadline, false),
+                    );
+                }
+                Verdict::End(end) => {
+                    // The end's record comes first. On the step's own frame the step's deadline
+                    // stands for it as before; on a frame taken up the end is never failed for
+                    // the confirmation's time.
+                    let own_frame = latest.is_none();
+                    self.record_decided(
+                        runtime,
+                        (operation, step_index, prepared),
+                        decided,
+                        TaskSelectionConfirmation::NotAttempted,
+                        Ok(()),
+                        (timing, deadline, own_frame && sampling_budget.is_some()),
+                    )?;
+                    let frame = latest.as_ref().unwrap_or(observation);
+                    let confirmation = self.end_confirmation(
+                        runtime,
+                        operation,
+                        layout,
+                        frame,
+                        (timing, deadline, sampling_budget.is_some()),
+                    )?;
+                    let Some((next, projected)) = confirmation else {
+                        // Too little of the step's time left: the end stands unconfirmed.
+                        let page_label = frame.page_label.clone();
+                        return Ok(SelectAttempt::Empty {
+                            outcome_key: end.outcome_key,
+                            page_label,
+                            last_frame: latest.map(Box::new),
+                        });
+                    };
+                    decided = Decided::on(prepared, layout, &pinned, projected)?;
+                    latest = Some(next);
+                    confirming = Some(end);
+                }
             }
-        };
+        }
+    }
+
+    /// The record of one frame's decision `decided` with its `confirmation`, and after it the row
+    /// of what a step that passes over passed over (`selection_passed_over`, 0 included), for
+    /// every end but a run-ending one; the attempt then goes on with `result`. Only a decision
+    /// that cannot be recorded (`selection_record_too_large`, an invalid record) and a record
+    /// boundary failure return without one. After a fatal failure of the runtime's confirmation
+    /// capture the record goes to the runtime as `run_ending` and the capture's error is returned
+    /// unchanged: a failure to write that record stays with the runtime. With `deadline_checked`
+    /// (a step whose selection has a sampling budget), a result that stands once the record is
+    /// written past `deadline` is `candidate_sample_deadline_exceeded`.
+    fn record_decided<R: ContainedTaskRuntime, T>(
+        &self,
+        runtime: &mut R,
+        (operation, step_index, prepared): (&TaskOperation, u32, &PreparedSelect),
+        decided: Decided,
+        confirmation: TaskSelectionConfirmation,
+        result: Result<T, ContainedTaskRunError<R::Error>>,
+        (timing, deadline, deadline_checked): (ContainedTaskTimingContext, Instant, bool),
+    ) -> Result<T, ContainedTaskRunError<R::Error>> {
+        let Decided {
+            mut record,
+            checked,
+            ..
+        } = decided;
         record.confirmation = confirmation;
         let run_ending = matches!(result, Err(ContainedTaskRunError::Boundary(_)));
         if !run_ending {
@@ -2039,7 +2372,7 @@ impl PreparedContainedTask {
         let now = super::budget_observation_now(runtime, timing.pace());
         match recorded {
             Err(error) if !run_ending => Err(ContainedTaskRunError::Boundary(error)),
-            Ok(()) if result.is_ok() && sampling_budget.is_some() && now >= deadline => {
+            Ok(()) if result.is_ok() && deadline_checked && now >= deadline => {
                 Err(ContainedTaskError::new(
                     ExecutionKernelCode::CandidateSampleDeadlineExceeded.code(),
                 )
@@ -2049,6 +2382,233 @@ impl PreparedContainedTask {
             // returned unchanged.
             _ => result,
         }
+    }
+
+    /// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): the frame
+    /// that confirms the one-frame end a single-frame select decided on `frame`, and its
+    /// projection, within the step's `deadline`; `None` when what is left of the step's time
+    /// holds less than the checks of that frame need ([`end_confirmation_need_ms`]), or when a
+    /// check of the step's time on that frame refuses it: the end then stands unconfirmed, as
+    /// before this confirmation existed. A layout without consensus waits first for its slots to
+    /// be still ([`Self::end_confirmation_frame`]), [`END_CONFIRMATION_STILL_MS`] at most and never
+    /// into the time the frame then takes: its page recognition and guard as well as its
+    /// projection, so that a wait does not leave that frame too little time.
+    fn end_confirmation<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        operation: &TaskOperation,
+        layout: &CandidateLayout,
+        frame: &PageObservation,
+        (timing, deadline, scoped): (ContainedTaskTimingContext, Instant, bool),
+    ) -> Result<Option<EndFrame>, ContainedTaskRunError<R::Error>> {
+        let (checked, taken) =
+            end_confirmation_need_ms(operation, layout, &self.evaluator, &self.detector, scoped)?;
+        let left = deadline
+            .saturating_duration_since(super::budget_observation_now(runtime, timing.pace()));
+        if left.is_zero() || Duration::from_millis(checked) > left {
+            return Ok(None);
+        }
+        let still_for = Duration::from_millis(END_CONFIRMATION_STILL_MS)
+            .min(left.saturating_sub(Duration::from_millis(taken)));
+        match self.end_confirmation_frame(
+            runtime,
+            operation,
+            layout,
+            frame,
+            (timing, deadline, scoped),
+            still_for,
+        ) {
+            Err(ContainedTaskRunError::Task(error)) if short_of_time(&error) => Ok(None),
+            confirmed => confirmed.map(Some),
+        }
+    }
+
+    /// EMPTY-CONFIRM: the frame that confirms a one-frame end decided on `first`, recognized like
+    /// a selected candidate's confirmation frame (no stability sampling, no post-admission OCR).
+    /// A layout with consensus takes it at once, as a selected candidate's is taken. Any other
+    /// first waits, up to `still_for`, for its slots to be still ([`Self::still_slots_frame`]):
+    /// the frames of that wait are compared by their slots alone, and only the frame it ends on
+    /// is recognized, as the observation's first capture ([`FirstCapture::holding`]). It must be
+    /// the step's page (`selection_page_changed` otherwise) and the step's guard must pass on it;
+    /// then the layout is projected on it, and when the projection takes further frames the last
+    /// of them is the frame, its guard judged again.
+    fn end_confirmation_frame<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        operation: &TaskOperation,
+        layout: &CandidateLayout,
+        first: &PageObservation,
+        (timing, deadline, scoped): (ContainedTaskTimingContext, Instant, bool),
+        still_for: Duration,
+    ) -> Result<EndFrame, ContainedTaskRunError<R::Error>> {
+        let observation = if layout.has_consensus() {
+            FirstCapture::default()
+        } else {
+            let (held, started) =
+                self.still_slots_frame(runtime, &StillSlots::of(layout), first, timing, still_for)?;
+            FirstCapture::holding(held, started)
+        };
+        let captured = self.capture_frame_from(
+            runtime,
+            observation,
+            None,
+            None,
+            timing,
+            None,
+            scoped.then_some(deadline),
+            None,
+            None,
+        )?;
+        let mut frame = match captured {
+            Ok(frame)
+                if crate::page_anchor_matches(
+                    &self.control.game,
+                    &frame.page_label,
+                    &operation.from,
+                ) =>
+            {
+                frame
+            }
+            other => {
+                let observed =
+                    other.map_or_else(|_| "<unrecognized>".to_owned(), |frame| frame.page_label);
+                return Err(ContainedTaskError::with_detail(
+                    SELECTION_PAGE_CHANGED,
+                    format!(
+                        "operation={} from={} observed_page={observed}",
+                        operation.id, operation.from
+                    ),
+                )
+                .into());
+            }
+        };
+        operation.guard_outcome(
+            &self.control,
+            &frame,
+            &self.evaluator,
+            runtime,
+            Some(timing),
+        )?;
+        let mut projected =
+            self.project_transaction_judged(runtime, operation, &frame, layout, timing, deadline)?;
+        if let Some(last) = projected.last.take() {
+            frame = last;
+            operation.guard_outcome(
+                &self.control,
+                &frame,
+                &self.evaluator,
+                runtime,
+                Some(timing),
+            )?;
+        }
+        Ok((frame, projected))
+    }
+
+    /// EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"): the wait of a
+    /// layout without consensus for its slots to be still before the frame that confirms the
+    /// one-frame end decided on `first`. It captures a frame at once and compares each of its slots
+    /// with the frame before ([`StillSlots`]; `first` for the first frame). No frame of this wait
+    /// is recognized as a page, and none writes a recognition record. While a slot changed by more
+    /// than the frame-change default and `still_for` has not passed since the wait began, the
+    /// frame's capture is recorded as every capture is (`CaptureCompleted`, within the `CapturePage`
+    /// timing boundary), and the wait pauses one capture interval (a page-recognition wait) and
+    /// captures another. The frame the wait ends on is returned with the instant its capture
+    /// started and its capture not yet recorded: the observation that recognizes it records it.
+    fn still_slots_frame<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        slots: &StillSlots,
+        first: &PageObservation,
+        timing: ContainedTaskTimingContext,
+        still_for: Duration,
+    ) -> Result<(ObservedFrame, Instant), ContainedTaskRunError<R::Error>> {
+        let pace = timing.pace();
+        let mut before = slots.digests(&first.scene)?;
+        let still_until = super::budget_observation_now(runtime, pace) + still_for;
+        let interval = Duration::from_millis(self.control.capture_interval().milliseconds);
+        loop {
+            let capture = actingcommand_contract::TaskTimingBoundary::CapturePage;
+            let identity = runtime.task_boundary_identity(capture);
+            let started = runtime.monotonic_now();
+            let (frame, digests) = match self.slot_frame(runtime, slots) {
+                Ok(taken) => taken,
+                Err(failure) => {
+                    let ended = runtime.monotonic_now();
+                    runtime.observe_task_boundary(super::ContainedTaskBoundaryTiming {
+                        boundary: capture,
+                        identity,
+                        context: timing,
+                        started,
+                        ended,
+                        succeeded: false,
+                    });
+                    return Err(failure);
+                }
+            };
+            let moved = slots.moved(&before, &digests)?;
+            let now = super::budget_observation_now(runtime, pace);
+            if !moved || now >= still_until {
+                return Ok((frame, started));
+            }
+            runtime
+                .record(ContainedTaskTrace::CaptureCompleted {
+                    width: frame.width,
+                    height: frame.height,
+                })
+                .map_err(ContainedTaskRunError::Boundary)?;
+            let ended = runtime.monotonic_now();
+            runtime.observe_task_boundary(super::ContainedTaskBoundaryTiming {
+                boundary: capture,
+                identity,
+                context: timing,
+                started,
+                ended,
+                succeeded: true,
+            });
+            before = digests;
+            let wait = actingcommand_contract::TaskTimingBoundary::PageRecognitionWait;
+            let identity = runtime.task_boundary_identity(wait);
+            let started = runtime.monotonic_now();
+            super::pace_pause(
+                runtime,
+                pace,
+                interval.min(still_until.saturating_duration_since(now)),
+            );
+            let ended = runtime.monotonic_now();
+            runtime.observe_task_boundary(super::ContainedTaskBoundaryTiming {
+                boundary: wait,
+                identity,
+                context: timing,
+                started,
+                ended,
+                succeeded: true,
+            });
+        }
+    }
+
+    /// EMPTY-CONFIRM: one frame of the wait for still slots ([`Self::still_slots_frame`]):
+    /// captured, noted as the run's latest capture (Workflow #450 FL-1b), passed through the
+    /// frame gate, and the frame-change digest of each of its slots; nothing else is read of it.
+    fn slot_frame<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        slots: &StillSlots,
+    ) -> Result<(ObservedFrame, Vec<super::ColorDigest>), ContainedTaskRunError<R::Error>> {
+        let frame = runtime
+            .capture()
+            .map_err(ContainedTaskRunError::operation::<R>)?;
+        self.note_capture(frame.captured_at);
+        let scene = self
+            .control
+            .resolution
+            .validate_frame_with(
+                &frame,
+                runtime.display_layout(),
+                runtime.read_back_safe_insets(),
+            )?
+            .scene()?;
+        let digests = slots.digests(&scene)?;
+        Ok((frame, digests))
     }
 
     /// The confirmation of `candidate_id` on a fresh frame, captured and recognized like any
