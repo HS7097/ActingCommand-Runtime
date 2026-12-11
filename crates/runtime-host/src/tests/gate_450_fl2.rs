@@ -451,6 +451,13 @@ struct ListRun {
 
 // The request of one manual run of `package` on the device, with its correlation.
 fn run_request(package: &Path) -> (RuntimeRequest, CorrelationId) {
+    run_request_on(ALIAS, package)
+}
+
+// The request of one manual run of `package` on the instance `alias`, with its correlation.
+// READ-LOUD fix round 1: the direct runs of tests T1 and T2 on the policy instance, processed in
+// process ([`process`]) as every run of this file is, with no client's bounded wait for the receipt.
+pub(super) fn run_request_on(alias: &str, package: &Path) -> (RuntimeRequest, CorrelationId) {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let correlation = ids.mint_correlation_id().expect("correlation");
     let correlation_id = *correlation.transport();
@@ -462,7 +469,7 @@ fn run_request(package: &Path) -> (RuntimeRequest, CorrelationId) {
         EventSource::Cli,
         unix_ms_now().expect("wall clock"),
         RuntimeOperation::run_contained_task(
-            ALIAS,
+            alias,
             ids.mint_holder_id().expect("holder"),
             ContainedTaskRequest::new(package.display().to_string()).expect("task request"),
         ),
@@ -471,7 +478,7 @@ fn run_request(package: &Path) -> (RuntimeRequest, CorrelationId) {
     (request, correlation_id)
 }
 
-fn process(host: &RuntimeHost, request: &RuntimeRequest) -> RuntimeReceipt {
+pub(super) fn process(host: &RuntimeHost, request: &RuntimeRequest) -> RuntimeReceipt {
     let connection =
         ConnectionId::new(NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed)).expect("connection");
     host.process_request_for_test(request, connection)
@@ -2738,7 +2745,12 @@ fn refused_run_starts_the_ladder_a_failed_direct_run_starts() {
 // and key, `list_position_unread`, the count 1 and `frame_indices` [15], no stage. The run's records
 // hold `task.failed` and no completed terminal, so no outcome of it says `fields_recorded`; the
 // pair's latest run is this failed one; nothing more is published, so the record from before
-// stays; and the next round of the policy does not stop the task by its `feedback_stop`.
+// stays; and the next round of the policy does not stop the task by its `feedback_stop`: its
+// decision says `task_eligible`, which the evaluator writes only when the stop is false (the pair's
+// latest run failed, so no outcome of the pair is projected), and not `feedback_stop_true`.
+// READ-LOUD fix round 1: the direct run is processed in process (`run_request_on`, `process`), as
+// every run of this file is; over a client connection its thirty items outran the client's wait for
+// the receipt on CI.
 #[test]
 fn read_loud_t2_a_scheduled_field_list_whose_middle_frame_names_no_entry_fails_its_run() {
     const ITEMS: u8 = 30;
@@ -2753,9 +2765,8 @@ fn read_loud_t2_a_scheduled_field_list_whose_middle_frame_names_no_entry_fails_i
     );
     let thirty = || items(&(0..ITEMS).map(|code| (code, code + 1)).collect::<Vec<_>>());
     device.shows(thirty());
-    let (receipt, _) =
-        super::gate_428_s168_4::run(&fixture.host, POLICY_INSTANCE_ALIAS, &fixture.path);
-    completed(&fixture.host, &receipt);
+    let (direct, _) = run_request_on(POLICY_INSTANCE_ALIAS, &fixture.path);
+    completed(&fixture.host, &process(&fixture.host, &direct));
     let before = publications(&fixture.host, LIST_KEY);
     let [published] = before.as_slice() else {
         panic!("one publication of the list: {before:#?}");
@@ -2787,6 +2798,10 @@ fn read_loud_t2_a_scheduled_field_list_whose_middle_frame_names_no_entry_fails_i
     let reasons = Scheduled::reasons(&fixture.next_round(62));
     assert!(
         !reasons.iter().any(|code| code == "feedback_stop_true"),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons.iter().any(|code| code == "task_eligible"),
         "{reasons:?}"
     );
     assert!(

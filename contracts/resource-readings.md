@@ -491,8 +491,13 @@ stuck recovery. `contained_task_resource_reading_unresolved` is no failure code 
 #384 D2-S2: a mark that gives no reading is a warning (task diagnostic row above) and the run
 settles as it would without it; it adds nothing to `failure_streak`. A list that gives no reading
 writes the same warning and then, unless it declares `on_unresolved: warn`, fails its run with
-`contained_task_list_reading_unresolved` (READ-LOUD; "A list that must be read whole" below),
-which is a failed run for the policy as every failure is.
+`contained_task_list_reading_unresolved` (READ-LOUD; "A list that must be read whole" below).
+That code is none of the codes above, and unlike them it can start stuck recovery: its class is
+`pack_logic_mismatch`, so with the shipped triggers a scheduled run's failure on a physical
+instance starts the recovery ladder at its first rung, `return_home` (within the instance's
+cool-down window, the ladder is kept for the window's end), and its pair waits for that window to
+end. For the policy it is a failure that is rerun only, which repeating never pauses; "A list that
+must be read whole" says what follows it.
 
 **What the Lab shows of a miss** (Workflow #482 6a, 0.12.111). The Lab's `run show` and
 `standard-pack trial` answer an ended run's misses, read from its task diagnostic stream, as
@@ -1044,9 +1049,35 @@ frames: the same code and values, no `stage`, and the warning's `frame_indices` 
 `list_bytes_exceeded`); its run ends on the frame the list was decided on, or at its successful end
 for `list_end_unseen`. Nothing else changes: the warning row is written first, the list is written
 whole or not at all, and a key the whole list does not hold still counts 0. The failed run
-publishes none of its other readings either and runs no later step; the policy treats it as every
-failure ([policy-suspension.md](policy-suspension.md)), and a rule's `feedback_stop` that reads the
-run's outcome is no longer met by it. A mark's miss still never fails its run.
+publishes none of its other readings either and runs no later step, and a rule's `feedback_stop`
+that reads the run's outcome is no longer met by it (a failed run projects no outcome). What
+follows the failure (READ-LOUD fix round 1; [policy-suspension.md](policy-suspension.md), with the
+shipped values of `distribution/windows/actingd.defaults.json`):
+
+- *Rerun only.* The code is not one of the failures that accumulate (policy-suspension.md, "Which
+  failures accumulate"): its failure identity never repeats the one before, its count of the same
+  error stays 1, and failures in a row never pause the rule. A rule that pauses at a first failure
+  still pauses at this one: a task marked `sensitive`, an `escalation_threshold` of 1, a
+  `retry_limit` of 0 with `action` `pause`.
+- *Stuck recovery.* Its class is `pack_logic_mismatch`, which the shipped trigger `pack_logic` takes
+  at the stage `task`: a scheduled run's failure on a physical instance (its `stuck_recovery` not
+  `false`) starts the recovery ladder at its first rung, `return_home`, or, within the instance's
+  cool-down window (`cooldown_secs`, 600 by default), has it suppressed and kept for that window's
+  end. Either way the pair (instance, task) is not dispatched on that instance again before the
+  window ends, its first failure included (#503 LADDER-HOLD; policy-suspension.md, "A pair whose
+  runs keep failing", *A failure that met the recovery ladder*). A direct run starts no ladder
+  (`rules.direct_runs` `exempt`) and holds nothing.
+- *Failures in a row* (#503 PACE, the same section). From the pair's second failure in a row in one
+  activity window, it waits `scheduling.unavailable_probe`'s interval after each failure's
+  settlement: 1, 2, 4, 8 and 16 minutes, then 30 for every later one, never past the window's end.
+  A failure whose wait is the longest counts against the pair when another scheduled run succeeded
+  on the instance since the pair's previous failure (and its record is not
+  `performance_tax_exempt`); when that count reaches the rule's `on_failure.escalation_threshold`,
+  in a window the policy knows, the pair is set aside on that instance until the window's end,
+  which ends it by itself. While nothing else succeeds there it is never set aside, and once its
+  waits reach the longest it is tried again every 30 minutes.
+
+A mark's miss still never fails its run.
 
 ### A list of cards identified by pictures (Workflow #503 LIST-B, since 0.12.93)
 
@@ -1545,7 +1576,11 @@ one end and one key per tab or category; a list maximum reads 1 to 16 lists), no
   kernel notes every frame a run captures for it. READ-LOUD: once `ListReading` is recorded, a list
   that gave no reading (its miss, or `ContainedTaskRuntime::list_reading_unkept` asked after a list
   handed over whole) fails the run with `contained_task_list_reading_unresolved`, unless the list
-  declares `on_unresolved: warn`.
+  declares `on_unresolved: warn`. Fix round 1: the kernel judges every list due on the same frame,
+  or at the successful end, and records each one's `ListReading` before it fails the run with the
+  first such list's values, so no list's warning row is lost (this revision admits one list per
+  task; the order holds for more). A record that fails, and a frame collected after its list was
+  decided, still end the run at once.
 - **The host.** Every trace is one the host takes for a `read_list` step, in an order it accepts:
   a whole list is published at the run's successful end with `source_detector`
   `list_reading:<entry task>/<list id>` and `source_snapshot_id`

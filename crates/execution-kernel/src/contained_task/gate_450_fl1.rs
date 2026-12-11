@@ -13,8 +13,8 @@
 // (`entry_a`, `inventory.list.example_kind_a`, `mark/previous`). Nothing sleeps or reads a clock.
 
 use super::field_list::{
-    FieldListFrame, FieldListRead, FieldListReading, PreparedFieldList, condition_met,
-    field_list_end_unseen, field_list_of, prepare_field_lists,
+    FieldListFrame, FieldListRead, FieldListReading, FieldListRelay, PreparedFieldList,
+    condition_met, field_list_end_unseen, field_list_of, prepare_field_lists,
 };
 use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
 use super::*;
@@ -1221,6 +1221,76 @@ fn read_loud_t4_a_field_list_that_warns_ends_its_run_after_its_miss_as_before() 
         "{error}"
     );
     assert_eq!(error.detail(), Some("field_lists"));
+}
+
+// READ-LOUD fix round 1 (the coordinator's X4): at a run's successful end, every field list that
+// saw no end records its miss before the first of them fails the run, so each writes its warning
+// row. This revision admits one list per task (`MAX_FIELD_LISTS`), so the test hands the run's
+// relay two lists itself: the base list `list_a` and a copy `list_b` with another key, each of
+// which collected two frames (0 and 1). Both record `ListReading` with `list_end_unseen` (2, frame
+// 1) on the frame captured last, `list_a` first; the run then fails with `list_a`'s values,
+// `contained_task_list_reading_unresolved`, its id and key, `list_end_unseen`, 2 and `frame_indices`
+// [1], no stage.
+#[test]
+fn read_loud_fix1_every_field_list_records_its_miss_before_the_first_fails_the_run() {
+    const OTHER_KEY: &str = "inventory.list.example_kind_b";
+    let task = package(task_json(Some(list_json()), 256), 256);
+    let mut second = list_json();
+    second["id"] = json!("list_b");
+    second["fact_key"] = json!(OTHER_KEY);
+    let lists = [prepared(list_json()), prepared(second)];
+    let mut relay = FieldListRelay::new(&lists);
+    for frame_index in [0, 1] {
+        relay.collect(frame_index, &[], &BTreeMap::new());
+    }
+    let captured_at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+    task.note_capture(captured_at);
+    let mut device = ListDevice::new(three_items());
+    let error = match task.record_field_lists_end_unseen(&mut device, Some(&mut relay)) {
+        Err(ContainedTaskRunError::Task(error)) => error,
+        other => panic!("the first list fails the run, got {other:?}"),
+    };
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::ContainedTaskListReadingUnresolved.as_str(),
+        "{error}"
+    );
+    let outcome = error.outcome();
+    for (key, value) in [
+        ("reading_id", json!("list_a")),
+        ("fact_key", json!(LIST_KEY)),
+        ("reading_problem", json!("list_end_unseen")),
+        ("count", json!(2)),
+        ("frame_indices", json!([1])),
+    ] {
+        assert_eq!(outcome.value(key), Some(&value), "{key}");
+    }
+    assert_eq!(outcome.value("stage"), None);
+
+    let (frames, recorded) = device.list_traces();
+    assert!(frames.is_empty());
+    let miss: Result<ListReadingRows, ListReadingMiss> = Err(ListReadingMiss {
+        problem: ResourceReadingProblem::ListEndUnseen,
+        count: 2,
+    });
+    let mut second_declaration = declaration_naming(vec![1]);
+    second_declaration.operation_id = "list_b".to_owned();
+    second_declaration.fact_key = OTHER_KEY.to_owned();
+    assert_eq!(
+        recorded,
+        vec![
+            RecordedList {
+                declaration: declaration_naming(vec![1]),
+                captured_at,
+                list: miss.clone(),
+            },
+            RecordedList {
+                declaration: second_declaration,
+                captured_at,
+                list: miss,
+            },
+        ]
+    );
 }
 
 // FL-1b: a frame of the list's group collected after the list was decided fails the run with

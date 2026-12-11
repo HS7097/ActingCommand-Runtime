@@ -779,7 +779,11 @@ codes:
   handed to the reading marks again and confirms no adjustment, as on the page graph.
 - **A list the rules give no reading for** (an unread position, a repeated key, a position past
   the list's bound): its warning `contained_task_resource_reading_unresolved` on the step's last
-  viewport, and the run goes on to its end.
+  viewport; then (READ-LOUD, `package` revision 46, the default) the run ends at the step with
+  `contained_task_list_reading_unresolved` (the warning's values, `stage` `read_list`), before any
+  later step and with no retry and no closing decision. Only a reading that declares
+  `"on_unresolved": "warn"` goes on to the run's end after its warning, as every reading did before
+  ([resource-readings.md](resource-readings.md), "A list that must be read whole").
 - **A failure of the scan itself**: the run ends with the scan's own code at the stage `read_list`,
   with no retry and no closing decision ("A screen the package never recorded" is not judged).
 

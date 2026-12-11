@@ -24,7 +24,8 @@
 // runs on the wall clock (D2-S4's chain host). Every name is made up.
 
 use super::gate_373_nav6::b43_recorded_failure;
-use super::gate_428_s168_4::{completed, publications, run};
+use super::gate_428_s168_4::{completed, publications};
+use super::gate_450_fl2::{process, run_request_on};
 use super::*;
 use crate::pool_list_rows::list_rows_reading;
 use actingcommand_contract::FactScalar;
@@ -748,7 +749,11 @@ fn record(host: &RuntimeHost) -> Option<FactRecord> {
 // hold `task.failed` and no completed terminal, so no outcome of it says `fields_recorded`; the
 // pair's latest run is this failed one; the list's record from before stays byte for byte and
 // nothing more is published; and the next round of the policy does not stop the task by its
-// `feedback_stop` (`feedback_stop_true`), which a run that recorded its list would (test T3).
+// `feedback_stop` (`feedback_stop_true`), which a run that recorded its list would (test T3): its
+// decision says `task_eligible`, which the evaluator writes only when the stop is false (the pair's
+// latest run failed, so no outcome of the pair is projected). READ-LOUD fix round 1: the direct run
+// is processed in process (`gate_450_fl2`'s `run_request_on` and `process`), with no client's
+// bounded wait for the receipt.
 #[test]
 fn read_loud_t1_a_scheduled_list_with_an_unread_name_in_its_middle_screen_fails_its_run() {
     const KINDS: [u32; 7] = [0, 1, 2, 3, 4, 5, 6];
@@ -762,8 +767,8 @@ fn read_loud_t1_a_scheduled_list_with_an_unread_name_in_its_middle_screen_fails_
         Arc::new(CardReads),
     );
     device.shows(three_viewports(&cards(KINDS, None)));
-    let (receipt, _) = run(&fixture.host, POLICY_INSTANCE_ALIAS, &fixture.path);
-    completed(&fixture.host, &receipt);
+    let (direct, _) = run_request_on(POLICY_INSTANCE_ALIAS, &fixture.path);
+    completed(&fixture.host, &process(&fixture.host, &direct));
     let before = publications(&fixture.host, LIST_KEY);
     let [published] = before.as_slice() else {
         panic!("one publication of the list: {before:#?}");
@@ -805,6 +810,10 @@ fn read_loud_t1_a_scheduled_list_with_an_unread_name_in_its_middle_screen_fails_
     let reasons = Scheduled::reasons(&fixture.next_round(42));
     assert!(
         !reasons.iter().any(|code| code == "feedback_stop_true"),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons.iter().any(|code| code == "task_eligible"),
         "{reasons:?}"
     );
     assert!(
