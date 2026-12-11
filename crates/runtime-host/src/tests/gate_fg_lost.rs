@@ -23,6 +23,14 @@
 //! T3 (the foreground gate's refusal of an input, of the same code, goes to the same item) is
 //! `host/recovery_ladder/tests.rs`' `fg_lost_t3_*`; T6 is the existing gates, unchanged.
 //!
+//! Fix round 1 (the review's M1 and S3): a ladder that brings the instance back ends its series of
+//! failed switches, so an hour on from the first lost read, with no dispatch after the ladder,
+//! nobody is told (T1's second test); so does the emulator restart that hands the instance to the
+//! idle plan, whose wake is an automatic start the start gate holds too (T4). T2 reads direction
+//! ①'s own window for its "no ladder" (the series' warning is told before the sweep admits a burst
+//! in the same tick, so it says nothing of the burst), and T5's record carries the run's request,
+//! the failure direction ① counts once.
+//!
 //! The fixture is the production shape: one emulator alone on its device (no device group, no iOS
 //! handset), discovery-bound with emulator control from its start, its startup package declared,
 //! on the policy path with the switch on, its frames and touch passing the self-check; the
@@ -34,8 +42,8 @@
 
 use super::gate_369_s6c::connectivity;
 use super::gate_503_mem3::{
-    Commit, GIB, assert_commit_short, assert_ladder_end, commit_at, emulator_rung,
-    held_before_the_stop,
+    Commit, GATE_READ_MS, GIB, assert_commit_short, assert_ladder_end, commit_at, emulator_rung,
+    held_before_the_stop, reads,
 };
 use super::gate_idle1p::{emulator_starts, kept_rows, stops};
 use super::instance_workers::{
@@ -44,6 +52,7 @@ use super::instance_workers::{
 };
 use super::*;
 use crate::codes::HostCode;
+use crate::idle_action::IdlePlan;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     FactScalar, RecoveryLadderOutcome, RecoveryRung, RecoveryRungOutcome, RecoveryRungPlan,
@@ -462,6 +471,32 @@ fn kept_after(row: &BTreeMap<String, FactScalar>, action: &str) -> bool {
         && row.get("action") == Some(&FactScalar::String(action.to_owned()))
 }
 
+/// Fix round 1 (the review's S3): the wake of the instance, asleep after `stop_emulator`, is due
+/// (an idle check with a task due now asks for it, unless the host's own check asked already),
+/// and the Runtime clock moves one read of the start gate on (so a claim already at the gate reads
+/// again); returned once the wake's automatic start holds the instance's key and the gate has read
+/// `commit` for it since.
+fn wake_at_the_gate(lost: &Lost, commit: &Commit) {
+    let before = reads(commit);
+    let due = IdlePlan {
+        evaluated_at_unix_ms: lost.now_unix_ms(),
+        due_now: true,
+        next_wake_unix_ms: None,
+        reading_due_unix_ms: None,
+    };
+    lost.host
+        .check_idle_instances_for_test(&BTreeMap::from([(ALIAS.to_owned(), due)]))
+        .expect("the idle check");
+    lost.clock.advance(GATE_READ_MS);
+    wait_until("the wake's automatic start at the start gate", || {
+        let (holder, _) = lost
+            .host
+            .instance_claims_for_test(ALIAS)
+            .expect("instance claims");
+        holder == Some(ClaimKind::Autostart) && reads(commit) > before
+    });
+}
+
 /// T1. The guest lost, three dispatches one switch cooldown apart each fail their switch at the
 /// read; the three failures lie beyond `stability_burst`'s ten minutes and within
 /// `foreground_lost`'s thirty, so one ladder starts, by `foreground_lost`, the burst from the first
@@ -569,17 +604,71 @@ fn fg_lost_t1_three_lost_reads_start_a_ladder_from_rung_two_that_restarts_the_em
     lost.close();
 }
 
+/// T1, fix round 1 (the review's M1). The guest lost, three lost reads one switch cooldown apart
+/// start the ladder by `foreground_lost`, and its emulator restart runs the startup package to its
+/// home: the ladder ends recovered, and its end ended the instance's series of failed switches.
+/// With no dispatch after it, the Runtime clock moves an hour on: the sweep's step, run by the test
+/// as by the lease sweep, tells nobody (no `instance_switch_failing_awaiting_person`).
+#[test]
+fn fg_lost_t1_a_recovered_ladder_ends_the_series_and_the_hour_tells_nobody() {
+    let lost = Lost::start("none", None);
+    let events = lost.climb();
+    started_by_foreground_lost(&events);
+    let (_, ended, _) = ladder_finished(&events).expect("the ladder's end");
+    assert_eq!(ended, RecoveryLadderOutcome::Recovered);
+    assert_eq!(
+        lost.host
+            .switch_failing_for_test(ALIAS)
+            .expect("the series"),
+        None,
+        "the recovered ladder ended the series of failed switches"
+    );
+
+    lost.wait_free();
+    lost.clock.advance(HOUR_MS);
+    lost.host
+        .switch_failing_tick_for_test()
+        .expect("the sweep's tick");
+    assert_eq!(
+        lost.host
+            .switch_failing_for_test(ALIAS)
+            .expect("the series"),
+        None,
+        "no failed switch since the ladder"
+    );
+    assert!(
+        told_records(&all_events(&lost.host)).is_empty(),
+        "nobody told of an instance the ladder brought back"
+    );
+    lost.close();
+}
+
 /// T2. Two lost reads one switch cooldown apart start no ladder. At the hour from the first the
 /// lease sweep tells a person of the series as before (`instance_switch_failing_awaiting_person`,
 /// two failures, the step and its code), and by then nothing climbs, holds or waits for the
-/// instance as a ladder; each read left its own record.
+/// instance as a ladder; each read left its own record. Fix round 1 (the review's S3): that no
+/// burst was registered is read in direction ①'s own window of `foreground_lost`, after the reads
+/// and again after the warning: it still holds both failures (a burst empties it) and no burst of
+/// the instance waits for the sweep.
 #[test]
 fn fg_lost_t2_two_lost_reads_start_no_ladder_and_the_hour_still_tells_a_person() {
     let lost = Lost::start("none", None);
+    let no_burst = |when: &str| {
+        let (window, bursts) = lost
+            .host
+            .stability_window_for_test(ALIAS, RULE)
+            .expect("the counter's window");
+        assert_eq!(
+            (window.len(), bursts),
+            (2, 0),
+            "{when}: two failures in the window, no burst: {window:?}"
+        );
+    };
     lost.lose_adb();
     lost.failed_switch(21);
     lost.clock.advance(APART_MS);
     lost.failed_switch(22);
+    no_burst("after the reads");
     assert!(
         ladder_records(&all_events(&lost.host)).is_empty(),
         "two lost reads start no ladder"
@@ -596,6 +685,7 @@ fn fg_lost_t2_two_lost_reads_start_no_ladder_and_the_hour_still_tells_a_person()
     wait_until("the series told at its threshold", || {
         !told_records(&all_events(&lost.host)).is_empty()
     });
+    no_burst("after the warning");
     let events = all_events(&lost.host);
     assert!(ladder_records(&events).is_empty(), "no ladder");
     let (holder, queued) = lost
@@ -630,7 +720,10 @@ fn fg_lost_t2_two_lost_reads_start_no_ladder_and_the_hour_still_tells_a_person()
 /// below the 16 GiB reserve, stops the emulator and is held before its Start: failed with
 /// `recovery_ladder_interrupted` caused by `recovery_emulator_start_commit_short` (the read, the
 /// limit, the reserve), the ladder ended at warning, the instance handed to the idle planner,
-/// asleep after `stop_emulator`, its wake an automatic start the gate holds too.
+/// asleep after `stop_emulator`, its wake an automatic start the gate holds too. Fix round 1 (the
+/// review's M1 and S3): handed to the idle plan, its series of failed switches has ended; and its
+/// wake, once due, holds the instance's key at the start gate, which reads the commit for it and
+/// holds its Start (no Start of the emulator).
 #[test]
 fn fg_lost_t4_a_held_start_stops_an_instance_its_wake_brings_back_and_hands_it_to_the_idle_plan() {
     let commit = commit_at(SHORT);
@@ -666,6 +759,19 @@ fn fg_lost_t4_a_held_start_stops_an_instance_its_wake_brings_back_and_hands_it_t
     assert!(
         rows.iter().any(|row| kept_after(row, "stop_emulator")),
         "the instance sleeps after stop_emulator: {rows:?}"
+    );
+    assert_eq!(
+        lost.host
+            .switch_failing_for_test(ALIAS)
+            .expect("the series"),
+        None,
+        "handed to the idle plan, the series of failed switches is over"
+    );
+    wake_at_the_gate(&lost, &commit);
+    assert_eq!(
+        emulator_starts(&lost.state),
+        0,
+        "the wake's Start held at the gate"
     );
     lost.close();
 }
@@ -706,7 +812,9 @@ fn fg_lost_t4_a_held_start_skips_the_restart_of_an_instance_no_wake_brings_back_
 /// `foreground_read`, caused by `application_foreground_unknown`), and the read is recorded as
 /// itself once: a `runtime.failed` of `application_foreground_unknown` at error under the instance
 /// and the run's lease, its lifecycle failure naming the instance, adb's own words its foreign
-/// text; no `command.rejected` is written, since no input was asked for.
+/// text; no `command.rejected` is written, since no input was asked for. Fix round 1 (the review's
+/// S3): the record names the run's request, minted for this dispatch under its correlation, and
+/// no run, so direction ① counts it as that request's failure, once.
 #[test]
 fn fg_lost_t5_a_lost_read_is_recorded_as_itself_with_adbs_own_words() {
     let lost = Lost::start("none", None);
@@ -738,6 +846,17 @@ fn fg_lost_t5_a_lost_read_is_recorded_as_itself_with_adbs_own_words() {
     assert_eq!(
         event.links().lease_id(),
         Some(&failed.context.lease_token().lease_id())
+    );
+    assert!(
+        event.links().request_id().is_some(),
+        "the run's request names the failure: {:?}",
+        event.links()
+    );
+    assert_eq!(event.links().run_id(), None, "no run is linked");
+    assert_eq!(
+        event.links().correlation_id(),
+        Some(&failed.context.correlation_id()),
+        "the dispatch's correlation"
     );
     assert_adb_words(outcome);
     match event.payload() {

@@ -982,6 +982,33 @@ impl StabilityCounter {
             std::mem::take(&mut self.unclassified),
         )
     }
+
+    /// FG-LOST fix round 1 (the review's S3), tests: when each failure `instance_id`'s window of
+    /// the trigger item `item` holds counted, oldest first, and how many bursts of that item and
+    /// instance are registered and not admitted yet. A burst empties every window of its
+    /// instance, so a window that still holds its failures registered none from them.
+    #[cfg(test)]
+    pub(super) fn window_for_test(&self, instance_id: InstanceId, item: &str) -> (Vec<u64>, usize) {
+        let window: Vec<u64> = self
+            .windows
+            .get(&instance_id)
+            .and_then(|windows| windows.get(item))
+            .map(|window| window.iter().copied().collect())
+            .unwrap_or_default();
+        let pending = self
+            .bursts
+            .iter()
+            .filter(|burst| {
+                burst.instance_id == instance_id
+                    && burst
+                        .config
+                        .triggers
+                        .get(burst.item)
+                        .is_some_and(|matched| matched.id == item)
+            })
+            .count();
+        (window, pending)
+    }
 }
 
 /// Binds the configured stuck-recovery settings to registered instances at startup; an alias
@@ -3047,6 +3074,10 @@ impl HostShared {
                             None,
                             None,
                         )?;
+                        // FG-LOST fix round 1 (the review's M1; `contracts/device-group.md`, "A
+                        // switch that keeps failing"): the ladder brought the instance back, so
+                        // its series of failed switches ends, before its end is recorded.
+                        self.end_switch_failing(pending.instance_id)?;
                         return self.append_recovery_ladder_fact(
                             pending,
                             EventSeverity::Info,
@@ -3105,7 +3136,12 @@ impl HostShared {
                     // caused by what held its Start, and the climb ends there as an interrupted
                     // climb (`exhausted` at Warning, no failure of the game; an entry block holds
                     // its recovery again as after any interruption), climbing no further.
+                    // FG-LOST fix round 1 (the review's M1; `contracts/device-group.md`, "A
+                    // switch that keeps failing"): handed to the idle plan, whose wake runs its
+                    // startup package before its next run, the instance's series of failed
+                    // switches ends, before the rung's end is recorded.
                     RungAttempt::GateHeld { outcome } => {
+                        self.end_switch_failing(pending.instance_id)?;
                         self.append_recovery_rung_finished(
                             pending,
                             rung,
