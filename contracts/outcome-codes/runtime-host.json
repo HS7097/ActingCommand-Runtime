@@ -23696,6 +23696,31 @@
       "common_causes": "The latest attempt failed or was made a short while ago.",
       "handling": "Nothing to do; the first start decision after retry_after_ms attempts again. Look at the latest attempt's record."
     },
+    "emulator_host_placement_held": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "desktop": "required",
+        "placement_hold": "required",
+        "running_images": "required",
+        "host_desktop": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.155",
+      "description": "A placement of the emulator host program on desktop, the one emulator_host.next_start names, was due before the start of alias (the host program not running, or running on host_desktop, another desktop), and the process table held it, so nothing was started or ended (Workflow #511 HOSTDESK-HELD; contracts/emulator-control.md, \"Where the emulator host runs\"): placement_hold says what held it, running_images the image names of the processes its listing found, in its order, at most 32. With busy_process the placement waited for a busy process to end, reading again every 250 ms, until emulator_host.placement_wait_ms since it began had passed; with any other word it did not wait. A held placement is no attempt. Told once per word within emulator_host.placement_spacing_ms, host-wide: a placement held by another word, one that placed the host program, or one with nothing to do tells again from then on. The start goes on as before: the vendor's command line brings the host program up where it does. A runtime.failed record under the instance, an automatic start's also its report line.",
+      "common_causes": "Another instance's emulator runs (emulator_running), or the vendor's command line ran for another instance or an emulator's virtual machine was still on its way out for longer than the bound (busy_process), while the host program ran on another desktop than the setting's.",
+      "handling": "Nothing to do for one occurrence: the next start decision places again. When it lasts with emulator_running, the host program is moved only while no emulator runs: stop the emulators, then start one. With busy_process, look at running_images for what kept running; with service_twice or host_ambiguous, look at the vendor's processes."
+    },
     "emulator_stopped_commit_short": {
       "category": "warning",
       "ladder_class": "none",

@@ -235,7 +235,7 @@ fn hostdesk4_the_rule_ends_by_identity_and_counts_an_exited_host_program_as_ende
 // Fix round 1: a placement whose target is `Default` starts nothing. The host program on
 // `background` is ended with its own helper (not another program's), the Runtime's own desktop
 // being `Default`, where the vendor's command line brings its own up; nothing is started. One that
-// does not run is left to the vendor's command line.
+// does not run is left to the vendor's command line (HOSTDESK-HELD: in place, nothing to do).
 #[test]
 fn hostdesk4_a_placement_on_the_default_desktop_only_ends_a_host_program_elsewhere() {
     let fake = on_background().running(12, HELPER, 77, 102, None);
@@ -256,7 +256,7 @@ fn hostdesk4_a_placement_on_the_default_desktop_only_ends_a_host_program_elsewhe
     let none = Fake::new();
     assert_eq!(
         none.place(DEFAULT, true),
-        Some(HostPlacementReport::Untouched)
+        Some(HostPlacementReport::InPlace)
     );
     assert!(none.untouched());
 }

@@ -916,19 +916,23 @@ fn bind_fake_emulator(
 pub(super) type FakeEmulatorHostScript =
     Arc<std::sync::Mutex<VecDeque<actingcommand_contract::EmulatorHostPlacement>>>;
 
-/// Workflow #511 HOSTDESK-3: the placements a fake provider answers, in order (`untouched` once
-/// they are used up), and every request it was asked (`FakeProvider::with_host_placements`).
-/// HOSTDESK-4 fix round 2: the rule of the withdrawal reads where the host program runs (the
-/// provider's next read) and, where the device crate's `withdrawal_desktop` lets it act, answers
-/// the next of `withdrawals` (once they are used up: the host program `FAKE_HOST_PROGRAM` ended
-/// on the read's desktop, nothing left); every answer that is not `untouched` is kept in
-/// `withdrawn`.
+/// Workflow #511 HOSTDESK-3: the placements a fake provider answers, in order (HOSTDESK-HELD:
+/// `in_place` once they are used up), and every request it was asked
+/// (`FakeProvider::with_host_placements`). HOSTDESK-4 fix round 2: the rule of the withdrawal
+/// reads where the host program runs (the provider's next read) and, where the device crate's
+/// `withdrawal_desktop` lets it act, answers the next of `withdrawals` (once they are used up: the
+/// host program `FAKE_HOST_PROGRAM` ended on the read's desktop, nothing left); every answer that
+/// is not `untouched` is kept in `withdrawn`. HOSTDESK-HELD: how many of the provider's emulator
+/// status reads are under way (`reads_in_flight`), and how many were at each placement, in order
+/// (`in_flight_at_placement`).
 #[derive(Default)]
 pub(super) struct FakeHostPlacements {
     pub(super) reports: VecDeque<actingcommand_device::HostPlacementReport>,
     pub(super) requests: Vec<actingcommand_device::HostPlacementRequest>,
     pub(super) withdrawals: VecDeque<actingcommand_device::HostWithdrawal>,
     pub(super) withdrawn: Vec<actingcommand_device::HostWithdrawal>,
+    pub(super) reads_in_flight: usize,
+    pub(super) in_flight_at_placement: Vec<usize>,
 }
 
 /// Workflow #511 HOSTDESK-4 fix round 2: the process id of the host program a fake provider's
@@ -1502,6 +1506,20 @@ impl FakeProvider {
     fn with_host_placements(mut self, script: FakeHostPlacementScript) -> Self {
         self.host_placements = Some(script);
         self
+    }
+
+    /// Workflow #511 HOSTDESK-HELD: an emulator status read begins (`began`) or ends, counted in
+    /// the placement script's reads under way when the provider has one.
+    fn count_state_read(&self, began: bool) {
+        let Some(script) = self.host_placements.as_ref() else {
+            return;
+        };
+        let mut script = script.lock().expect("the placement script");
+        script.reads_in_flight = if began {
+            script.reads_in_flight.saturating_add(1)
+        } else {
+            script.reads_in_flight.saturating_sub(1)
+        };
     }
 
     /// Workflow #511 HOSTDESK-1: every read of the emulator host answers `placement` and counts
@@ -2197,8 +2215,11 @@ impl ExecutionBackendProvider for FakeProvider {
 
     /// Workflow #381 B (review M3): the state read of a fake bound with `bind_fake_emulator`
     /// comes from the scripted controller; any other instance keeps the typed refusal.
+    /// Workflow #511 HOSTDESK-HELD: counted as under way while it runs, where the provider has a
+    /// placement script (`FakeHostPlacements::reads_in_flight`).
     fn read_instance_state(&self, instance_alias: &str) -> DeviceResult<crate::InstanceState> {
-        let entry = self
+        self.count_state_read(true);
+        let read = self
             .entries
             .get(instance_alias)
             .filter(|entry| entry.state.emulator_control.load(Ordering::Acquire))
@@ -2208,8 +2229,10 @@ impl ExecutionBackendProvider for FakeProvider {
                         DeviceErrorCategory::Protocol,
                         actingcommand_execution_kernel::ExecutionKernelLocation::EmulatorControlSupport.location(),
                     )
-            })?;
-        entry.state.emulator.read_state()
+            })
+            .and_then(|entry| entry.state.emulator.read_state());
+        self.count_state_read(false);
+        read
     }
 
     /// Workflow #383 AO-4q: the scripted discovery answer, else the typed refusal of a provider
@@ -2244,7 +2267,8 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     /// Workflow #511 HOSTDESK-3: the script's next placement report, the request recorded;
-    /// `None` without a script.
+    /// `None` without a script. HOSTDESK-HELD: `in_place` once the reports are used up, and the
+    /// status reads under way at the placement recorded.
     fn place_emulator_host(
         &self,
         request: &actingcommand_device::HostPlacementRequest,
@@ -2252,11 +2276,13 @@ impl ExecutionBackendProvider for FakeProvider {
         let script = self.host_placements.as_ref()?;
         let mut script = script.lock().expect("the placement script");
         script.requests.push(request.clone());
+        let in_flight = script.reads_in_flight;
+        script.in_flight_at_placement.push(in_flight);
         Some(
             script
                 .reports
                 .pop_front()
-                .unwrap_or(actingcommand_device::HostPlacementReport::Untouched),
+                .unwrap_or(actingcommand_device::HostPlacementReport::InPlace),
         )
     }
 

@@ -245,3 +245,47 @@ impl crate::outcome::VocabularyToken for EmulatorHostPlacementFailure {
         self.as_str()
     }
 }
+
+/// Workflow #511 HOSTDESK-HELD: what held a placement of the emulator host program that was due
+/// (the vocabulary `host_placement_hold`, the value `placement_hold` of
+/// `emulator_host_placement_held`). Where the host program runs called for a start, a replacement
+/// or an end, and the process table did not give the strong evidence one acts on, so nothing was
+/// done. Every hold leaves the emulator start that asked for the placement to go on as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EmulatorHostPlacementHold {
+    /// An emulator's process runs, or an emulator's window shows: held at once, with no wait.
+    EmulatorRunning,
+    /// Only a busy process ran (a virtual machine of an emulator or a run of the vendor's command
+    /// line), and still did when the placement's bound was over: the placement waited for it.
+    BusyProcess,
+    /// A service the emulators share runs twice.
+    ServiceTwice,
+    /// The host program to replace or end cannot be told apart: more than one runs, or the
+    /// creation time of the one that runs could not be read.
+    HostAmbiguous,
+    /// The processes changed under the placement: the listing found a host program the read did
+    /// not, or a fresh listing just before anything was ended or started found an emulator, a
+    /// busy process or, before a start, a host program.
+    ChangedMeanwhile,
+}
+
+impl EmulatorHostPlacementHold {
+    /// The hold's word.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EmulatorRunning => "emulator_running",
+            Self::BusyProcess => "busy_process",
+            Self::ServiceTwice => "service_twice",
+            Self::HostAmbiguous => "host_ambiguous",
+            Self::ChangedMeanwhile => "changed_meanwhile",
+        }
+    }
+}
+
+impl crate::outcome::VocabularyToken for EmulatorHostPlacementHold {
+    const VOCABULARY: &'static str = "host_placement_hold";
+
+    fn token(self) -> &'static str {
+        self.as_str()
+    }
+}

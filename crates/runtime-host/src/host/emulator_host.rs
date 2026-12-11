@@ -41,15 +41,21 @@
 //! (`start_gate_open`), the ladder's rung once its gate passed (`rung_start_gate`). The provider
 //! acts only on strong evidence (the device crate's `place_host_program`): it starts the host
 //! program there when it does not run, or replaces it, back to back, when it runs on another
-//! desktop while no emulator runs; otherwise it does nothing. **Nothing of it holds the start**:
-//! whatever it did, the start goes on as before (the vendor's command line brings the host program
-//! up where it does). What it did is one record, `emulator_host_started`, `_replaced`,
-//! `_placement_failed`, `_breakaway_refused`, `_updater_running` or `_placement_spaced`, under the
-//! instance (an automatic start's also its report line); nothing done is no record, and a read
-//! that could not tell is told as the start decision's own read is (`emulator_host_unreadable`,
-//! once per change). Two attempts are at least `emulator_host.placement_spacing_ms` apart on the
-//! Runtime clock, host-wide, and never counted; placements run one at a time
-//! (`HostShared::emulator_host_placement`). No thread and no timer: only a start decision places.
+//! desktop while no emulator runs; otherwise it does nothing. **Nothing of it holds the start
+//! beyond `emulator_host.placement_wait_ms`** (Workflow #511 HOSTDESK-HELD: a placement that only
+//! a busy process holds waits for it within that bound; HOSTDESK-3 never waited): whatever it did,
+//! the start goes on as before (the vendor's command line brings the host program up where it
+//! does). What it did is one record, `emulator_host_started`, `_replaced`, `_placement_failed`,
+//! `_breakaway_refused`, `_updater_running`, `_placement_spaced` or, HOSTDESK-HELD,
+//! `_placement_held`, under the instance (an automatic start's also its report line); a placement
+//! with nothing to do (`in_place`) is no record, and a read that could not tell is told as the
+//! start decision's own read is (`emulator_host_unreadable`, once per change). A held placement is
+//! told once per word within `placement_spacing_ms`, host-wide (`PlacementAttempts::held`): a
+//! placement held by another word, one that placed the host program, or one with nothing to do
+//! clears that memory. Two attempts are at least `emulator_host.placement_spacing_ms` apart on the
+//! Runtime clock, host-wide, and never counted; a held placement is no attempt. Placements run
+//! one at a time (`HostShared::emulator_host_placement`). No thread and no timer: only a start
+//! decision places.
 //!
 //! Workflow #511 HOSTDESK-4 (since 0.12.116): the provider starts the host program by plain paths,
 //! and a placement whose desktop is the default one starts none (it only ends one found on another
@@ -72,7 +78,8 @@ use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::outcome::{Outcome, Record};
 use actingcommand_contract::{
-    EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostPlacementFailure, EmulatorHostUnreadable,
+    EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostPlacementFailure,
+    EmulatorHostPlacementHold, EmulatorHostUnreadable,
 };
 use actingcommand_device::{
     EmulatorControlFailure, EmulatorControlOutcome, EmulatorControlResult, HostPlacementReport,
@@ -205,10 +212,47 @@ pub(super) struct PlacementReads {
 /// Workflow #511 HOSTDESK-3: the memory of the placements, host-wide: when the latest attempt
 /// began on the Runtime's monotonic clock. Its lock is held through a placement, so placements run
 /// one at a time and the next one reads what the last did. HOSTDESK-4 fix round 2: held through a
-/// withdrawal too, which is an attempt.
+/// withdrawal too, which is an attempt. HOSTDESK-HELD: and the hold the latest
+/// `emulator_host_placement_held` told, with when it was told.
 #[derive(Default)]
 pub(super) struct PlacementAttempts {
     latest_ms: Option<u64>,
+    held: Option<(EmulatorHostPlacementHold, u64)>,
+}
+
+impl PlacementAttempts {
+    /// Workflow #511 HOSTDESK-HELD: whether a placement's `report` at `now_ms` is to be told,
+    /// `spacing_ms` the spacing in effect. A placement held by the word told last, less than
+    /// `spacing_ms` after it was told, is not; any other held one is, and is remembered. One that
+    /// placed the host program (started, replaced or ended it) or had nothing to do clears the
+    /// memory; every other report is told and leaves it.
+    fn tells(&mut self, report: &HostPlacementReport, now_ms: u64, spacing_ms: u64) -> bool {
+        match report {
+            HostPlacementReport::Held { hold, .. } => {
+                let repeated = matches!(
+                    self.held,
+                    Some((told, at))
+                        if told == *hold && now_ms.saturating_sub(at) < spacing_ms
+                );
+                if !repeated {
+                    self.held = Some((*hold, now_ms));
+                }
+                !repeated
+            }
+            HostPlacementReport::InPlace
+            | HostPlacementReport::Started { .. }
+            | HostPlacementReport::Replaced { .. }
+            | HostPlacementReport::Ended { .. } => {
+                self.held = None;
+                true
+            }
+            HostPlacementReport::Unread { .. }
+            | HostPlacementReport::Spaced
+            | HostPlacementReport::UpdaterRunning { .. }
+            | HostPlacementReport::BreakawayRefused { .. }
+            | HostPlacementReport::Failed { .. } => true,
+        }
+    }
 }
 
 /// Workflow #511 HOSTDESK-4: whether the vendor's command line refused a Start's launch itself:
@@ -227,7 +271,8 @@ fn launch_refused(failure: &EmulatorControlFailure) -> bool {
 /// started something, or failed trying), which the spacing counts from.
 fn placement_attempted(report: &HostPlacementReport) -> bool {
     match report {
-        HostPlacementReport::Untouched
+        HostPlacementReport::InPlace
+        | HostPlacementReport::Held { .. }
         | HostPlacementReport::Unread { .. }
         | HostPlacementReport::Spaced
         | HostPlacementReport::UpdaterRunning { .. } => false,
@@ -241,7 +286,9 @@ fn placement_attempted(report: &HostPlacementReport) -> bool {
 
 /// Workflow #511 HOSTDESK-3: the record of a placement's `report` for the start of `alias`, the
 /// target desktop `desktop`, `retry_after_ms` left of the spacing: its severity and outcome;
-/// `None` for a report that is no record (nothing done, or a read that could not tell).
+/// `None` for a report that is no record (HOSTDESK-HELD: nothing to do, `in_place`; or a read
+/// that could not tell). HOSTDESK-HELD: a held placement is a warning naming what held it, where
+/// the host program runs when it does and the image names listed.
 fn placement_outcome(
     report: &HostPlacementReport,
     alias: &str,
@@ -260,7 +307,23 @@ fn placement_outcome(
         }
     };
     Some(match report {
-        HostPlacementReport::Untouched | HostPlacementReport::Unread { .. } => return None,
+        HostPlacementReport::InPlace | HostPlacementReport::Unread { .. } => return None,
+        HostPlacementReport::Held {
+            hold,
+            host_desktop,
+            running,
+        } => {
+            let held = outcome(HostCode::EmulatorHostPlacementHeld)
+                .placement_hold(*hold)
+                .running_images(running.iter().cloned());
+            (
+                EventSeverity::Warning,
+                match host_desktop {
+                    Some(host_desktop) => held.host_desktop(host_desktop.as_str()),
+                    None => held,
+                },
+            )
+        }
         HostPlacementReport::Spaced => (
             EventSeverity::Info,
             outcome(HostCode::EmulatorHostPlacementSpaced).retry_after_ms(retry_after_ms),
@@ -517,6 +580,9 @@ impl HostShared {
     /// for one on the setting's desktop, may it attempt now or not (`placement_spacing_ms` since
     /// the latest attempt), and records what it did (`placement_outcome`). Nothing it did holds the
     /// start: only a failure of the Runtime itself (a lock, the ledger) is an error.
+    /// HOSTDESK-HELD: the provider's placement may wait up to `placement_wait_ms` for a busy
+    /// process that alone holds it; a held one is recorded once per word within
+    /// `placement_spacing_ms` (`PlacementAttempts::tells`).
     pub(super) fn place_emulator_host(
         &self,
         instance_id: InstanceId,
@@ -546,6 +612,7 @@ impl HostShared {
         if placement_attempted(&report) {
             attempts.latest_ms = Some(now_ms);
         }
+        let told = attempts.tells(&report, now_ms, settings.placement_spacing_ms);
         drop(attempts);
         if let HostPlacementReport::Unread {
             cause,
@@ -559,6 +626,9 @@ impl HostShared {
                 Some((cause, desktop, os_error)),
                 automatic,
             );
+        }
+        if !told {
+            return Ok(());
         }
         let Some((severity, outcome)) = placement_outcome(&report, alias, &desktop, retry_after_ms)
         else {

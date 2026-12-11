@@ -34,6 +34,9 @@ mod tests {
     // Workflow #511 HOSTDESK-4 (0.12.116): a host program started by plain paths, a placement on
     // the default desktop that starts nothing, and the rule of the withdrawal (fix round 2).
     mod gate_511_hostdesk4;
+    // Workflow #511 HOSTDESK-HELD: a placement held only by a busy process waits for it within its
+    // bound; an emulator holds it at once.
+    mod gate_511_hostdesk_held;
 }
 
 pub mod adb;
