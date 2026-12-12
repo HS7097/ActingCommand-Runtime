@@ -501,6 +501,7 @@ application is in front; text and the reset are not checked. The handset's wake 
 | `ScheduleExplanation{instance?, candidates}` (#386 SR-6b, MCP-19a; register §1.143, §3 W5) | general | read (the latest evaluation's not-run explanation, from the policy host's memory; nothing read from or written to the ledger) | cli `schedule`; mcp `ac_schedule`, `ac_overview` (`not_running`), `ac_diagnose` (`not_run`) | no |
 | `StartReport` (#421 INST-2; #421 deploy design §4; served since v0.12.19 under `runtime-client` 2, as `ScheduleExplanation` is: only actingctl of the same build sent it; Workflow #429 R-0c, register §1.216: part of `runtime-client` revision 3, as §3 W5 is, since it reads only memory and the console reads its `instructions_dropped`) | general | read (what the Runtime knows about its own start, from memory: the ledger open's eight phases, their sum, the deadline, `slow`, the owner read and the frame index note; the tagged state `load` or `seed`; the recovery's time; the pauses restored and the aliases dropped; the instructions restored (`instructions_restored`, those kept over a changed default included), the keys not restored (`instructions_dropped`: `config_override_dropped` or `config_override_superseded`) and, from v0.12.21 (#421 S2-IF), the keys restored although the default they override changed (`instructions_base_changed`, `config_override_base_changed`; informational, never in `instructions_dropped`; additive, absent when empty); the instances bound; the standard packs registered with their counts; the dispatches admitted per instance since the start; `ready_at_unix_ms` once ready; nothing read from or written to the ledger; success `request_start_report_completed`, a wrong shape `invalid_start_report`). A build before it drops the connection without a receipt; the client reports `runtime_operation_unsupported` and the installer checks from status, the configuration facts and the start log instead | cli: `actingctl install start` and the composite `install update apply … --start` (post-start checks) | no |
 | `QueryRuns{instance_id?, since_unix_ms, until_unix_ms?, cursor?, limit, states?, dispatch?, task_prefix?}` (#422 P32 B-1; the request `QueryRunsRequest` and the result `QueryRunsPage` are defined in 0.12.27 and served from the release that carries P32 B-3, which adds the operation and its runtime interface revision row; in 0.12.27 no client sends it and no Runtime answers it) | general | read (the window's runs newest first from the ledger's in-memory run summary at one snapshot, P32 B-2, no SQLite statement: each row a run's brief status as the contract's `RunFold` folds it, its order sequence, first fact and terminal times, policy task id, `settled` and `opened_in_window`; the page's snapshot, `next` cursor `{snapshot_ledger_position, before_sequence}` and coverage `{from_unix_ms, state: complete, building or unavailable}`; a wrong request or page `invalid_query_runs`, naming the member) | none in 0.12.27; from P32 B-4: cli `overview`, `runs`, `diagnose`; mcp `ac_overview`, `ac_runs`, `ac_diagnose` | no |
+| `PoolView{instance_alias}` (POOL-VIEW, `runtime-client` 23; answered `PoolViewed{view}`; section "The pools of an application") | general | read (one application's pools read at the request from the catalog in force, the fact store and the list readings; records nothing and stores nothing) | ui (on the UI list, its first reader the console's resource bar); the Lab's `pools` (actinglab, mcp `ac_pools`) | no |
 | a later #369 same-queue request, if any | option two | operation (lease family) | actinglab | yes |
 
 The new option-two kinds `LoadPack` and `UnloadPack` were to accept only a `(Lab, Lab)`
@@ -1316,6 +1317,59 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
   base with a side of 0 `invalid_frame_dimensions`, each before anything is read; a `rotation` of
   the closed form is never refused (an unknown one is answered, above). A client sends it only to a
   Runtime whose manifest declares `runtime-client` 22 or later.
+
+### The pools of an application
+
+POOL-VIEW (`runtime-client` revision 23; the coordinator's rulings P1 to P8): `PoolView
+{instance_alias}`, a general read on the `ui` list (its first reader the console's resource bar)
+that records nothing and stores nothing, answers `PoolViewed {view}`: `{instance_alias,
+read_at_unix_ms, as_of_ledger_position, catalog_hash?, pools, pools_total}`.
+
+- **What is read.** Each time it is asked, under the locks `ResourceTargetView` reads under (the
+  policy outcome gate, the policy, the fact write gate, in that order): the authoritative
+  projection at the latest ledger position (`as_of_ledger_position`), with the readings the
+  Runtime computes of the pools read from rows of a list, and the active catalog
+  (`catalog_hash`; absent, with no row, when none is active). Before the gates, from memory, the
+  instance's game from the policy inputs (an alias they do not configure is Denied
+  `resource_target_view_instance_unconfigured`) and the game root's accepted `goal-tables.json`
+  the scheduler workbench keeps. No copy is stored, nothing is appended and no fact is written.
+- **The rows.** One for each pool of the catalog the application uses, in the catalog's order:
+  each named once, as the game root's files write its id (a composed copy `<id>@<alias>` by
+  `<id>`), resolved for the instance as a target of that name is; a pool whose scope does not
+  cover the instance has no row. A row `{pool, source, fact_key?, current?, observed_at_unix_ms?,
+  fresh_until_unix_ms?, pending?, capacity, regenerating?, valuation_name?, valuation_unit?,
+  names?}`:
+  - `source` is `fact`, `list_rows` or `outcome`, and `fact_key` the fact, or the list reading's
+    key, it reads (none for `outcome`);
+  - `current` is the reading at `read_at_unix_ms`, as a resource target's observation reads it: a
+    `ledger_fact` pool's projected by its regeneration rule up to its capacity, any other as
+    observed; `observed_at_unix_ms` when it was observed; `fresh_until_unix_ms` the earliest end of
+    the freshness of what it was read from (the record or the list, and a capacity fact), when one
+    ends. Without a reading, `pending` says why: `missing`, `expired`, `low_confidence`,
+    `invalid_value` (a resource target's four words), or `not_observable` for a pool observed
+    through a task's outcome;
+  - `capacity` `{source, fact_key?, value?, pending?}`: `source` `constant` with the catalog's
+    `value`, or `fact` with the capacity reference's `fact_key` and the number it gives
+    (`value`, the fact's integer plus the offset) or why it gives none (`pending`);
+  - `regenerating` `{amount, per_ms}`, only for a pool that regenerates;
+  - the names, copied as written and never made or translated: `valuation_name` and
+    `valuation_unit` the pool valuation's `name` and `unit`; `names` the names (an object of
+    locale to text) of the first item of the accepted `goal-tables.json`, in the file's order,
+    that names the pool and has names there. Without either the pool is shown by its id.
+
+  No line of the pool (trigger, stop, hard) is in a row: only the evaluation computes them.
+- **Bounded.** The rows are cut, in their order, once their JSON passes 256 KiB
+  (`MAX_POOL_VIEW_POOLS_BYTES`, each row with one separator); `pools_total` counts every row, so a
+  cut answer says so (`pools_total` more than the rows given).
+- **The numbers stay in the answer.** A refusal (`instance_unknown`,
+  `resource_target_view_instance_unconfigured`, `policy_evaluation_rejected` caused by the policy's
+  code, `runtime_read_too_large_for_frame`) carries its code, its place and the byte counts of a
+  frame, never a reading or a capacity; nothing of the read is written to a log or a file. The
+  request's `Debug` is redacted, as every request's.
+- A client sends it only to a Runtime whose manifest declares `runtime-client` 23 or later; one of
+  22 or lower ends the connection, which the client reports as `runtime_operation_unsupported`. The
+  Lab's row `pools` sends it; past a caller's budget (MCP's) its answer is cut, its last pools
+  first, marked `pools_truncated: true`, and never written to a file.
 
 ### The variable values of a contained run
 

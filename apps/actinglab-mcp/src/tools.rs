@@ -107,7 +107,9 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// Workflow #503 LIST-A3 (`503-LIST-A3`): its row `package list-check` (`ac_package_list_check`),
 /// through a `serve` child.
 /// #517 LOOK-2 (`517-LOOK2`): its row `look` (`ac_look`), through a `serve` child.
-pub(crate) const ACTINGLAB_SLICES: [&str; 22] = [
+/// POOL-VIEW (`POOL-VIEW`): its row `pools` (`ac_pools`), served in this process
+/// (`lab_ops::core_ops`), its answer cut to this server's budget and never exported.
+pub(crate) const ACTINGLAB_SLICES: [&str; 23] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -125,6 +127,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 22] = [
     "LAB-2",
     "PACK-BUILD",
     "PACK-TRIAL",
+    "POOL-VIEW",
     "R-6",
     "R-8",
     "REC-ARCH",

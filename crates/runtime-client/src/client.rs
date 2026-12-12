@@ -2031,6 +2031,37 @@ impl RuntimeClient {
         }
     }
 
+    /// Reads the pools of the application `instance_alias` uses (`PoolView`, POOL-VIEW,
+    /// `runtime-client` 23): for each pool of the active catalog that covers it, its reading as it
+    /// stands now (or why there is none), where it comes from, its capacity, its regeneration rule
+    /// and the names its game root gives it, the rows cut past their bound with `pools_total` every
+    /// row. Read-only; the Runtime records nothing. An answer for another instance, or one that does
+    /// not hold together, is unexpected. Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 23 or later: one that does not know the request drops the connection, which
+    /// this call reports as `runtime_operation_unsupported`.
+    pub fn pool_view(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeClientResult<actingcommand_contract::PoolView> {
+        const OPERATION: Location = ClientLocation::RuntimePoolView.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::PoolView {
+                instance_alias: instance_alias.to_owned(),
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::PoolViewed { view }
+                    if view.instance_alias == instance_alias && view.is_well_formed() =>
+                {
+                    Ok(*view)
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the

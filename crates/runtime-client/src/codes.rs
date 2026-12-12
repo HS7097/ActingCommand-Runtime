@@ -278,6 +278,8 @@ actingcommand_contract::outcome_locations! {
         RuntimeApplyInstanceChange => "runtime_apply_instance_change",
         // Workflow #392: how the frame gate judges a frame of a size, `runtime-client` 22.
         RuntimeDisplayRuleView => "runtime_display_rule_view",
+        // POOL-VIEW: an application's pools read now, `runtime-client` 23.
+        RuntimePoolView => "runtime_pool_view",
         RuntimeMonitorConfigure => "runtime_monitor_configure",
         RuntimeMonitorClear => "runtime_monitor_clear",
         RuntimeConfigureSettings => "runtime_configure_settings",

@@ -2187,6 +2187,9 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // instance, a general read that takes no origin gate here; the channel decides at the door
     // (the UI list holds it).
     "DisplayRuleView",
+    // POOL-VIEW (`runtime-client` 23): an application's pools read now, a general read that takes
+    // no origin gate here; the channel decides at the door (the UI list holds it).
+    "PoolView",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",

@@ -1132,3 +1132,13 @@ tests = [
     "actingcommand-contract::lib::event::payload::gate_native_detail::nd_10_the_text_goes_from_the_word_first_in_it_not_the_one_first_in_the_table",
 ]
 incident = ["NATIVE-DETAIL"]
+
+# POOL-VIEW (runtime-client 23; contracts/runtime-interface.md, "The pools of an application"; the coordinator's rulings P1 to P8, its tests T3 and T4), the contract's and the client's halves, no sleep and no device. T3: twelve short rows cut at a bound that holds four keep the first four in their order with the total 12, at four rows' bytes four, at every row's bytes all, below the first row's none with the total still 12; a catalog of 1024 long rows (a capacity read from a fact, a regeneration rule, a valuation name and unit at their bounds, names in four languages) passes the production bound MAX_POOL_VIEW_POOLS_BYTES: the answer keeps the first rows that fit, the next would not, the total is 1024, and the cut view holds together with fewer rows than its total. T4, over the scripted Runtime: pool_view sends PoolView with its alias alone ({"operation": "pool_view", "instance_alias"}) and answers the view as answered, every row and member (c1); a Runtime that does not know the kind ends the connection after the request frame and, the same owner answering again, the call is runtime_operation_unsupported, settled; a view of another instance is runtime_result_unexpected (c2). Adapted, the requirement raising runtime-client max to 23: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([12, 23]) and workspace_guards::b3_every_runtime_operation_has_an_explicit_origin_category (PoolView among the operations without an origin gate)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_pool_view::pool_view_t3_rows_past_the_byte_bound_are_cut_and_the_total_counts_every_row",
+    "actingcommand-runtime-client::lib::tests::gate_pool_view::pool_view_t4_c1_pool_view_sends_its_member_as_given_and_answers_the_view",
+    "actingcommand-runtime-client::lib::tests::gate_pool_view::pool_view_t4_c2_an_older_runtime_is_unsupported_and_another_instances_view_unexpected",
+]
+incident = ["POOL-VIEW"]

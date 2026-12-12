@@ -2508,6 +2508,8 @@ actingcommand_contract::outcome_locations! {
         PlanPolicyCatalogApprovals => "plan_policy_catalog_approvals",
         PlanPolicyCatalogTransition => "plan_policy_catalog_transition",
         PlanPolicyDetection => "plan_policy_detection",
+        // POOL-VIEW (`runtime-client` 23): one application's pools read now.
+        PoolView => "pool_view",
         PostHostClaim => "post_host_claim",
         PrepareApplicationResources => "prepare_application_resources",
         // Workflow #369 S6b.

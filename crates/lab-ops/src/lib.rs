@@ -146,6 +146,10 @@ pub mod report;
 // over).
 pub mod unresolved_readings;
 
+// POOL-VIEW (`runtime-client` 23): `pools`, one application's pools read now, cut to a caller's
+// budget and never written to a file.
+pub mod pools;
+
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
 // `lab_ops_locate_defaults`).
 #[cfg(test)]
@@ -210,6 +214,10 @@ mod gate_482_6a;
 // `standard-pack trial`, and an answer whose steps passed over nothing unchanged.
 #[cfg(test)]
 mod gate_482_k1v;
+// Test-only: POOL-VIEW, the answer of `pools` is the view, cut to a budget and marked, and never
+// written to a file.
+#[cfg(test)]
+mod gate_pool_view;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]

@@ -51,6 +51,7 @@
     {"kind": "EditGoal", "class": "write", "console_today": false},
     {"kind": "GoalPageView", "class": "read", "console_today": false},
     {"kind": "DisplayRuleView", "class": "read", "console_today": false},
+    {"kind": "PoolView", "class": "read", "console_today": false},
     {"kind": "EditResourceTarget", "class": "write", "console_today": false},
     {"kind": "AcquirePlayerHold", "class": "write", "console_today": false},
     {"kind": "ReleasePlayerHold", "class": "write", "console_today": false},
@@ -1224,6 +1225,25 @@
       "slice": "463-V3",
       "status": "planned",
       "notes": "Workflow #463 V3: a name that holds no stored value is goal_value_invalid with goal_problem value_not_set. Workflow #455 TK-1 (0.12.89): for a variable only a rule gives that holds no stored value, goal_problem rule_given; a value stored under its name before it became one, which has no default to fall back to, is removed as an orphan. Workflow #455 RR2 (0.12.94): for a records entry, removes all its records from the instance fact session.goal_records, and so for a name whose records are stored though the root no longer declares its entry; a records entry with none stored is value_not_set"
+    },
+    {
+      "name": "pools",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"}
+      ],
+      "help": "Reads one application's resource pools as the Runtime reads them now: each reading or why there is none, its capacity, regeneration and names.",
+      "output": "the pool view (PoolViewed): instance_alias, read_at_unix_ms, as_of_ledger_position, catalog_hash, pools (each pool, source, fact_key, current, observed_at_unix_ms, fresh_until_unix_ms, pending, capacity {source, fact_key, value, pending}, regenerating, valuation_name, valuation_unit, names) and pools_total; pools_truncated true when the answer was cut to the caller's budget",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["PoolView", "Status"],
+      "source": [],
+      "new": "POOL-VIEW (PoolView)",
+      "slice": "POOL-VIEW",
+      "status": "planned",
+      "notes": "POOL-VIEW (runtime-client 23): requests add Status, the read that resolves <inst>; the Runtime reads its catalog in force, its fact store and its list readings at the request and records nothing. An answer over the caller's budget (MCP's) is cut, its last pools first, and marked pools_truncated true, pools_total still every pool; it is never written to a file. A Runtime before runtime-client 23 answers runtime_operation_unsupported"
     },
     {
       "name": "crash-log",

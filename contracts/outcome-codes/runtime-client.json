@@ -4000,6 +4000,14 @@
       "status": "active",
       "since": "0.12.137",
       "description": "A runtime client operation: ask how the Runtime's frame gate judges a frame of a size on an instance for a package of a game, of a base given or the one of the game's packages the Runtime admitted, where the rule comes from and the map's kind or the gate's refusal (DisplayRuleView, Workflow #392)."
+    },
+    "runtime_pool_view": {
+      "owner": "runtime-client",
+      "layer": "client",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.158",
+      "description": "A runtime client operation: read an application's pools as the Runtime reads them now, each with its reading or why there is none, its capacity, its regeneration rule and the names its game root gives it (PoolView, POOL-VIEW)."
     }
   }
 }

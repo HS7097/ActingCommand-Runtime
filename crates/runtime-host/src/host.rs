@@ -282,6 +282,9 @@ pub use policy_lanes::{PolicyLanePoint, PolicyRunCompletion, PolicyRunSettled, P
 mod policy_outcome;
 // Workflow #383 AO-7: the host's business notifications that wake the policy driver.
 mod policy_wake;
+// POOL-VIEW (`runtime-client` 23): `PoolView`, an application's pools read now; its names' copy
+// is the tests' too.
+pub(crate) mod pool_view;
 mod ppocr_diagnostic;
 mod prerequisite;
 mod read_events;

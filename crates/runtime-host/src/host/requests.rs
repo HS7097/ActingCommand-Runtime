@@ -902,6 +902,9 @@ impl HostShared {
                 base_width.zip(*base_height),
                 *rotation,
             ),
+            // POOL-VIEW (`runtime-client` 23; `pool_view.rs`): an application's pools read now
+            // under the evaluation's gates; it records nothing and stores nothing.
+            RuntimeOperation::PoolView { instance_alias } => self.pool_view(instance_alias),
         }
     }
 }
