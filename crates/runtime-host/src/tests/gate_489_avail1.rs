@@ -41,7 +41,11 @@
 //!   passing open republishes is withdrawn again inside that probe, which holds its key;
 //! - T10 (fix round 2, item 3, the coordinator's ruling 甲): an open whose report leaves an entry
 //!   `unknown` takes the instance into the probes with no cause; its probes and its warning carry
-//!   no `failure_code`, and its `device.self_check` record (status `unknown`) says why.
+//!   no `failure_code`, and its `device.self_check` record (status `unknown`) says why;
+//! - UNAVAIL-SINCE T1 (the coordinator's ruling of 12-12, U1): the gate's `unchecked` withdrawal
+//!   stands two hours, as after an idle stop, before a failed step takes the instance in; the
+//!   unavailability counts from that entry: `since` is the failure's time, the next tick tells no
+//!   person, and the attention comes `attention_after_ms` after the entry.
 //!
 //! Fix round 2 (item 6): the replay's two instances are both the policy's configured identities,
 //! as every registered instance of a real host is (`validate_policy_input_authority`): on the first
@@ -218,7 +222,8 @@ fn failed_outcomes(events: &[PersistedEvent], code: HostCode) -> Vec<(&Persisted
         .collect()
 }
 
-fn records(host: &RuntimeHost, code: HostCode) -> usize {
+/// UNAVAIL-SINCE: `gate_486_asleep`'s T2 counts the attentions with it too.
+pub(super) fn records(host: &RuntimeHost, code: HostCode) -> usize {
     failed_outcomes(&all_events(host), code).len()
 }
 
@@ -322,8 +327,9 @@ fn availability_published(event: &PersistedEvent) -> Option<bool> {
     }
 }
 
-/// The value of the policy instance's latest `session.instance.available` publication.
-fn last_availability(host: &RuntimeHost) -> Option<bool> {
+/// The value of the policy instance's latest `session.instance.available` publication
+/// (UNAVAIL-SINCE: `gate_486_asleep`'s T2 reads it too).
+pub(super) fn last_availability(host: &RuntimeHost) -> Option<bool> {
     all_events(host)
         .iter()
         .filter_map(availability_published)
@@ -1747,5 +1753,112 @@ fn avail1_t10_an_open_that_leaves_an_entry_unknown_enters_the_probes_with_no_cau
     );
     assert_eq!(unavailable(host), None);
     assert_eq!(last_availability(host), Some(true));
+    probed.close();
+}
+
+/// UNAVAIL-SINCE T1 (the coordinator's ruling of 12-12, U1): an unavailability counts from the
+/// instance's entry into the set, not from an earlier withdrawal of the gate. The instance is
+/// available (its start passed, its session kept); the gate withdraws it
+/// `backend_selfcheck:unchecked`, as an idle stop leaves it, which takes nothing in, and two hours
+/// on a tick still finds nothing. Then a person's self-check whose close of the kept session fails
+/// takes it in with the close's code while that withdrawal stays in effect (no availability is
+/// published in between): `since` is the failure's time. The next tick tells no person; a
+/// millisecond before `attention_after_ms` from the entry nothing either; at it one
+/// `instance_unavailable_awaiting_person` whose `elapsed_ms` counts from the entry.
+#[test]
+fn unavail_since_t1_an_unavailability_counts_from_the_entry_not_from_an_earlier_withdrawal() {
+    const ATTENTION_MS: u64 = 120_000;
+    const FIRST_MS: u64 = 600_000;
+    // How long the withdrawal stands before the failed step, as an idle stop's sleep does.
+    const ASLEEP_MS: u64 = 2 * 3_600_000;
+    let probed = Probed::available(&probe_keys(FIRST_MS, 2, 1_800_000, ATTENTION_MS));
+    let host = &probed.host;
+    assert_eq!(last_availability(host), Some(true), "the start passed");
+    host.publish_backend_selfcheck_unavailable_for_test(POLICY_INSTANCE_ALIAS, "unchecked")
+        .expect("the gate withdraws the availability");
+    let withdrawn_at = probed.now_unix_ms();
+    assert_eq!(last_availability(host), Some(false));
+    assert_eq!(
+        unavailable(host),
+        None,
+        "a withdrawal with no failed step takes nothing in"
+    );
+    probed.clock.advance(ASLEEP_MS);
+    probed.tick();
+    assert_eq!(
+        unavailable(host),
+        None,
+        "nothing takes it in while it sleeps"
+    );
+    let publications = || {
+        all_events(host)
+            .iter()
+            .filter_map(availability_published)
+            .count()
+    };
+    let published = publications();
+    *probed.state.close_error.lock().expect("close error") = Some(confirmed_close_failure());
+    let failure = probed.self_check().expect("the close fails the self-check");
+    let entered_at = probed.now_unix_ms();
+    assert_eq!(
+        publications(),
+        published,
+        "the withdrawal in effect is still the one of {ASLEEP_MS} ms before"
+    );
+    let entered = unavailable(host).expect("the failed close takes the instance into the probes");
+    assert_eq!(
+        (
+            entered.since_unix_ms,
+            entered.cause.clone(),
+            entered.probes,
+            entered.awaiting_person,
+        ),
+        (entered_at, Some(code(&failure)), 0, false),
+        "since is the entry, not the withdrawal at {withdrawn_at}"
+    );
+    probed.tick();
+    assert_eq!(
+        records(host, HostCode::InstanceUnavailableAwaitingPerson),
+        0,
+        "the tick after the entry tells no person"
+    );
+    probed
+        .clock
+        .advance((entered_at + ATTENTION_MS - 1).saturating_sub(probed.now_unix_ms()));
+    probed.tick();
+    assert_eq!(
+        records(host, HostCode::InstanceUnavailableAwaitingPerson),
+        0,
+        "not before attention_after_ms from the entry"
+    );
+    probed.clock.advance(1);
+    probed.tick();
+    wait_until("the attention's record", || {
+        records(host, HostCode::InstanceUnavailableAwaitingPerson) == 1
+    });
+    let state = unavailable(host).expect("unavailable");
+    assert!(state.awaiting_person, "{state:?}");
+    let events = all_events(host);
+    let raised = failed_outcomes(&events, HostCode::InstanceUnavailableAwaitingPerson);
+    let [(event, outcome)] = raised.as_slice() else {
+        panic!("one attention: {raised:#?}");
+    };
+    assert_eq!(event.links().instance_id(), Some(&probed.registered));
+    assert_eq!(
+        (
+            value(outcome, "elapsed_ms"),
+            value(outcome, "limit_ms"),
+            value(outcome, "attempts"),
+            value(outcome, "failure_code"),
+        ),
+        (
+            json!(ATTENTION_MS),
+            json!(ATTENTION_MS),
+            json!(0),
+            json!(failure.as_str()),
+        ),
+        "elapsed_ms counts from the entry"
+    );
+    *probed.state.close_error.lock().expect("close error") = None;
     probed.close();
 }

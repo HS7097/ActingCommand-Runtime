@@ -3936,7 +3936,12 @@ there again (policy-suspension.md, "A pair whose runs keep failing").
 - **A person is told** once per unavailability that lasted `attention_after_ms`:
   `instance_unavailable_awaiting_person` (a warning `runtime.failed` record under the instance,
   handed to the daemon's log too). It ends when the instance is available again; the probes go on
-  meanwhile. Fix round 2 (item 2): after a probe's panic the same warning is written at once,
+  meanwhile. UNAVAIL-SINCE (the coordinator's ruling of 12-12): an unavailability counts from the
+  instance's entry into the set (the first failing step that took it in, above), never from an
+  earlier withdrawal of the gate (an idle stop's, an emulator control's, the `unchecked` before a
+  start's preparation), so a wake whose first open fails after hours asleep tells no one at once;
+  this warning's `elapsed_ms` and `instance_unavailable_probe_passed`'s count from that entry too.
+  Fix round 2 (item 2): after a probe's panic the same warning is written at once,
   unless this unavailability already told a person, with `failure_code` `panic_caught` (the code
   the worker's own record carries), `elapsed_ms` how long so far, the probes counted and no
   `next_occurrence_unix_ms`: no probe follows.
