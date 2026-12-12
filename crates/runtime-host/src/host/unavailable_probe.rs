@@ -89,6 +89,11 @@
 //!   `instance_unavailable_awaiting_person` (a warning `runtime.failed` record under the instance,
 //!   handed to the daemon's log too), or at once after a probe's panic (`failure_code`
 //!   `panic_caught`, no next probe); it ends when the instance is available again.
+//!   UNAVAIL-SINCE (the coordinator's ruling of 12-12): an unavailability counts from the
+//!   instance's entry into the set, the step that failed while the gate held it unavailable, never
+//!   from an earlier withdrawal of the gate (an idle stop's, an emulator control's, a start's
+//!   `unchecked`), which may have stood for hours while the idle wake or the emulator watch owned
+//!   the instance.
 //! - **The status** answers nothing of the set in 0.12.76 (fix round 1, the coordinator's ruling):
 //!   the contract declares `RuntimeInstanceStatus.unavailable` (`runtime-client` 14) and the host
 //!   fills it for no instance, since a reader of 0.12.75 refuses a status that carries it; the
@@ -145,7 +150,8 @@ struct HeldRecovery {
 
 /// One instance its device self-check made unavailable (memory only).
 pub(super) struct UnavailableInstance {
-    /// When the withdrawal in effect was observed.
+    /// When the instance entered the set (UNAVAIL-SINCE), not when the withdrawal in effect was
+    /// observed: what `elapsed_ms` and `attention_after_ms` count from.
     since_unix_ms: u64,
     /// The code of the failed self-check, or of the failed step of a connection preparation,
     /// that made it unavailable (the latest one); none for an instance an open whose report left
@@ -178,9 +184,11 @@ pub(crate) struct UnavailableForTest {
 }
 
 impl UnavailableInstance {
-    fn new(since_unix_ms: u64, now: RuntimeClockSample) -> Self {
+    /// An instance that enters the set at `now`: its unavailability and its first interval both
+    /// count from there.
+    fn new(now: RuntimeClockSample) -> Self {
         Self {
-            since_unix_ms,
+            since_unix_ms: now.unix_ms,
             cause: None,
             from: now,
             probes: 0,
@@ -261,8 +269,11 @@ impl HostShared {
     /// a recorded open whose report left an entry `unknown` (`unknown`: it enters with no cause),
     /// stays while the gate holds it so (its cause the latest such code), and leaves it otherwise:
     /// fix round 2 (item 1), not while a probe of it is queued or runs, whose settlement decides.
-    /// A recovery held with an instance that leaves is dropped with its record (item 4). Called
-    /// under the gate's own lock; takes the fact store's and the set's leaf locks.
+    /// A recovery held with an instance that leaves is dropped with its record (item 4).
+    /// UNAVAIL-SINCE (the coordinator's ruling of 12-12): an instance that enters counts its
+    /// unavailability from now, not from the withdrawal in effect, which an idle stop, an emulator
+    /// control or a start may have published long before; one already in the set keeps its
+    /// `since`. Called under the gate's own lock; takes the fact store's and the set's leaf locks.
     pub(super) fn track_unavailability(
         &self,
         instance_id: InstanceId,
@@ -292,14 +303,12 @@ impl HostShared {
                 // entry-blocked, else dropped with its record (`leave_held_recovery`).
                 return self.leave_held_recovery(instance_id, dropped);
             }
-            (Some(since_unix_ms), failed) => {
+            (Some(_), failed) => {
                 let instance = match instances.entry(instance_id) {
                     Entry::Occupied(occupied) => occupied.into_mut(),
                     // A self-check never made enters nothing (`backend_selfcheck:unchecked`).
                     Entry::Vacant(_) if failed.is_none() && !unknown => return Ok(()),
-                    Entry::Vacant(vacant) => {
-                        vacant.insert(UnavailableInstance::new(since_unix_ms, now))
-                    }
+                    Entry::Vacant(vacant) => vacant.insert(UnavailableInstance::new(now)),
                 };
                 if failed.is_some() {
                     instance.cause = failed;
