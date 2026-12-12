@@ -6229,3 +6229,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_450_fl2::read_loud_t4_a_list_that_warns_completes_writes_its_row_and_publishes_nothing",
 ]
 incident = ["READ-LOUD"]
+
+# UNAVAIL-SINCE (the coordinator's ruling of 12-12; contracts/scheduling/README.md, "An unavailable instance is probed again", "A person is told"): an unavailability counts from the instance's entry into the unavailable instances, not from an earlier withdrawal of the gate. T1 (gate_489_avail1's Probed fixture on its manual clock, attention 120 000, first interval 600 000): the available instance withdrawn backend_selfcheck:unchecked, as an idle stop leaves it, is taken in by nothing, two hours on still nothing; a person's self-check whose close of the kept session fails (confirmed) takes it in with the close's code while no availability is published in between: since is that failure's time, the next tick tells no one, nothing a millisecond before attention_after_ms from the entry, then one instance_unavailable_awaiting_person under the instance with elapsed_ms and limit_ms 120 000, attempts 0 and the close's code. T2 (gate_486_asleep's replay instance: idle action stop_emulator, its configured start and startup package, the host's own idle checks): the host's own check stops the emulator (its availability false, not in the set); the wake at its planned time starts it and the preparation's first open (the input open) fails once; held after the Start was driven and before the key goes to the startup package (run_after_configured_start_drive_for_test), the set holds it with a cause, no probe, its since between the wake and that moment, and a sweep tick tells no one; then the opens pass: the wake's line emulator_autostart_preparation_failed, one Start, the startup package's run makes it available (the last availability true) and it leaves the set, and no instance_unavailable_awaiting_person at any point. The existing gates' expectations are unchanged (gate_489_avail1's T4, T5, T9; gate_486_asleep).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_489_avail1::unavail_since_t1_an_unavailability_counts_from_the_entry_not_from_an_earlier_withdrawal",
+    "actingcommand-runtime-host::lib::tests::gate_486_asleep::unavail_since_t2_a_wake_whose_first_open_fails_tells_no_person_and_its_startup_package_ends_it",
+]
+incident = ["UNAVAIL-SINCE"]

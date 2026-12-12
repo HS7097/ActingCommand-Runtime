@@ -62,11 +62,16 @@
 //!   unknown and whose trigger names a time a millisecond away: on this instance (its idle action
 //!   can stop its emulator) that decision names no wake, so the stop is taken with its wake at the
 //!   budget's release less the lead (fix round 1, ruling 2).
+//! - UNAVAIL-SINCE T2 (the coordinator's ruling of 12-12): r1's stop and wake, the wake's
+//!   preparation's first open failing once: the instance enters the unavailable instances at that
+//!   failure, not at the stop, no person is told, and the startup package's passing opens make it
+//!   available again.
 
 use super::emulator_controller::stopped_state;
 use super::gate_369_s6c::{connectivity, head, send};
 use super::gate_372k2::{SlotTask, at, slot_sources};
 use super::gate_386_sr3::{refused_package, write_package};
+use super::gate_489_avail1::{last_availability, records};
 use super::gate_idle1p::{emulator_starts, kept_rows, stops};
 use super::instance_workers::{all_events, phases};
 use super::*;
@@ -1771,6 +1776,138 @@ fn asleep_r2_a_start_keeps_the_instance_asleep_and_an_activation_answers_the_wak
         replay.records(started),
         [wake_record(), withheld_record(), stop_record()],
         "one warning, then the stop"
+    );
+    replay.close();
+}
+
+/// UNAVAIL-SINCE T2 (the coordinator's ruling of 12-12): the morning of 12-12 as a replay on r1's
+/// instance. The host's own check stops the emulator, and the gate's `backend_selfcheck:unchecked`
+/// withdrawal stands from then on, taking nothing into the unavailable instances. Hours later the
+/// wake at its planned time starts the emulator, and its preparation's first open fails (here the
+/// input open; on 12-12 the paired open, `paired_backend_open_failed`, the guest not up yet), which
+/// takes the instance into the set with that open's code. Held after the Start was driven and
+/// before the key goes to the startup package (`run_after_configured_start_drive_for_test`), the
+/// set holds it since that failure, not since the stop, and a sweep tick tells no person. Then the
+/// open passes again: the wake's line is `emulator_autostart_preparation_failed`, the startup
+/// package's run opens the backends afresh and passes them, the gate republishes the seed and the
+/// instance leaves the set; no `instance_unavailable_awaiting_person` at any point.
+#[test]
+fn unavail_since_t2_a_wake_whose_first_open_fails_tells_no_person_and_its_startup_package_ends_it()
+{
+    let mut replay = Replay::start(at(1, 6, 0));
+    replay.dispatch(at(1, 6, 10));
+    replay.dispatch(at(1, 6, 20));
+    let release = deferred_by(
+        &replay.cycle(at(1, 6, 30)),
+        TASK,
+        HostCode::PolicyBudgetExhausted.as_str(),
+    )
+    .expect("the budget names its release");
+    assert_eq!(
+        replay.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "the stop ended"
+    );
+    assert_eq!(
+        stops(&replay.state),
+        1,
+        "the host's own check stopped the emulator"
+    );
+    let wake = release - LEAD_MS;
+    assert_eq!(kept_rows(&replay.host), Some(vec![stopped_row(wake)]));
+    assert_eq!(
+        last_availability(&replay.host),
+        Some(false),
+        "the stop's withdrawal stands"
+    );
+    assert_eq!(
+        replay
+            .host
+            .unavailable_for_test(ALIAS)
+            .expect("the unavailable instances"),
+        None,
+        "asleep, it is in no unavailable instances' set"
+    );
+
+    // The wake: its preparation's first open fails, once; the hook holds the claim after it.
+    replay.state.emulator.script_read(stopped_state());
+    *replay
+        .state
+        .input_open_error
+        .lock()
+        .expect("input open error") = Some(
+        DeviceError::fatal("fixture input open failed before the woken guest was up")
+            .with_resource_summary(actingcommand_device::DeviceResourceQuiescence::Confirmed, 1),
+    );
+    let (driven_tx, driven_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    replay
+        .host
+        .run_after_configured_start_drive_for_test(Box::new(move || {
+            let _ = driven_tx.send(());
+            let _ = release_rx.recv_timeout(GATE_WAIT);
+        }))
+        .expect("the hook after the wake's Start");
+    let woken_at = head(&replay.host);
+    replay.cycle(wake);
+    driven_rx
+        .recv_timeout(GATE_WAIT)
+        .expect("the wake's Start was driven");
+    let failed_by = replay.clock.sample().expect("the manual clock").unix_ms;
+    let held = replay
+        .host
+        .unavailable_for_test(ALIAS)
+        .expect("the unavailable instances")
+        .expect("the failed open takes the woken instance into the set");
+    assert!(
+        held.cause.is_some() && held.probes == 0 && !held.awaiting_person,
+        "{held:?}"
+    );
+    assert!(
+        (wake..=failed_by).contains(&held.since_unix_ms),
+        "since the failed open after the wake ({wake}..={failed_by}), not since the stop: {held:?}"
+    );
+    replay
+        .host
+        .unavailable_probe_tick_for_test()
+        .expect("the sweep's tick");
+    assert_eq!(
+        records(&replay.host, HostCode::InstanceUnavailableAwaitingPerson),
+        0,
+        "the tick after the failed open tells no person"
+    );
+
+    // The opens pass again: the startup package's run opens the backends afresh.
+    *replay
+        .state
+        .input_open_error
+        .lock()
+        .expect("input open error") = None;
+    release_tx.send(()).expect("the hook waits for its release");
+    assert_eq!(
+        replay.await_start_end(),
+        HostCode::EmulatorAutostartPreparationFailed.as_str(),
+        "the wake's Start passed and its preparation did not"
+    );
+    assert_eq!(emulator_starts(&replay.state), 1, "one Start");
+    replay.await_free(woken_at);
+    assert_eq!(
+        replay
+            .host
+            .unavailable_for_test(ALIAS)
+            .expect("the unavailable instances"),
+        None,
+        "the startup package's passing opens made it available"
+    );
+    assert_eq!(last_availability(&replay.host), Some(true));
+    replay
+        .host
+        .unavailable_probe_tick_for_test()
+        .expect("the sweep's tick");
+    assert_eq!(
+        records(&replay.host, HostCode::InstanceUnavailableAwaitingPerson),
+        0,
+        "no person was told at any point"
     );
     replay.close();
 }

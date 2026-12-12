@@ -1792,12 +1792,13 @@ pub struct InstanceFencePersonWait {
 /// the scheduler (a self-check that did not pass, or one not made again since its facts were
 /// dropped), while no fence, device link or device state holds it: since when, why, and how the
 /// Runtime probes it again (its device self-check only, at growing intervals). Memory only: a
-/// restart starts it again from the instance's withdrawal. Absent for every available instance.
+/// restart starts it again from the instance's next entry. Absent for every available instance.
 /// Declared, not answered: Runtime 0.12.76 sends it for no instance (fix round 1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceUnavailable {
-    /// When the withdrawal in effect was observed.
+    /// When the instance entered the probes' set (UNAVAIL-SINCE: its first failing step, not an
+    /// earlier withdrawal of the gate).
     pub since_unix_ms: u64,
     /// The code of the failed self-check that made it unavailable, when one named a code
     /// (`paired_backend_open_failed`, …); absent for a self-check not made yet.
