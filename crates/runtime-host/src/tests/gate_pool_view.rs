@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // POOL-VIEW (`runtime-client` 23; contracts/runtime-interface.md, "The pools of an application";
-// the coordinator's rulings P1 to P7 and its tests T1, T2 and T6), the host's half. The host runs
-// a configured catalog (catalog-a declared V2) on two instances of one game, its Runtime clock a
-// manual one, its pools those a game root writes:
+// the coordinator's rulings P1 to P7 and its tests T1, T2 and T6, and its fix round 1, X1, X4 and
+// X7), the host's half. The host runs a configured catalog (catalog-a declared V2) on two instances
+// of one game, its Runtime clock a manual one, its pools those a game root writes:
 // - a pool read from one fact through the ledger that regenerates one unit per ten-second period,
 //   its capacity read from another fact, its valuation named;
+// - a pool read from one fact through the ledger that does not regenerate, its capacity read from
+//   another fact whose reading ends before its own (fix round 1, X1);
 // - a pool read from rows of a list reading;
 // - a pool observed through a task's outcome;
 // - three pools read from their facts: one whose reading expires, one read below its minimum
@@ -15,12 +17,17 @@
 // The readings are published as a package's run publishes them, ten seconds before the fixture's
 // time. T1: `PoolView` reads each pool of the instance now, with its source, its time and its
 // freshness, the regenerating one rising with the clock up to its capacity, each missing reading
-// with its own word, the copy by the file's id, and the ledger does not move. T2: the names are
-// copied, from the valuation and from a `goal-tables.json` item, or the pool keeps its id. T6: the
-// request's refusals carry no reading and no capacity, and nothing reaches the daemon's log. The
-// pools, keys, items and numbers are made up; nothing sleeps.
+// with its own word, the copy by the file's id, and the ledger does not move; once a capacity
+// fact's reading has expired, the pool that does not regenerate keeps its reading and the
+// regenerating one has none, pending with the capacity fact's word. T2: the names are copied, from
+// the valuation and from a `goal-tables.json` item, or the pool keeps its id; X7: on a
+// composer-mode host over a game root, through the request, from the root's accepted file. T6: the
+// request's refusals carry no reading and no capacity, and nothing reaches the daemon's log; X4:
+// the read's own refusal of an instance the policy inputs do not configure too. The pools, keys,
+// items and numbers are made up; nothing sleeps.
 
 use super::gate_383_ao4q::ledger_head;
+use super::gate_rl1b::{GAME_A, POOL_A, SERVER_A};
 use super::*;
 use crate::host::pool_view::with_goal_table_names;
 use actingcommand_contract::outcome::Outcome;
@@ -33,21 +40,29 @@ use std::sync::Mutex;
 
 const INSTANCE_A: &str = POLICY_INSTANCE_ALIAS;
 const INSTANCE_B: &str = POLICY_INSTANCE_ALIAS_B;
+/// X4: an instance the Runtime has that the policy inputs do not configure.
+const UNCONFIGURED: &str = "fixture-instance-c";
 const VIEWED: &str = "request_pool_view_completed";
 /// When the fixture's readings are taken: ten seconds before the fixture's time.
 const READ_AT: u64 = POLICY_NOW_UNIX_MS - 10_000;
 /// The regenerating pool's period: one unit each.
 const PERIOD_MS: u64 = 10_000;
-/// How long the readings stay fresh: the reading of the regenerating pool, of the copies and of
-/// the pool read below its confidence; its capacity's; the expiring pool's; the list's.
+/// How long the readings stay fresh: the reading of the regenerating pool, of the pool that does
+/// not regenerate, of the copies and of the pool read below its confidence; the regenerating
+/// pool's capacity's; the other capacity's; the expiring pool's; the list's.
 const FRESH_MS: u64 = 120_000;
 const CAPACITY_FRESH_MS: u64 = 100_000;
+const FLAT_CAPACITY_FRESH_MS: u64 = 40_000;
 const STALE_FRESH_MS: u64 = 30_000;
 const LIST_FRESH_MS: u64 = 60_000;
 /// The regenerating pool: read 5, its capacity read 8.
 const REGEN: &str = "pool.regen";
 const REGEN_KEY: &str = "resource.fixture_regen";
 const REGEN_CAPACITY_KEY: &str = "resource.fixture_regen_capacity";
+/// X1: the pool that does not regenerate: read 9, its capacity read 12.
+const FLAT: &str = "pool.flat";
+const FLAT_KEY: &str = "resource.fixture_flat";
+const FLAT_CAPACITY_KEY: &str = "resource.fixture_flat_capacity";
 /// The pool read from rows of a list: `item_a` 7 times 1 and `item_b` 2 times 10, so 27.
 const LISTED: &str = "pool.listed";
 const LIST_KEY: &str = "inventory.list.fixture_stock";
@@ -67,8 +82,10 @@ const COPY: &str = "pool.copy";
 const COPY_KEY: &str = "resource.fixture_copy";
 /// The game the T2 tables file is written for.
 const TABLES_GAME: &str = "neutral";
-/// T6: a frame bound that holds a request and a refusal but not the answer of the seven pools.
+/// T6: a frame bound that holds a request and a refusal but not the answer of the eight pools.
 const FRAME_BYTES: usize = 1_024;
+/// The readings, projections and capacities the fixture's views hold.
+const HELD: [u64; 13] = [3, 4, 5, 6, 8, 9, 11, 12, 22, 27, 50, 100, 10_000];
 
 // ---- The fixture
 
@@ -93,6 +110,8 @@ fn pools() -> Value {
     regen["projection"] = json!({"amount": 1, "per_ms": PERIOD_MS});
     regen["valuation"] =
         json!({"name": "Regen", "unit": "pt", "scale": 1, "base_weight_milli": 100});
+    let mut flat = fact_pool(FLAT, INSTANCE_A, FLAT_KEY, 1);
+    flat["capacity"] = json!({"type": "fact", "fact_key": FLAT_CAPACITY_KEY, "offset": 0});
     let listed = json!({
         "id": LISTED,
         "scope": {"kind": "instance", "instance_id": INSTANCE_A},
@@ -118,6 +137,7 @@ fn pools() -> Value {
     });
     json!([
         regen,
+        flat,
         listed,
         outcome,
         fact_pool(STALE, INSTANCE_A, STALE_KEY, 100),
@@ -194,16 +214,31 @@ fn start(
             failure.diagnostics()
         );
     }
+    let host = registered(root, clock, &[INSTANCE_A, INSTANCE_B], adjust);
+    host.activate_policy_catalog(&sources)
+        .expect("the catalog, configured directly");
+    host
+}
+
+/// The host on `clock` of the instances `aliases`, one fake device each, its policy inputs
+/// [`inputs`] (which configure the fixture's two instances alone) with no pool snapshot, its
+/// configuration `adjust`ed; no catalog.
+fn registered(
+    root: &TempDir,
+    clock: &Arc<ManualRuntimeClock>,
+    aliases: &[&str],
+    adjust: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+) -> RuntimeHost {
     let mut resources = policy_resources();
     resources.pools.clear();
-    let provider = FakeProvider::from_entries([INSTANCE_A, INSTANCE_B].map(|alias| {
+    let provider = FakeProvider::from_entries(aliases.iter().copied().map(|alias| {
         (
             alias.to_owned(),
             instance_id(),
             Arc::new(FakeState::default()),
         )
     }));
-    let host = RuntimeHost::start(
+    RuntimeHost::start(
         adjust(
             config(root)
                 .with_policy_inputs(PolicyInputSnapshot::new(inputs(), resources))
@@ -211,10 +246,7 @@ fn start(
         ),
         Arc::new(provider),
     )
-    .expect("the runtime host");
-    host.activate_policy_catalog(&sources)
-        .expect("the catalog, configured directly");
-    host
+    .expect("the runtime host")
 }
 
 /// `alias`'s reading of `key`, `value`, as a package's run publishes it (no input invalidation),
@@ -280,6 +312,15 @@ fn publish_readings(host: &RuntimeHost) {
             990,
             "regen-capacity",
         ),
+        reading(INSTANCE_A, FLAT_KEY, 9, FRESH_MS, 990, "flat"),
+        reading(
+            INSTANCE_A,
+            FLAT_CAPACITY_KEY,
+            12,
+            FLAT_CAPACITY_FRESH_MS,
+            990,
+            "flat-capacity",
+        ),
         reading(INSTANCE_A, STALE_KEY, 3, STALE_FRESH_MS, 990, "stale"),
         reading(INSTANCE_A, FAINT_KEY, 4, FRESH_MS, 100, "faint"),
         reading(INSTANCE_A, COPY_KEY, 11, FRESH_MS, 990, "copy-a"),
@@ -326,6 +367,16 @@ fn constant(value: u64) -> PoolViewCapacity {
     }
 }
 
+/// A capacity read from its fact `key`: `value`, or, without one, `expired`.
+fn read_capacity(key: &str, value: Option<u64>) -> PoolViewCapacity {
+    PoolViewCapacity {
+        source: PoolCapacitySource::Fact,
+        fact_key: Some(key.to_owned()),
+        value,
+        pending: value.is_none().then_some(PoolReadingPending::Expired),
+    }
+}
+
 /// The row of a pool read from its fact `key`: `current`, observed at [`READ_AT`], fresh until
 /// `fresh_until`, of constant capacity `capacity`.
 fn known(id: &str, key: &str, current: i64, fresh_until: u64, capacity: u64) -> PoolViewRow {
@@ -360,12 +411,7 @@ fn without(id: &str, key: &str, pending: PoolReadingPending) -> PoolViewRow {
 /// reading ends (before its own), its capacity 8 read from its fact, one unit per period.
 fn regen_row(current: i64) -> PoolViewRow {
     PoolViewRow {
-        capacity: PoolViewCapacity {
-            source: PoolCapacitySource::Fact,
-            fact_key: Some(REGEN_CAPACITY_KEY.to_owned()),
-            value: Some(8),
-            pending: None,
-        },
+        capacity: read_capacity(REGEN_CAPACITY_KEY, Some(8)),
         regenerating: Some(PoolViewRegeneration {
             amount: 1,
             per_ms: PERIOD_MS,
@@ -373,6 +419,35 @@ fn regen_row(current: i64) -> PoolViewRow {
         valuation_name: Some("Regen".to_owned()),
         valuation_unit: Some("pt".to_owned()),
         ..known(REGEN, REGEN_KEY, current, READ_AT + CAPACITY_FRESH_MS, 0)
+    }
+}
+
+/// X1: the regenerating pool's row once its capacity's reading has expired, its own still fresh:
+/// no reading, its `pending` the capacity fact's word, `expired`, as its `capacity.pending` is.
+fn regen_without_capacity_row() -> PoolViewRow {
+    PoolViewRow {
+        current: None,
+        observed_at_unix_ms: None,
+        fresh_until_unix_ms: None,
+        pending: Some(PoolReadingPending::Expired),
+        capacity: read_capacity(REGEN_CAPACITY_KEY, None),
+        ..regen_row(0)
+    }
+}
+
+/// X1: the row of the pool that does not regenerate, read 9 at [`READ_AT`]. While its capacity's
+/// reading is fresh: its capacity 12, fresh until that reading ends (before its own). Once it has
+/// expired: the same reading, fresh until its own record ends, no `pending`, its capacity
+/// `expired`.
+fn flat_row(capacity_fresh: bool) -> PoolViewRow {
+    let (fresh_until, capacity) = if capacity_fresh {
+        (READ_AT + FLAT_CAPACITY_FRESH_MS, Some(12))
+    } else {
+        (READ_AT + FRESH_MS, None)
+    };
+    PoolViewRow {
+        capacity: read_capacity(FLAT_CAPACITY_KEY, capacity),
+        ..known(FLAT, FLAT_KEY, 9, fresh_until, 0)
     }
 }
 
@@ -402,16 +477,21 @@ fn copy_row(current: i64) -> PoolViewRow {
     known(COPY, COPY_KEY, current, READ_AT + FRESH_MS, 50)
 }
 
-// T1. At the fixture's time (one period after the readings) instance A's view holds its seven
+// T1. At the fixture's time (one period after the readings) instance A's view holds its eight
 // pools, each once, the copy by the file's id, and no pool of instance B's alone: the regenerating
 // pool 6 (5 and one period), observed when it was read, fresh until its capacity's reading ends,
-// its capacity 8 read from its fact, its rule one unit per period; the listed pool 27 from its
-// list, fresh as the list; the outcome pool `not_observable`; the expiring pool 3; the pool read
-// below its confidence `low_confidence`; the pool never read `missing`; the copy 11. Instance B's
-// view holds its copy alone, 22. Two and a half periods after the readings the regenerating pool
-// reads 7; five periods after, 8, its capacity, though five periods add 5, and the expiring pool's
-// reading is `expired`. Every view is read at the Runtime's clock, and the ledger's head is the
-// same before and after each read.
+// its capacity 8 read from its fact, its rule one unit per period; the pool that does not
+// regenerate 9, fresh until its capacity's reading ends, its capacity 12 read from its fact; the
+// listed pool 27 from its list, fresh as the list; the outcome pool `not_observable`; the expiring
+// pool 3; the pool read below its confidence `low_confidence`; the pool never read `missing`; the
+// copy 11. Instance B's view holds its copy alone, 22. Two and a half periods after the readings
+// the regenerating pool reads 7; five periods after, 8, its capacity, though five periods add 5,
+// the expiring pool's reading is `expired`, and (X1) the pool that does not regenerate, its
+// capacity's reading expired, still reads 9, fresh until its own record ends, its capacity
+// `expired`. Eleven periods after (X1), the regenerating pool's capacity's reading expired and its
+// own still fresh, it has no reading, its `pending` the capacity fact's `expired`, as its
+// capacity's. Every view is read at the Runtime's clock, and the ledger's head is the same before
+// and after each read.
 #[test]
 fn pool_view_t1_each_pool_is_read_now_from_its_source_and_nothing_is_recorded() {
     let root = TempDir::new().expect("tempdir");
@@ -432,13 +512,14 @@ fn pool_view_t1_each_pool_is_read_now_from_its_source_and_nothing_is_recorded() 
             .is_some_and(|hash| hash.starts_with("sha256:")),
         "{first:?}"
     );
-    assert_eq!(first.pools_total, 7);
+    assert_eq!(first.pools_total, 8);
     assert_eq!(
         ids(&first),
-        BTreeSet::from([REGEN, LISTED, OUTCOME, STALE, FAINT, ABSENT, COPY])
+        BTreeSet::from([REGEN, FLAT, LISTED, OUTCOME, STALE, FAINT, ABSENT, COPY])
     );
     let rows = first.pools.as_slice();
     assert_eq!(row_of(rows, REGEN), &regen_row(6));
+    assert_eq!(row_of(rows, FLAT), &flat_row(true));
     assert_eq!(row_of(rows, LISTED), &listed_row());
     assert_eq!(row_of(rows, OUTCOME), &outcome_row());
     assert_eq!(
@@ -469,6 +550,7 @@ fn pool_view_t1_each_pool_is_read_now_from_its_source_and_nothing_is_recorded() 
     assert_eq!(ledger_head(&mut client), head, "the read records nothing");
     assert_eq!(later.read_at_unix_ms, READ_AT + 25_000);
     assert_eq!(row_of(&later.pools, REGEN), &regen_row(7));
+    assert_eq!(row_of(&later.pools, FLAT), &flat_row(true));
     assert_eq!(row_of(&later.pools, STALE).current, Some(3));
 
     advance_manual_clock_to(&clock, READ_AT + 50_000);
@@ -481,24 +563,40 @@ fn pool_view_t1_each_pool_is_read_now_from_its_source_and_nothing_is_recorded() 
         "held to its capacity"
     );
     assert_eq!(
+        row_of(&last.pools, FLAT),
+        &flat_row(false),
+        "its reading stands without its capacity"
+    );
+    assert_eq!(
         row_of(&last.pools, STALE),
         &without(STALE, STALE_KEY, PoolReadingPending::Expired)
     );
     assert_eq!(row_of(&last.pools, LISTED), &listed_row());
-    assert_eq!(last.pools_total, 7);
+    assert_eq!(last.pools_total, 8);
+
+    advance_manual_clock_to(&clock, READ_AT + 110_000);
+    let head = ledger_head(&mut client);
+    let unbounded = read(&mut client, INSTANCE_A);
+    assert_eq!(ledger_head(&mut client), head, "the read records nothing");
+    assert_eq!(
+        row_of(&unbounded.pools, REGEN),
+        &regen_without_capacity_row(),
+        "no projection without its capacity"
+    );
+    assert_eq!(row_of(&unbounded.pools, FLAT), &flat_row(false));
     assert!(host.fatal_error().expect("runtime health").is_none());
     drop(client);
     host.close().expect("close the host");
 }
 
-/// The T2 tables file: three items, `spare` and `card` on the listed pool (in that order), `coin`
-/// on the regenerating pool; names for `card` alone, in two languages.
+/// The T2 tables file: two items, `card` on the listed pool and `coin` on the regenerating pool
+/// (an accepted file names a pool by one item at most: its reader refuses a second,
+/// `table_pool_duplicate`); names for `card` alone, in two languages.
 fn goal_tables() -> Value {
     json!({
         "schema_version": "actingcommand.goal-tables.v1",
         "game": TABLES_GAME,
         "items": {
-            "spare": {"pool": LISTED},
             "card": {"pool": LISTED},
             "coin": {"pool": REGEN}
         },
@@ -508,7 +606,7 @@ fn goal_tables() -> Value {
                           "held_by": true, "columns": ["grade"]}],
             "columns": [{"name": "grade", "read": ["grade"], "per": "class"}],
             "classes": {"all": {"grade": {"positions": [[0], [1]],
-                                          "steps": [{"card": 10, "spare": 1, "coin": 300}]}}},
+                                          "steps": [{"card": 10, "coin": 300}]}}},
             "keys": {"unit_a": {"class": "all"}}
         }],
         "names": {"items": {"card": {"en": "Stock card", "fr": "Carte de stock"}}}
@@ -516,11 +614,11 @@ fn goal_tables() -> Value {
 }
 
 // T2. On the configured catalog (no game root, so no tables): the regenerating pool's row carries
-// its valuation's name and unit as written, every other row neither, and no row names. With a game
-// root's accepted tables, the listed pool takes the names of `card`, the first item that names it
-// and has names (`spare`, before it, has none), in both languages as written; the regenerating
-// pool, whose item has no names, keeps its valuation's and takes none; the pool never read, of
-// neither, is shown by its id alone. Nothing else of a row changes; without tables nothing does.
+// its valuation's name and unit as written, every other row neither, and no row names. With an
+// accepted tables file: the listed pool takes the names of `card`, the item that names it, in both
+// languages as written; the regenerating pool, whose item `coin` has no names, keeps its
+// valuation's and takes none; the pool never read, which no item names, is shown by its id alone.
+// Nothing else of a row changes; without tables nothing does.
 #[test]
 fn pool_view_t2_names_are_copied_from_the_valuation_and_the_goal_tables_else_the_id_alone() {
     let root = TempDir::new().expect("tempdir");
@@ -540,7 +638,7 @@ fn pool_view_t2_names_are_copied_from_the_valuation_and_the_goal_tables_else_the
         names(row_of(&view.pools, REGEN)),
         (Some("Regen".to_owned()), Some("pt".to_owned()), None)
     );
-    for id in [LISTED, OUTCOME, STALE, FAINT, ABSENT, COPY] {
+    for id in [FLAT, LISTED, OUTCOME, STALE, FAINT, ABSENT, COPY] {
         assert_eq!(names(row_of(&view.pools, id)), (None, None, None), "{id}");
     }
 
@@ -571,6 +669,160 @@ fn pool_view_t2_names_are_copied_from_the_valuation_and_the_goal_tables_else_the
     assert_eq!(with_goal_table_names(view.pools.clone(), None), view.pools);
     drop(client);
     host.close().expect("close the host");
+}
+
+// ---- Fix round 1, X7: the names through the request, on a game root (`gate_455_rr4b1`'s host
+// part, its root without `goals.json`)
+
+/// The root's one rule and its package.
+const ROOT_TASK: &str = "fixture.records";
+
+/// The root's `goal-tables.json`: one item, `coin`, the one that names the root's pool, with names
+/// in two languages; one table of one class and one key, as T2's.
+fn root_tables() -> Value {
+    json!({
+        "schema_version": "actingcommand.goal-tables.v1",
+        "game": GAME_A,
+        "items": {"coin": {"pool": POOL_A}},
+        "tables": [{
+            "name": "units",
+            "progress": [{"fact_key": "inventory.list.fixture_roster", "key_column": "unit",
+                          "held_by": true, "columns": ["grade"]}],
+            "columns": [{"name": "grade", "read": ["grade"], "per": "class"}],
+            "classes": {"all": {"grade": {"positions": [[0], [1]], "steps": [{"coin": 300}]}}},
+            "keys": {"unit_a": {"class": "all"}}
+        }],
+        "names": {"items": {"coin": {"en": "Coin", "fr": "Piece"}}}
+    })
+}
+
+/// The game root below `packs` (`gate_455_rr4b1`'s): its bundle, its `schedule.json` with the one
+/// rule (due at every evaluation, producing the pool, whose valuation names its step and its
+/// importance), the package and [`root_tables`].
+fn place_game_root(packs: &Path) {
+    let game = packs.join(GAME_A);
+    super::gate_rl1b::write_json(
+        &game.join("bundle.json"),
+        &super::gate_rl1b::bundle(GAME_A, SERVER_A, &[ROOT_TASK]),
+    );
+    let mut produces = super::gate_rl1b::rule(ROOT_TASK, ROOT_TASK, 100, Some(POOL_A));
+    produces["trigger"] = json!({
+        "kind": "clock",
+        "schedule": {"kind": "interval", "clock_source": {"kind": "local"}, "every_ms": 1,
+                     "anchor_ms": 0}
+    });
+    produces["loop_budget"]["window_iteration_limit"] = json!(16);
+    produces["loop_budget"]["max_runtime_ms"] = json!(3_600_000);
+    let mut activity = super::gate_rl1b::profiles("", Some(POOL_A));
+    for profile in &mut activity {
+        profile["max_window_iterations"] = json!(16);
+    }
+    let mut valued = super::gate_rl1b::pool(POOL_A);
+    valued["valuation"]["gap"] = json!({"rule": "shortfall_linear", "weight_milli": 100});
+    super::gate_rl1b::write_json(
+        &game.join("schedule.json"),
+        &json!({
+            "schema_version": "actingcommand.schedule.v1",
+            "requires": [],
+            "rules": [produces],
+            "pools": [valued],
+            "activity": activity,
+            "timeline": [],
+            "held": []
+        }),
+    );
+    super::gate_442_rem1::write_package(&game.join(ROOT_TASK), ROOT_TASK, None, None);
+    super::gate_rl1b::write_json(&game.join("goal-tables.json"), &root_tables());
+}
+
+/// The two instances of the game on its one server, each with its reading of the pool
+/// (`resource.primary`): 10, a minute before the fixture's time (`gate_455_rr4b1`'s).
+fn root_inputs() -> EvaluationFacts {
+    let mut inputs = policy_facts();
+    inputs.outcomes.clear();
+    inputs.instances = [INSTANCE_A, INSTANCE_B]
+        .into_iter()
+        .map(|alias| InstanceSnapshot {
+            instance_id: alias.to_owned(),
+            server_id: SERVER_A.to_owned(),
+            game_id: GAME_A.to_owned(),
+            host_id: "fixture-host-a".to_owned(),
+            available: true,
+            capability_operation_ids: vec![
+                actingcommand_policy::STANDARD_PACK_OPERATION_ID.to_owned(),
+            ],
+            preferred_task_ids: Vec::new(),
+        })
+        .collect();
+    for alias in [INSTANCE_A, INSTANCE_B] {
+        inputs.facts.push(actingcommand_policy::ObservedFact {
+            scope: actingcommand_policy::ScopeSelector::Instance {
+                instance_id: alias.to_owned(),
+            },
+            fact_key: "resource.primary".to_owned(),
+            value: actingcommand_policy::FactValue::Integer(10),
+            observed_at_unix_ms: POLICY_NOW_UNIX_MS - 60_000,
+            expires_at_unix_ms: Some(POLICY_NOW_UNIX_MS + 86_400_000),
+            confidence_milli: 1000,
+        });
+    }
+    inputs
+}
+
+// T2, fix round 1 (X7): the names through the request. A composer-mode host over the game root,
+// after its first policy cycle (which composes the root, and whose workbench check reads the
+// root's `goal-tables.json` and keeps it accepted): `PoolView` of instance A answers the root's
+// pool, by the file's id, with the names the root's file gives `coin`, the item that names it, in
+// both languages as written, taken from what the workbench keeps of the instance's game.
+#[test]
+fn pool_view_t2_on_a_game_root_the_request_copies_the_names_of_its_accepted_goal_tables() {
+    let state = TempDir::new().expect("state root");
+    let packs = TempDir::new().expect("standard-pack root");
+    place_game_root(packs.path());
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let provider = FakeProvider::from_entries([INSTANCE_A, INSTANCE_B].map(|alias| {
+        (
+            alias.to_owned(),
+            instance_id(),
+            Arc::new(FakeState::default()),
+        )
+    }));
+    let host = RuntimeHost::start(
+        config(&state)
+            .with_policy_inputs(PolicyInputSnapshot::new(root_inputs(), policy_resources()))
+            .with_runtime_clock(clock.clone())
+            .with_standard_packs_root(Some(packs.path().to_owned()))
+            .with_standard_pack_schedule(true),
+        Arc::new(provider),
+    )
+    .expect("start the composer-mode host");
+    host.capacity_sampler_for_test().expect("capacity owner")().expect("capacity sample");
+    host.evaluate_policy_cycle_with_test_inputs(
+        &root_inputs(),
+        &super::gate_rl1b::resources(&[POOL_A]),
+        EvaluationTime {
+            unix_ms: POLICY_NOW_UNIX_MS,
+            monotonic_ms: POLICY_NOW_UNIX_MS,
+        },
+        7,
+        PolicyTrigger::FactsChanged,
+    )
+    .unwrap_or_else(|error| panic!("evaluate the policy: {error}"))
+    .evaluation
+    .expect("a full evaluation");
+
+    let mut client = TestClient::connect(&host);
+    let view = read(&mut client, INSTANCE_A);
+    assert_eq!(
+        row_of(&view.pools, POOL_A).names,
+        Some(GoalPageText(vec![
+            ("en".to_owned(), "Coin".to_owned()),
+            ("fr".to_owned(), "Piece".to_owned()),
+        ]))
+    );
+    drop(client);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the composer-mode host");
 }
 
 /// The daemon's log, as actingd's reporter writes it: the warnings the host records.
@@ -611,13 +863,32 @@ fn numbers_and_names(value: &Value, numbers: &mut Vec<u64>, names: &mut Vec<Stri
     }
 }
 
+/// That `receipt`'s outcome carries no member of a view (`pools`, `current`, `capacity`) and none
+/// of [`HELD`].
+#[track_caller]
+fn carries_no_reading(receipt: &RuntimeReceipt) {
+    let outcome = serde_json::to_value(receipt.outcome()).expect("the outcome encodes");
+    let (mut numbers, mut names) = (Vec::new(), Vec::new());
+    numbers_and_names(&outcome, &mut numbers, &mut names);
+    assert!(
+        numbers.iter().all(|number| !HELD.contains(number)),
+        "{outcome}"
+    );
+    assert!(
+        names
+            .iter()
+            .all(|name| !["pools", "current", "capacity"].contains(&name.as_str())),
+        "{outcome}"
+    );
+}
+
 // T6. The request's `Debug` names its kind alone. On a host whose frame holds a refusal but not
-// the answer of seven pools, the read is refused `runtime_read_too_large_for_frame` after the view
+// the answer of eight pools, the read is refused `runtime_read_too_large_for_frame` after the view
 // was read (its `actual_bytes` past the frame), and a read of an alias no instance has is refused
 // `instance_unknown`. Neither outcome carries a member of a view (`pools`, `current`, `capacity`)
-// or any of the readings, projections and capacities the view held (3, 4, 5, 6, 8, 11, 22, 27, 50,
-// 100, 10 000): its numbers are the frame's byte counts. Nothing is appended to the ledger and no
-// warning reaches the daemon's log; the next request is answered.
+// or any of the readings, projections and capacities the view held (3, 4, 5, 6, 8, 9, 11, 12, 22,
+// 27, 50, 100, 10 000): its numbers are the frame's byte counts. Nothing is appended to the ledger
+// and no warning reaches the daemon's log; the next request is answered.
 #[test]
 fn pool_view_t6_a_refusal_carries_no_reading_and_nothing_is_logged() {
     assert_eq!(
@@ -676,22 +947,66 @@ fn pool_view_t6_a_refusal_carries_no_reading_and_nothing_is_logged() {
         "{unknown:?}"
     );
 
-    let held = [3, 4, 5, 6, 8, 11, 22, 27, 50, 100, 10_000];
     for receipt in [&too_large, &unknown] {
-        let outcome = serde_json::to_value(receipt.outcome()).expect("the outcome encodes");
-        let (mut numbers, mut names) = (Vec::new(), Vec::new());
-        numbers_and_names(&outcome, &mut numbers, &mut names);
-        assert!(
-            numbers.iter().all(|number| !held.contains(number)),
-            "{outcome}"
-        );
-        assert!(
-            names
-                .iter()
-                .all(|name| !["pools", "current", "capacity"].contains(&name.as_str())),
-            "{outcome}"
-        );
+        carries_no_reading(receipt);
     }
+    assert_eq!(
+        host.query_persisted_events_for_test(EventQuery::default())
+            .expect("ledger events")
+            .len(),
+        recorded,
+        "nothing is appended"
+    );
+    assert_eq!(
+        log.warnings.lock().expect("daemon log").len(),
+        warned,
+        "no warning reaches the daemon's log"
+    );
+    let health = client.send(&client.request(RuntimeOperation::Health));
+    assert_eq!(health.state(), RuntimeReceiptState::Completed);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    drop(client);
+    host.close().expect("close the host");
+}
+
+// T6, fix round 1 (X4): the read's own refusal. On a host that has, beside the fixture's two
+// instances, a third the policy inputs do not configure, the fixture's readings published, a read
+// of the third is refused Denied `resource_target_view_instance_unconfigured`, the read's own code
+// (no instance of the policy inputs is that alias), with no result. Its outcome carries no member
+// of a view and none of the readings and capacities the fixture holds; nothing is appended to the
+// ledger and no warning reaches the daemon's log; the next request is answered.
+#[test]
+fn pool_view_t6_an_instance_the_policy_does_not_configure_is_refused_with_no_reading() {
+    let root = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let log = Arc::new(DaemonLog::default());
+    let host = registered(
+        &root,
+        &clock,
+        &[INSTANCE_A, INSTANCE_B, UNCONFIGURED],
+        |config| config.with_daemon_reporter(log.clone()),
+    );
+    publish_readings(&host);
+    let warned = log.warnings.lock().expect("daemon log").len();
+    let recorded = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("ledger events")
+        .len();
+    let mut client = TestClient::connect(&host);
+
+    let refused = client.send(&client.request(RuntimeOperation::PoolView {
+        instance_alias: UNCONFIGURED.to_owned(),
+    }));
+    assert_eq!(
+        (refused.state(), refused.outcome().code().as_str()),
+        (
+            RuntimeReceiptState::Denied,
+            "resource_target_view_instance_unconfigured"
+        ),
+        "{refused:?}"
+    );
+    assert!(refused.result().is_none(), "{refused:?}");
+    carries_no_reading(&refused);
     assert_eq!(
         host.query_persisted_events_for_test(EventQuery::default())
             .expect("ledger events")

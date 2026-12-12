@@ -3,8 +3,9 @@
 //! POOL-VIEW (`runtime-client` revision 23; `contracts/runtime-interface.md`, "The pools of an
 //! application"): what `PoolView` answers, one row for each pool of the active catalog an
 //! application uses, read when the request is answered from the catalog in force, the fact store
-//! and the readings the Runtime computes of the pools read from rows of a list. Nothing is stored,
-//! recorded or published for it. A row names the pool as the game root's files write it (a
+//! and the readings the Runtime computes of the pools read from rows of a list. The request itself
+//! stores, records and publishes nothing; the projection it reads synchronizes the fact store as
+//! every policy read does. A row names the pool as the game root's files write it (a
 //! composed copy without `@<alias>`), says where its reading comes from (`source`, `fact_key`), the
 //! reading itself as it stands at the read (a `ledger_fact` pool's projected by its regeneration
 //! rule, any other as observed) with when it was observed and until when it is fresh, or why there
@@ -113,10 +114,15 @@ pub struct PoolViewRegeneration {
 /// - `source` and `fact_key`: where the reading comes from; `fact_key` the fact, or the list
 ///   reading's key, absent for a pool observed through an outcome.
 /// - `current`, `observed_at_unix_ms`, `fresh_until_unix_ms`: the reading at the read (a
-///   `ledger_fact` pool's projected by its regeneration rule up to its capacity, any other as
-///   observed), when it was observed and the earliest end of the freshness of what it was read
-///   from (the record's or the list's, and a capacity fact's), when one ends; or `pending`, why
-///   there is none.
+///   `ledger_fact` pool's projected by its regeneration rule up to its capacity, a reading above
+///   its capacity as read and projected no further, any other as observed), when it was observed
+///   and the earliest end of the freshness of what it was read from (the record's or the list's,
+///   and a capacity fact's), when one ends; or `pending`, why there is none. A pool that does not
+///   regenerate whose capacity fact gives no capacity still has its reading, fresh as its record
+///   or list alone. A `ledger_fact` pool that regenerates cannot be projected without its
+///   capacity: its `pending` is then the capacity fact's word, the same as its
+///   `capacity.pending`, which tells it from a reading of its own that is missing, expired or
+///   below its confidence.
 /// - `capacity`: [`PoolViewCapacity`].
 /// - `regenerating`: the regeneration rule, only for a pool that regenerates.
 /// - `valuation_name`, `valuation_unit`: the pool valuation's `name` and `unit`, copied as

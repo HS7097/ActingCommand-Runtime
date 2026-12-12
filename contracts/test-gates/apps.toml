@@ -3772,3 +3772,12 @@ tests = [
     "actingcommand-lab-ops::lib::gate_pool_view::pool_view_t5_the_lab_answers_the_view_cuts_it_to_a_budget_and_writes_no_file",
 ]
 incident = ["POOL-VIEW"]
+
+# POOL-VIEW fix round 1 (X6; the coordinator's ruling P7, the answer of pools never written to a file), actinglab-mcp's half: the row pools is the core module's and reads only, its tool ac_pools offered and served in this process (Serving::Core, lab_ops::core_ops cutting its answer to this server's budget), never by a serve child, and the front gives it no export directory; should a child ever answer pools, its success line past the 24 KiB budget is answered as it is, never written whole to the export directory (which stays absent), and the call is refused output_budget_exceeded (after_child::NEVER_EXPORTED), where the same line of resource regression, a row whose line is exported, is written there whole
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_pool_view::pool_view_x6_pools_is_served_in_this_process_and_takes_no_export",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_pool_view::pool_view_x6_a_pools_line_over_the_budget_is_refused_and_never_exported",
+]
+incident = ["POOL-VIEW"]

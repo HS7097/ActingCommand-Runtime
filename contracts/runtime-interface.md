@@ -1322,7 +1322,7 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
 
 POOL-VIEW (`runtime-client` revision 23; the coordinator's rulings P1 to P8): `PoolView
 {instance_alias}`, a general read on the `ui` list (its first reader the console's resource bar)
-that records nothing and stores nothing, answers `PoolViewed {view}`: `{instance_alias,
+that itself records nothing and stores nothing, answers `PoolViewed {view}`: `{instance_alias,
 read_at_unix_ms, as_of_ledger_position, catalog_hash?, pools, pools_total}`.
 
 - **What is read.** Each time it is asked, under the locks `ResourceTargetView` reads under (the
@@ -1331,8 +1331,15 @@ read_at_unix_ms, as_of_ledger_position, catalog_hash?, pools, pools_total}`.
   Runtime computes of the pools read from rows of a list, and the active catalog
   (`catalog_hash`; absent, with no row, when none is active). Before the gates, from memory, the
   instance's game from the policy inputs (an alias they do not configure is Denied
-  `resource_target_view_instance_unconfigured`) and the game root's accepted `goal-tables.json`
-  the scheduler workbench keeps. No copy is stored, nothing is appended and no fact is written.
+  `resource_target_view_instance_unconfigured`) and the accepted `goal-tables.json` the scheduler
+  workbench keeps of that game's root alone. No copy is stored and no fact is written; the request
+  appends nothing itself. The projection's fact-store synchronization is that of every policy read
+  (a pending `fact.invalidated` it finds is appended then, and wakes the scheduler).
+- **Not the evaluation's pool values.** A row reads its pool as a resource target's observation
+  does, from the latest reading: what a run dispatched since that reading consumed or produced is
+  neither taken off nor added until a reading shows it, and a `static_snapshot` pool (the default
+  without `value_source`) is given as its fact reads, where the evaluation reads the snapshot the
+  policy inputs give it.
 - **The rows.** One for each pool of the catalog the application uses, in the catalog's order:
   each named once, as the game root's files write its id (a composed copy `<id>@<alias>` by
   `<id>`), resolved for the instance as a target of that name is; a pool whose scope does not
@@ -1345,17 +1352,26 @@ read_at_unix_ms, as_of_ledger_position, catalog_hash?, pools, pools_total}`.
     `ledger_fact` pool's projected by its regeneration rule up to its capacity, any other as
     observed; `observed_at_unix_ms` when it was observed; `fresh_until_unix_ms` the earliest end of
     the freshness of what it was read from (the record or the list, and a capacity fact), when one
-    ends. Without a reading, `pending` says why: `missing`, `expired`, `low_confidence`,
-    `invalid_value` (a resource target's four words), or `not_observable` for a pool observed
-    through a task's outcome;
+    ends. A reading above the pool's capacity is given as read and projected no further, whether
+    the capacity is a number or read from a fact (for a `ledger_fact` pool of a capacity written as
+    a number the evaluation takes such a reading as none, `type_mismatch`). Without a reading,
+    `pending` says why: `missing`, `expired`, `low_confidence`, `invalid_value` (a resource
+    target's four words), or `not_observable` for a pool observed through a task's outcome;
+  - when a capacity read from a fact gives no number (`capacity.pending`): a pool that does not
+    regenerate still has its reading, as its record or list gives it, `fresh_until_unix_ms` that
+    reading's alone and no `pending`; a `ledger_fact` pool that regenerates cannot be projected
+    without its capacity and has no reading, its `pending` the capacity fact's word, the same as
+    `capacity.pending`, which tells it from a reading of its own that is missing, expired or
+    below its confidence;
   - `capacity` `{source, fact_key?, value?, pending?}`: `source` `constant` with the catalog's
     `value`, or `fact` with the capacity reference's `fact_key` and the number it gives
     (`value`, the fact's integer plus the offset) or why it gives none (`pending`);
   - `regenerating` `{amount, per_ms}`, only for a pool that regenerates;
   - the names, copied as written and never made or translated: `valuation_name` and
     `valuation_unit` the pool valuation's `name` and `unit`; `names` the names (an object of
-    locale to text) of the first item of the accepted `goal-tables.json`, in the file's order,
-    that names the pool and has names there. Without either the pool is shown by its id.
+    locale to text) the accepted `goal-tables.json` gives the item that names the pool, when it
+    gives that item any (an accepted file names a pool by one item at most). Without either the
+    pool is shown by its id.
 
   No line of the pool (trigger, stop, hard) is in a row: only the evaluation computes them.
 - **Bounded.** The rows are cut, in their order, once their JSON passes 256 KiB

@@ -2235,6 +2235,26 @@ impl HostShared {
         }))
     }
 
+    /// POOL-VIEW fix round 1: the accepted `goal-tables.json` the workbench keeps of the root of
+    /// `game` alone, the one shared copy ([`RootGoalTables::accepted`]), read from memory under the
+    /// workbench's state, never from a file and nothing else of any root cloned; `None` without a
+    /// composed standard pack (configured mode), without a root of `game`, and for a file absent,
+    /// refused or unreadable. Read before the policy, as the goal page reads the roots (the
+    /// workbench's check holds its state while it locks the policy).
+    pub(super) fn standard_pack_goal_tables(
+        &self,
+        game: &str,
+    ) -> RuntimeHostResult<Option<Arc<StandardPackGoalTables>>> {
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(None);
+        };
+        Ok(lock(&workbench.state, HostLocation::StandardPackRead)?
+            .roots
+            .get(game)
+            .and_then(|root| root.goal_tables.accepted())
+            .cloned())
+    }
+
     /// Workflow #455 RR3 (register §1.538, ruling 1): what the workbench keeps of each game root it
     /// read that the needs computed from stored records read, by game, from memory: the `records`
     /// entries of its accepted `goals.json` (none for a file absent, refused or unreadable) and its

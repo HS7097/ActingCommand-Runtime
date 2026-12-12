@@ -5,17 +5,19 @@
 //! read takes:
 //!
 //! - from memory, before the gates, as the goal page does: the instance's game from the policy
-//!   inputs (an alias they do not configure is `resource_target_view_instance_unconfigured`) and
-//!   what the scheduler workbench keeps of that game's root, its accepted `goal-tables.json`, whose
-//!   item names are the pools' names in every language the file writes;
+//!   inputs (an alias they do not configure is `resource_target_view_instance_unconfigured`) and,
+//!   of that game's root alone, the accepted `goal-tables.json` the scheduler workbench keeps (one
+//!   shared copy), whose item names are the pools' names in every language the file writes;
 //! - under the policy outcome gate, the policy and the fact write gate, in that order, the locks
 //!   `ResourceTargetView` reads under: the authoritative projection with the readings of the pools
 //!   read from rows of a list, and the active catalog, whose pools the policy crate's
 //!   `pool_view_rows` reads at the Runtime's clock;
 //!
 //! then copies each pool's names, cuts the rows at `MAX_POOL_VIEW_POOLS_BYTES` and answers. Nothing
-//! is appended, published, stored or written: the numbers are in the answer alone, and a refusal
-//! names its code and place, never a reading.
+//! is appended here, and nothing is published, stored or written for the request; the
+//! projection's own fact-store synchronization is that of every policy read (it may append a
+//! pending `fact.invalidated` and wake the scheduler). The numbers are in the answer alone, and a
+//! refusal names its code and place, never a reading.
 
 use super::planning::planning_request_failure;
 use super::*;
@@ -48,10 +50,11 @@ impl HostShared {
             .map_err(planning_request_failure)
     }
 
-    /// The view of `instance_alias`. The clock is sampled before any lock; the game root's tables
-    /// are read from memory before the policy (the workbench's check holds its state while it
-    /// locks the policy); then the gates of `ResourceTargetView`, released before the names are
-    /// copied and the rows cut.
+    /// The view of `instance_alias`. The clock is sampled before any lock; the tables of the
+    /// instance's game root alone are read from memory before the policy (the workbench's check
+    /// holds its state while it locks the policy), its state released before the policy is
+    /// locked; then the gates of `ResourceTargetView`, released before the names are copied and
+    /// the rows cut.
     fn pool_view_read(&self, instance_alias: &str) -> RuntimeHostResult<PoolView> {
         let sample = self.runtime_clock_sample()?;
         let time = EvaluationTime {
@@ -59,12 +62,7 @@ impl HostShared {
             monotonic_ms: sample.monotonic_ms,
         };
         let game_id = self.page_game(instance_alias, OPERATION)?;
-        let tables = self.standard_pack_goal_roots()?.and_then(|roots| {
-            roots
-                .roots
-                .get(&game_id)
-                .and_then(|root| root.goal_tables.accepted().cloned())
-        });
+        let tables = self.standard_pack_goal_tables(&game_id)?;
         let (as_of_ledger_position, catalog_hash, rows) = {
             let _outcome_gate = lock(&self.policy_outcome_gate, OPERATION)?;
             let mut policy = lock(self.policy()?, OPERATION)?;
@@ -128,9 +126,10 @@ fn pool_view_refused(error: &PolicyEvaluationError) -> RuntimeHostError {
 }
 
 /// POOL-VIEW (ruling P3): the names the game root's accepted `goal-tables.json` (`tables`) gives
-/// the pool `pool`: those of the first item, in the file's order, that names the pool and has
-/// names in the file's `names.items`, in every language the file writes them in, as written.
-/// `None` when no such item has any. The Runtime makes no name and translates none.
+/// the pool `pool`: those the file's `names.items` gives the item that names the pool, in every
+/// language the file writes them in, as written. An accepted file names a pool by one item at most
+/// (its reader refuses a second, `table_pool_duplicate`). `None` when no item names the pool or
+/// that item has no names. The Runtime makes no name and translates none.
 pub(crate) fn goal_table_names(
     tables: &StandardPackGoalTables,
     pool: &str,
@@ -138,8 +137,8 @@ pub(crate) fn goal_table_names(
     tables
         .items
         .iter()
-        .filter(|item| item.pool.as_deref() == Some(pool))
-        .find_map(|item| tables.names.item(&item.name))
+        .find(|item| item.pool.as_deref() == Some(pool))
+        .and_then(|item| tables.names.item(&item.name))
         .map(|text| GoalPageText(text.clone()))
 }
 

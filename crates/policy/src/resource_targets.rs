@@ -2470,12 +2470,13 @@ pub fn targetable_resources_with_readings(
 /// does not cover the instance is not one it uses and has no row. Each row is read at `time` from
 /// `facts` and `readings` (the pools read from rows of a list), as the targetable list reads a
 /// pool: the reading as [`observe_target`] gives it (a `ledger_fact` pool's projected by its
-/// regeneration rule up to its capacity, any other as observed; a pool observed through a task's
-/// outcome reads none, `not_observable`) with its source and its fact key; the capacity as the
-/// evaluator reads it ([`pool_bound`]: the catalog's number, or the one its capacity fact gives,
-/// else why it gives none); the regeneration rule of a pool that regenerates; and the valuation's
-/// `name` and `unit`, copied. No line is computed and no name is made: the names a
-/// `goal-tables.json` gives are the host's to copy. Pure.
+/// regeneration rule up to its capacity, a reading above its capacity as read, any other as
+/// observed; a pool observed through a task's outcome reads none, `not_observable`), but for a pool
+/// that does not regenerate whose capacity fact gives no capacity ([`observe_pool_view`]), with its
+/// source and its fact key; the capacity as the evaluator reads it ([`pool_bound`]: the catalog's
+/// number, or the one its capacity fact gives, else why it gives none); the regeneration rule of a
+/// pool that regenerates; and the valuation's `name` and `unit`, copied. No line is computed and
+/// no name is made: the names a `goal-tables.json` gives are the host's to copy. Pure.
 pub fn pool_view_rows(
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
@@ -2522,7 +2523,8 @@ fn pool_view_row(
     };
     let (current, observed_at_unix_ms, fresh_until_unix_ms, pending) = match fact_key.as_deref() {
         None => (None, None, None, Some(PoolReadingPending::NotObservable)),
-        Some(fact_key) => match observe_target(projected, given, instance, pool, fact_key, time) {
+        Some(fact_key) => match observe_pool_view(projected, given, instance, pool, fact_key, time)
+        {
             TargetObservation::Known {
                 current,
                 observed_at_unix_ms,
@@ -2560,6 +2562,39 @@ fn pool_view_row(
         valuation_unit: valuation.map(|valuation| valuation.unit.clone()),
         names: None,
     }
+}
+
+/// POOL-VIEW fix round 1 (the coordinator's choice on the review's M1): the reading of `pool` the
+/// view gives, read under `fact_key` at `time`. [`observe_target`]'s, but for one case: a pool that
+/// does not regenerate reads as observed whatever its capacity ([`project_pool_value`] gives such a
+/// reading back as it is), so when its capacity fact gives no capacity ([`pool_bound`]) and
+/// [`observe_target`] leaves it pending, its reading is [`observe_target`]'s of the same pool held
+/// to a capacity every reading is within (the largest constant): the same checks of the reading
+/// (present, confident enough, not expired, an integer), the freshness of the reading alone, and
+/// nothing of the capacity, which the row's own `capacity` says. A pool that regenerates reads as
+/// [`observe_target`] gives it: a `ledger_fact` one cannot be projected without its capacity and
+/// is pending with the capacity fact's word. Nothing [`observe_target`] or what it calls does is
+/// changed.
+fn observe_pool_view(
+    projected: &EvaluationFacts,
+    given: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+    fact_key: &str,
+    time: EvaluationTime,
+) -> TargetObservation {
+    let observed = observe_target(projected, given, instance, pool, fact_key, time);
+    let capacity_unread = matches!(pool.projection, PoolProjection::NonRegenerating { .. })
+        && matches!(observed, TargetObservation::Pending { .. })
+        && pool_bound(pool, projected, time).is_err();
+    if !capacity_unread {
+        return observed;
+    }
+    let unbounded = PoolSpec {
+        capacity: PoolCapacity::Constant(u64::MAX),
+        ..pool.clone()
+    };
+    observe_target(projected, given, instance, &unbounded, fact_key, time)
 }
 
 /// POOL-VIEW: the capacity of `pool` at `time` in `facts`, as the evaluator holds the pool to it
