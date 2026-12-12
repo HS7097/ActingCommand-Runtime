@@ -2245,3 +2245,11 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "POOL-VIEW (the coordinator's ruling P8; contracts/component-interfaces.md, the runtime-client row of revision 23: the request kind PoolView with its result, declared [12, 23])"
 reason = "Renamed: the name gave the range [12, 22] and the row of revision 22, while the test asserts the declaration [12, 23] and the rows of revision 12 (its floor 12) and 23 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_23_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 23], the row of revision 12 says min is 12 and the row of revision 23 declares [12, 23]."
+
+# apps.toml, the row of WD-MT D (FOREIGN-WRITE).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-device::lib::vendor_stdio::tests::wd_mt_the_saved_standard_duplicates_are_not_inheritable"
+ruling = "FOREIGN-WRITE (the coordinator's ruling of 12-13, FW3: no vendor call redirects the standard streams any more; contracts/nemu-owned-resource-close.md, \"Vendor output\")"
+reason = "The vendor stdio session no longer duplicates the process's stdout and stderr: no call redirects them, so the saved duplicates the test read are gone. The handle the process now gives a vendor library is the vendor sink's write handle."
+covered_by = "actingcommand-device::lib::vendor_stdio::tests::wd_mt_the_vendor_sink_handle_is_not_inheritable, in the same apps.toml row (WD-MT D): the vendor sink's write handle, the one a library's load puts into both standard slots, is not inheritable."

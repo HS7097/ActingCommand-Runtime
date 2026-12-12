@@ -68,9 +68,11 @@ impl HostShared {
                     actingcommand_contract::StdioPathRemoval::Residual(_)
                 )
             });
+            // FOREIGN-WRITE (FW6): a close that found the vendor sink's handle moved is a warning.
+            let sink_moved = observation.facts.sink_moved();
             let event = self
                 .append_event_under_fact_gate(
-                    if residual {
+                    if residual || sink_moved {
                         EventSeverity::Warning
                     } else {
                         EventSeverity::Info

@@ -567,10 +567,10 @@ starts:
   the start goes on. Nothing is written when both were cleared or the process has none.
 - **Each child actingd starts** is given its stdout and stderr explicitly: pipes it reads, or
   null where it reads nothing. None receives actingd's own.
-- **The vendor stdio capture** (Workflow #191 H, #411 A36a) keeps saved duplicates of the
-  process's stdout and stderr while its session lasts; they are made not inheritable as soon as
-  they are made, and a refusal ends the session's acquisition. Its restore gives the standard
-  descriptors back the inherit flag the originals had, which since this start step is cleared.
+- **The vendor output** (FOREIGN-WRITE, [nemu-owned-resource-close.md](nemu-owned-resource-close.md),
+  "Vendor output") never duplicates, replaces or closes the process's stdout and stderr. The
+  vendor sink's handles, the one a vendor library's load puts into both standard slots among
+  them, are opened not inheritable.
 - The adb server rules are unchanged: Tools never starts or kills an adb server on its own.
 
 The stop manner is still read from the log's end (row 5); recording it in the owner journal's

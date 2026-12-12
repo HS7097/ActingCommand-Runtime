@@ -891,6 +891,66 @@ fn workspace_sources(directories: &[&str]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// FOREIGN-WRITE T5 (the coordinator's ruling of 2026-12-13, FW3): the process changes its
+/// standard streams in one place only, a vendor library's load
+/// (`crates/device/src/vendor_stdio/load.rs`). No other Rust file of the workspace calls
+/// `SetStdHandle`, `SetStdHandleEx`, `_dup2`, `freopen`, `_wfreopen`, `freopen_s` or
+/// `_wfreopen_s`: a call is the name followed by `(` with no character of an identifier before
+/// it, outside a `//` comment. Fail-closed: the load's own `SetStdHandle` must be found, so a load
+/// that moved fails here too.
+#[test]
+fn foreign_write_t5_only_a_vendor_librarys_load_changes_the_standard_streams() {
+    const LOAD: &str = "crates/device/src/vendor_stdio/load.rs";
+    const CALLS: &[&str] = &[
+        "SetStdHandle",
+        "SetStdHandleEx",
+        "_dup2",
+        "freopen",
+        "_wfreopen",
+        "freopen_s",
+        "_wfreopen_s",
+    ];
+    let mut sites = Vec::new();
+    for (path, source) in workspace_sources(&["apps", "crates", "providers", "tools"]) {
+        for (index, line) in source.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or_default();
+            for name in CALLS {
+                if calls_function(code, name) {
+                    sites.push((path.clone(), index + 1, *name));
+                }
+            }
+        }
+    }
+    let elsewhere = sites
+        .iter()
+        .filter(|(path, ..)| path != LOAD)
+        .map(|(path, line, name)| format!("{path}:{line}: {name}"))
+        .collect::<Vec<_>>();
+    assert!(
+        elsewhere.is_empty(),
+        "the standard streams change outside a vendor library's load:\n{}",
+        elsewhere.join("\n")
+    );
+    assert!(
+        sites
+            .iter()
+            .any(|(path, _, name)| path == LOAD && *name == "SetStdHandle"),
+        "{LOAD} calls SetStdHandle no more; move this guard with the load"
+    );
+}
+
+/// Whether the code of one line calls `name`: `name(` with no character of an identifier before
+/// it.
+fn calls_function(code: &str, name: &str) -> bool {
+    let call = format!("{name}(");
+    code.match_indices(&call).any(|(at, _)| {
+        !code[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|before| before.is_alphanumeric() || before == '_')
+    })
+}
+
 // Workflow #314 goal 6: device and kernel input writes take `FencedWrite` and closes take
 // `DeviceCloseAuthority`. The table is printed so its dry-run record stays reproducible.
 #[test]

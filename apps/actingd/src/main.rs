@@ -335,6 +335,14 @@ fn write_stderr(text: &str) {
     let _ = stderr.flush();
 }
 
+/// A start line on stdout, beside `actingd start_stages`; as on stderr, a failed write never
+/// stops actingd.
+fn write_stdout(text: &str) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(text.as_bytes());
+    let _ = stdout.flush();
+}
+
 /// Workflow #369 S6c (model-369-queue H-5): the configured emulator starts' report lines taken
 /// since the last pass, each written as daemon lines on stderr through the A6a writer
 /// (`write_daemon_reports`). Only a report store the Runtime cannot read is the error.
@@ -750,9 +758,19 @@ fn start_daemon(
     };
     // Workflow #485 START-1: `actingd start_stages` counts `daemon_ms` from the process's start.
     let host = host.with_process_started_at(process_started_at);
-    let host =
-        RuntimeHost::start_with_provider(host, |startup| provider.assemble_provider(startup))
-            .map_err(state_root_refusal)?;
+    // FOREIGN-WRITE (FW2, FW6): under the owner lock and before any device opens, the start opens
+    // the vendor sink in the state root, where a vendor library's load points both standard
+    // slots, and writes one line: whether this process's stdout and stderr are valid handles and
+    // whether the sink opened.
+    let state_root = host.state_root().to_path_buf();
+    let host = RuntimeHost::start_with_provider(host, |startup| {
+        write_stdout(&format!(
+            "actingd vendor_output {}\n",
+            actingcommand_device::open_vendor_output_sink(&state_root)
+        ));
+        provider.assemble_provider(startup)
+    })
+    .map_err(state_root_refusal)?;
     Ok((host, policy))
 }
 

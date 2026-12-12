@@ -119,5 +119,7 @@ pub use mumu_manager::{
 pub use nemu_diagnostic::*;
 pub use replay::*;
 pub use touch::*;
-pub use vendor_stdio::vendor_stdio_session_diagnostic;
+pub use vendor_stdio::{
+    VendorOutputStart, open_vendor_output_sink, vendor_stdio_session_diagnostic,
+};
 pub use vendor_stdio_facts::*;

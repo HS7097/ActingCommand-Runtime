@@ -1,17 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::{
-    DeviceResourceCloseOutcome, DeviceResourceClosePhase, DeviceResourceKind,
-    DeviceResourceQuiescence, DeviceResult,
-};
+//! The vendor capture library's standard output (FOREIGN-WRITE, the coordinator's ruling of
+//! 2026-12-13).
+//!
+//! - FW1: the library is loaded once for its path in the process and stays loaded until the
+//!   process ends ([`vendor_library`]); a worker's close lets go of it and unloads nothing.
+//! - FW2: its load is the one moment the process changes its standard streams (`load.rs`): both
+//!   Win32 standard slots hold the handle of the vendor sink, a file the process opens for
+//!   appending, never inheritable, and never closes, and each slot gets back the value it held
+//!   once the library is loaded. A C runtime of the library's own that copies the slots while it
+//!   loads keeps writing into the sink, whatever handles the process opens and closes later.
+//! - FW3: FD1, FD2 and the two slots are never changed otherwise; the logs the process was started
+//!   with stay open and in place.
+//! - FW4: one vendor call at a time passes the process-wide gate (Workflow #411 A36a), and a load
+//!   waits there too. A call's text is what the sink grew by between the call's begin and its end,
+//!   read by offset through a handle of its own, at most [`VENDOR_STDIO_TEXT_LIMIT`] bytes, its
+//!   last; the bytes before them are counted.
+//! - FW5: past its bound (1 MiB) the sink is cut back to empty when a call ends, inside the gate.
+//! - FW6: a session's close checks that the handle its library's load put into the slots is still
+//!   the sink (its file identity), in the session's facts.
+
+use crate::{DeviceError, DeviceResourceCloseOutcome, DeviceResult};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 #[cfg(test)]
 mod gate_411_a36a;
-// #503 OPEN-CAUSE (0.12.110): the redirect's refusal names the wait that expired, and a paired
+// #503 OPEN-CAUSE (0.12.110): a vendor call's refusal names the wait that expired, and a paired
 // open's probe step names it `vendor_stdio_busy`.
 #[cfg(all(test, windows))]
 mod gate_503_oc;
+// FOREIGN-WRITE tests T2 to T4.
+#[cfg(test)]
+mod gate_foreign_write;
+// FOREIGN-WRITE (FW2): the only place that changes the process's standard streams.
+#[cfg(windows)]
+mod load;
 #[cfg(windows)]
 mod native_facts;
 #[cfg(any(windows, test))]
@@ -29,136 +54,93 @@ impl VendorStdioCapture {
     }
 }
 
+/// FW4: the text one vendor call, or a library's load, wrote into the sink. Both standard slots
+/// held the one sink, so the text is the capture's `stdout` and its `stderr` stays empty.
+/// `dropped` counts the bytes before the text that the bound left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct VendorCallText {
+    pub(crate) capture: VendorStdioCapture,
+    pub(crate) dropped: u64,
+}
+
+/// FW4 (Workflow #191 H): the most text one vendor call keeps, its last bytes; a Nemu worker's log
+/// keeps at most as much between two frames.
+pub(crate) const VENDOR_STDIO_TEXT_LIMIT: usize = 64 * 1024;
+
+/// FW5: past this many bytes the sink is cut back to empty when a vendor call ends.
+#[cfg(windows)]
+const VENDOR_SINK_BOUND: u64 = 1024 * 1024;
+
+/// FW4: the part of the sink one call wrote, `(from, dropped)`: the call began when the sink was
+/// `start` bytes long and ends at `end`; at most its last `limit` bytes are read, from `from`, and
+/// the `dropped` bytes before them are counted. A sink shorter than `start` was cut back
+/// meanwhile, so the call's part begins at its start.
+#[cfg(any(windows, test))]
+fn call_window(start: u64, end: u64, limit: u64) -> (u64, u64) {
+    let start = if end < start { 0 } else { start };
+    let from = end.saturating_sub(limit).max(start);
+    (from, from - start)
+}
+
+/// FW2, FW6: what the daemon's start found and opened: whether the process's standard output and
+/// standard error are valid handles (`file`, `pipe`, `char`; `absent`, `invalid`, `unknown`), and
+/// whether the vendor sink opened. Its text is the start's line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VendorOutputStart {
+    stdout: &'static str,
+    stderr: &'static str,
+    sink: Result<(), String>,
+}
+
+impl std::fmt::Display for VendorOutputStart {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "stdout={} stderr={} sink=",
+            self.stdout, self.stderr
+        )?;
+        match &self.sink {
+            Ok(()) => formatter.write_str("open"),
+            Err(reason) => write!(formatter, "unavailable ({reason})"),
+        }
+    }
+}
+
+/// FW2, FW5, FW6: the daemon's start, under its owner lock and before any device opens. It reads
+/// whether the process's two standard handles are valid and opens the vendor sink, the file
+/// `vendor-output.log` in `state_root`, emptied: nothing reads it across restarts. A sink this
+/// cannot open is the answer's reason; a library loaded later then opens one in the system's
+/// temporary directory, as a process other than the daemon does.
+pub fn open_vendor_output_sink(state_root: &Path) -> VendorOutputStart {
+    #[cfg(windows)]
+    {
+        imp::open_daemon_sink(state_root)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = state_root;
+        VendorOutputStart {
+            stdout: "unknown",
+            stderr: "unknown",
+            sink: Err("the vendor library runs on Windows only".to_owned()),
+        }
+    }
+}
+
+/// Workflow #434 LAB-5B5 (`lab vendor-stdio-selftest`), FOREIGN-WRITE's way: a sink of its own in
+/// the system's temporary directory, both Win32 standard slots pointed at it as a library's load
+/// points them (`load.rs`), the two diagnostic lines written through the slots meanwhile, the
+/// slots given back, and the lines read back from the sink. Both slots hold one sink, so both
+/// lines are the capture's `stdout`. The sink's file is deleted afterwards; its write handle stays
+/// open until the process ends, as every sink's (FW2).
 pub fn vendor_stdio_session_diagnostic() -> DeviceResult<VendorStdioCapture> {
-    let mut session = VendorStdioSession::start()?;
-    write_vendor_stdio_diagnostic_noise()?;
-    let capture = session.snapshot()?;
-    session.finish()?;
-    Ok(capture)
-}
-
-#[cfg(windows)]
-pub(crate) struct VendorStdioSession {
-    lock: Option<RedirectGateTicket>,
-    guard: Option<imp::RedirectGuard>,
-    close_result: Option<DeviceResult<DeviceResourceCloseOutcome>>,
-}
-
-#[cfg(windows)]
-impl VendorStdioSession {
-    pub(crate) fn start() -> DeviceResult<Self> {
-        Self::start_within(VENDOR_STDIO_REDIRECT_WAIT)
+    #[cfg(windows)]
+    {
+        imp::selftest()
     }
-
-    /// Workflow #411 A36a: takes the process-wide redirect gate, waiting at most `bound`, before
-    /// anything is redirected; a longer wait fails with `vendor_stdio_redirect_busy`.
-    fn start_within(bound: std::time::Duration) -> DeviceResult<Self> {
-        let lock = stdio_gate().enter(bound)?;
-        let guard = match imp::RedirectGuard::new() {
-            Ok(guard) => guard,
-            Err(error) => {
-                if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) {
-                    std::mem::forget(lock);
-                }
-                return Err(error);
-            }
-        };
-        Ok(Self {
-            lock: Some(lock),
-            guard: Some(guard),
-            close_result: None,
-        })
-    }
-
-    pub(crate) fn snapshot(&mut self) -> DeviceResult<VendorStdioCapture> {
-        self.guard
-            .as_mut()
-            .ok_or_else(|| crate::DeviceError::fatal("vendor stdio session is closed"))?
-            .snapshot()
-    }
-
-    /// Workflow #191 H: ends one native call's capture. The process standard streams are
-    /// restored and the process-level stdio lock is released; the capture files stay open for
-    /// the next `resume`. A failed restore keeps the lock and is the session's cached failure.
-    pub(crate) fn suspend(&mut self) -> DeviceResult<()> {
-        self.guard
-            .as_mut()
-            .ok_or_else(|| crate::DeviceError::fatal("vendor stdio session is closed"))?
-            .suspend()?;
-        self.lock.take();
-        Ok(())
-    }
-
-    /// Workflow #191 H: starts one native call's capture: takes the process-level stdio lock and
-    /// redirects the standard streams to this session's capture files again. A resumed session
-    /// resumes nothing. A redirection that fails is undone at once; the lock is released unless
-    /// that undo failed too.
-    pub(crate) fn resume(&mut self) -> DeviceResult<()> {
-        self.resume_within(VENDOR_STDIO_REDIRECT_WAIT)
-    }
-
-    /// Workflow #411 A36a: the lock is the process-wide redirect gate; a wait longer than `bound`
-    /// fails with `vendor_stdio_redirect_busy` and leaves the session suspended.
-    fn resume_within(&mut self, bound: std::time::Duration) -> DeviceResult<()> {
-        let guard = self
-            .guard
-            .as_mut()
-            .ok_or_else(|| crate::DeviceError::fatal("vendor stdio session is closed"))?;
-        if self.lock.is_some() {
-            return guard.resume();
-        }
-        let lock = stdio_gate().enter(bound)?;
-        let result = guard.resume();
-        if !guard.is_suspended() {
-            self.lock = Some(lock);
-        }
-        result
-    }
-
-    pub(crate) fn finish(&mut self) -> DeviceResult<DeviceResourceCloseOutcome> {
-        if let Some(result) = &self.close_result {
-            return result.clone();
-        }
-        let Some(mut guard) = self.guard.take() else {
-            let result = Ok(DeviceResourceCloseOutcome::confirmed(0));
-            self.close_result = Some(result.clone());
-            return result;
-        };
-        let result = guard
-            .finish()
-            .map(|_| {
-                DeviceResourceCloseOutcome::confirmed(6)
-                    .with_vendor_stdio(std::sync::Arc::new(guard.facts().clone()))
-            })
-            .map_err(|error| {
-                let error = if error.resource_close_causes().is_empty() {
-                    error.with_resource_close_cause(
-                        DeviceResourceKind::VendorStdio,
-                        DeviceResourceClosePhase::Close,
-                        "nemu_vendor_stdio",
-                        None,
-                        None,
-                        DeviceResourceQuiescence::Unconfirmed,
-                        6,
-                    )
-                } else {
-                    error
-                };
-                error.with_vendor_stdio_facts(std::sync::Arc::new(guard.facts().clone()))
-            });
-        if result.as_ref().is_err_and(|error| {
-            error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed)
-        }) {
-            std::mem::forget(guard);
-            if let Some(lock) = self.lock.take() {
-                std::mem::forget(lock);
-            }
-        } else {
-            drop(guard);
-            self.lock.take();
-        }
-        self.close_result = Some(result.clone());
-        result
+    #[cfg(not(windows))]
+    {
+        Ok(VendorStdioCapture::default())
     }
 }
 
@@ -168,15 +150,195 @@ fn write_vendor_stdio_diagnostic_noise() -> DeviceResult<()> {
     imp::write_win32_handle(imp::STD_ERROR_HANDLE, b"nemu dll init stderr diagnostic\n")
 }
 
+/// FW1: a vendor library, loaded once for its path in the process and never freed, so no worker's
+/// close unloads it and a C runtime it carries keeps the handles it copied at its load.
+pub(crate) struct VendorLibrary {
+    path: PathBuf,
+    library: libloading::Library,
+    /// FW6: what its load did to the two Win32 standard slots.
+    #[cfg(windows)]
+    slots: load::SlotRecord,
+}
+
+impl VendorLibrary {
+    pub(crate) fn library(&self) -> &libloading::Library {
+        &self.library
+    }
+}
+
+/// FW1: every vendor library the process loaded, by path; each lives until the process ends. A
+/// new path (the emulator was updated) loads its own.
+static LIBRARIES: Mutex<Vec<&'static VendorLibrary>> = Mutex::new(Vec::new());
+
+fn loaded_library(path: &Path) -> Option<&'static VendorLibrary> {
+    LIBRARIES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .copied()
+        .find(|library| library.path == path)
+}
+
+/// FW1: keeps `library` until the process ends.
+fn keep_library(library: VendorLibrary) -> &'static VendorLibrary {
+    let library: &'static VendorLibrary = Box::leak(Box::new(library));
+    LIBRARIES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(library);
+    library
+}
+
+fn load_refused(path: &Path, error: &libloading::Error) -> DeviceError {
+    DeviceError::fatal(format!(
+        "Nemu IPC unavailable: failed to load {}: {error}",
+        path.display()
+    ))
+}
+
+/// FW1, FW2: the vendor library at `path`: the one the process loaded for this path, else loaded
+/// now (on Windows inside the gate, both standard slots holding the sink) and kept; with the text
+/// its load wrote into the sink (none when it was loaded before). A wait at the gate past its
+/// bound is `vendor_stdio_redirect_busy`; a library that does not load is `Nemu IPC unavailable:
+/// failed to load …`.
+pub(crate) fn vendor_library(
+    path: &Path,
+) -> DeviceResult<(&'static VendorLibrary, VendorCallText)> {
+    if let Some(library) = loaded_library(path) {
+        return Ok((library, VendorCallText::default()));
+    }
+    #[cfg(windows)]
+    {
+        imp::load_library(path)
+    }
+    #[cfg(not(windows))]
+    {
+        // SAFETY: the configured vendor library; loading it runs its initialization.
+        let library = unsafe { libloading::Library::new(path) }
+            .map_err(|error| load_refused(path, &error))?;
+        Ok((
+            keep_library(VendorLibrary {
+                path: path.to_path_buf(),
+                library,
+            }),
+            VendorCallText::default(),
+        ))
+    }
+}
+
+/// One Nemu worker's vendor calls (FW4) and, at its close, the check of FW6.
 #[cfg(windows)]
-impl Drop for VendorStdioSession {
-    fn drop(&mut self) {
-        if self.close_result.is_none()
-            && let Err(error) = self.finish()
-            && !std::thread::panicking()
-        {
-            panic!("{error}");
+pub(crate) struct VendorStdioSession {
+    sink: &'static imp::VendorSink,
+    library: Option<&'static VendorLibrary>,
+    facts: crate::VendorStdioFacts,
+    call: Option<VendorCall>,
+    close_result: Option<DeviceResult<DeviceResourceCloseOutcome>>,
+}
+
+/// A vendor call in progress: the gate it holds and the sink's length when it began.
+#[cfg(windows)]
+struct VendorCall {
+    _gate: RedirectGateTicket,
+    start: u64,
+}
+
+#[cfg(windows)]
+impl VendorStdioSession {
+    /// The session of the calls on one connection to `library` (`None`: a test's connection, no
+    /// library loaded). It holds nothing between two calls.
+    pub(crate) fn start(library: Option<&'static VendorLibrary>) -> DeviceResult<Self> {
+        Ok(Self {
+            sink: imp::process_sink()?,
+            library,
+            facts: crate::VendorStdioFacts::new(),
+            call: None,
+            close_result: None,
+        })
+    }
+
+    fn open(&self) -> DeviceResult<()> {
+        if self.close_result.is_some() {
+            return Err(DeviceError::fatal("vendor stdio session is closed"));
         }
+        Ok(())
+    }
+
+    /// Begins one vendor call: takes the process-wide gate, waiting at most 3 s, and notes where
+    /// the sink ends. A call already begun begins nothing.
+    pub(crate) fn resume(&mut self) -> DeviceResult<()> {
+        self.resume_within(VENDOR_STDIO_GATE_WAIT)
+    }
+
+    /// Workflow #411 A36a: a wait at the gate longer than `bound` fails with
+    /// `vendor_stdio_redirect_busy` and begins no call.
+    fn resume_within(&mut self, bound: std::time::Duration) -> DeviceResult<()> {
+        self.open()?;
+        if self.call.is_some() {
+            return Ok(());
+        }
+        let gate = stdio_gate().enter(bound)?;
+        let start = self.sink.length()?;
+        self.call = Some(VendorCall { _gate: gate, start });
+        Ok(())
+    }
+
+    /// FW4: the text the call in progress wrote into the sink so far; none when no call is in
+    /// progress.
+    pub(crate) fn snapshot(&mut self) -> DeviceResult<VendorCallText> {
+        self.open()?;
+        match &self.call {
+            Some(call) => self.sink.call_text(call.start),
+            None => Ok(VendorCallText::default()),
+        }
+    }
+
+    /// Ends the call in progress: the sink is cut back to empty past its bound (FW5), then the
+    /// gate opens, also when the cut failed. No call in progress: nothing.
+    pub(crate) fn suspend(&mut self) -> DeviceResult<()> {
+        self.open()?;
+        let Some(call) = self.call.take() else {
+            return Ok(());
+        };
+        let cut = self.sink.cut_back_past_bound();
+        drop(call);
+        cut
+    }
+
+    /// FW7: ends a call in progress without reading it, so the gate opens; for a worker whose
+    /// state is kept and never dropped.
+    pub(crate) fn abandon_call(&mut self) {
+        self.call.take();
+    }
+
+    /// The session's close, once (repeated closes answer the first's result): a call still in
+    /// progress ends, so the gate opens, and the facts are what its library's load did to the
+    /// slots, then the check of FW6: the handle that load put into the slots, as it is now,
+    /// beside the load's record of it.
+    pub(crate) fn finish(&mut self) -> DeviceResult<DeviceResourceCloseOutcome> {
+        if let Some(result) = &self.close_result {
+            return result.clone();
+        }
+        self.call.take();
+        let mut facts = self.facts.clone();
+        let mut loaded = None;
+        if let Some(library) = self.library {
+            for step in library.slots.steps() {
+                facts.push(step.clone());
+            }
+            loaded = library.slots.sink();
+        }
+        self.sink.check(loaded, &mut facts);
+        let result =
+            Ok(DeviceResourceCloseOutcome::confirmed(1)
+                .with_vendor_stdio(std::sync::Arc::new(facts)));
+        self.close_result = Some(result.clone());
+        result
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_call(&self) -> bool {
+        self.call.is_some()
     }
 }
 
@@ -187,12 +349,12 @@ pub(crate) struct VendorStdioSession {
 
 #[cfg(not(windows))]
 impl VendorStdioSession {
-    pub(crate) fn start() -> DeviceResult<Self> {
+    pub(crate) fn start(_library: Option<&'static VendorLibrary>) -> DeviceResult<Self> {
         Ok(Self { close_result: None })
     }
 
-    pub(crate) fn snapshot(&mut self) -> DeviceResult<VendorStdioCapture> {
-        Ok(VendorStdioCapture::default())
+    pub(crate) fn snapshot(&mut self) -> DeviceResult<VendorCallText> {
+        Ok(VendorCallText::default())
     }
 
     pub(crate) fn suspend(&mut self) -> DeviceResult<()> {
@@ -202,6 +364,8 @@ impl VendorStdioSession {
     pub(crate) fn resume(&mut self) -> DeviceResult<()> {
         Ok(())
     }
+
+    pub(crate) fn abandon_call(&mut self) {}
 
     pub(crate) fn finish(&mut self) -> DeviceResult<DeviceResourceCloseOutcome> {
         if let Some(result) = &self.close_result {
@@ -213,21 +377,17 @@ impl VendorStdioSession {
     }
 }
 
-#[cfg(not(windows))]
-fn write_vendor_stdio_diagnostic_noise() -> DeviceResult<()> {
-    Ok(())
-}
-
-/// Workflow #411 A36a: how long a vendor library call waits for the process's stdio redirect
-/// while another call holds it. Longer than one vendor call holds it, shorter than the Nemu
-/// worker's default request timeout (`DEFAULT_CAPTURE_TIMEOUT`, 5 s), so the waiting call
-/// answers `vendor_stdio_redirect_busy` before its owner stops waiting for it.
+/// Workflow #411 A36a: how long a vendor library call or load waits at the process-wide gate
+/// while another holds it. Longer than one vendor call holds it, shorter than the Nemu worker's
+/// default request timeout (`DEFAULT_CAPTURE_TIMEOUT`, 5 s), so the waiting call answers
+/// `vendor_stdio_redirect_busy` before its owner stops waiting for it.
 #[cfg(windows)]
-const VENDOR_STDIO_REDIRECT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const VENDOR_STDIO_GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Workflow #411 A36a: at most one vendor stdio redirect is active in the process, across all
-/// threads and sessions. A caller waits for the holder to leave, at most for its bound; a longer
-/// wait fails with `vendor_stdio_redirect_busy` and the caller redirects nothing.
+/// Workflow #411 A36a, FOREIGN-WRITE (FW4): at most one vendor library call, or one load, is in
+/// progress in the process, across all threads and sessions. A caller waits for the holder to
+/// leave, at most for its bound; a longer wait fails with `vendor_stdio_redirect_busy` and the
+/// caller begins nothing.
 #[cfg(windows)]
 struct RedirectGate {
     state: std::sync::Mutex<RedirectGateState>,
@@ -241,8 +401,9 @@ struct RedirectGateState {
     waiting: usize,
 }
 
-/// The gate held by one redirect; dropping it lets the next caller in. A session whose restore
-/// is unconfirmed forgets it, so the gate stays held and later callers fail at their bound.
+/// The gate held by one call or load; dropping it lets the next caller in. Nothing keeps it past
+/// its holder: a call's ticket lives in its session's call in progress, a load's on its stack
+/// (FW7).
 #[cfg(windows)]
 struct RedirectGateTicket(&'static RedirectGate);
 
@@ -285,7 +446,7 @@ impl RedirectGate {
         state.waiting -= 1;
         if state.held {
             return Err(crate::DeviceError::transient(format!(
-                "{}: another vendor library call held the process stdio redirect for more than {} ms ({} other callers waiting)",
+                "{}: another vendor library call or load held the process's vendor gate for more than {} ms ({} other callers waiting)",
                 crate::codes::VendorStdioCode::VendorStdioRedirectBusy.as_str(),
                 bound.as_millis(),
                 state.waiting
@@ -294,11 +455,6 @@ impl RedirectGate {
         }
         state.held = true;
         Ok(RedirectGateTicket(self))
-    }
-
-    #[cfg(test)]
-    fn is_held(&self) -> bool {
-        self.lock_state().held
     }
 
     /// Waits at most `bound` until `count` callers wait at the gate.
@@ -321,1241 +477,371 @@ fn stdio_gate() -> &'static RedirectGate {
 
 #[cfg(windows)]
 mod imp {
-    use super::VendorStdioCapture;
-    use super::native_facts;
-    use super::redirect_order::{self, StdStream, StdTarget, TableSource};
-    use crate::{
-        DeviceError, DeviceResourceClosePhase, DeviceResourceKind, DeviceResourceQuiescence,
-        DeviceResult,
+    use super::{
+        VENDOR_SINK_BOUND, VENDOR_STDIO_GATE_WAIT, VENDOR_STDIO_TEXT_LIMIT, VendorCallText,
+        VendorLibrary, VendorOutputStart, VendorStdioCapture, call_window, keep_library, load,
+        load_refused, loaded_library, native_facts, stdio_gate,
     };
-    use crate::{StdioApi, StdioPhase, StdioReference, VendorStdioFacts};
+    use crate::{
+        DeviceError, DeviceResult, StdioApi, StdioPhase, StdioReference, StdioReferenceFact,
+        VendorStdioFacts,
+    };
     use std::ffi::c_void;
+    use std::fs::{File, OpenOptions};
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::FileExt;
     use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    const STDOUT_FD: i32 = 1;
-    const STDERR_FD: i32 = 2;
     pub(super) const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     pub(super) const STD_ERROR_HANDLE: u32 = -12i32 as u32;
     const O_NOINHERIT: i32 = 0x0080;
     const O_BINARY: i32 = 0x8000;
-    const SEEK_SET: i32 = 0;
+    /// A write through a handle with only this data right lands at the file's end, wherever
+    /// the file was cut back to.
+    const FILE_APPEND_DATA: u32 = 0x0004;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    /// FW5: the sink's file in the daemon's state root.
+    const SINK_FILE: &str = "vendor-output.log";
 
     #[link(name = "ucrt")]
     unsafe extern "C" {
-        fn _dup(fd: i32) -> i32;
-        fn _dup2(source_fd: i32, target_fd: i32) -> i32;
-        fn _close(fd: i32) -> i32;
         fn _open_osfhandle(handle: isize, flags: i32) -> i32;
-        fn _read(fd: i32, buffer: *mut c_void, count: u32) -> i32;
-        fn _lseek(fd: i32, offset: i32, origin: i32) -> i32;
         fn _get_osfhandle(fd: i32) -> isize;
-        fn fflush(stream: *mut c_void) -> i32;
+        fn _close(fd: i32) -> i32;
     }
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetStdHandle(std_handle: u32) -> *mut c_void;
-        fn SetStdHandle(std_handle: u32, handle: *mut c_void) -> i32;
+        fn GetFileType(handle: *mut c_void) -> u32;
+        fn GetLastError() -> u32;
+        fn SetLastError(code: u32);
+        fn WriteFile(
+            handle: *mut c_void,
+            buffer: *const c_void,
+            bytes_to_write: u32,
+            bytes_written: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
     }
 
-    pub(super) struct RedirectGuard {
-        facts: VendorStdioFacts,
-        saved_stdout: i32,
-        saved_stderr: i32,
-        /// Workflow #411 A36a: where the restore takes each Win32 standard handle from, by
-        /// `StdStream::index`.
-        table_sources: [TableSource; 2],
-        capture_stdout: i32,
-        capture_stderr: i32,
-        stdout_path: PathBuf,
-        stderr_path: PathBuf,
-        stdout_offset: i32,
-        stderr_offset: i32,
-        restored: bool,
-        stdout_crt_redirected: bool,
-        stderr_crt_redirected: bool,
-        stdout_win32_redirected: bool,
-        stderr_win32_redirected: bool,
-        restore_result: Option<DeviceResult<()>>,
-        finish_result: Option<DeviceResult<VendorStdioCapture>>,
-        /// Workflow #191 H: the standard targets are restored between two native calls.
-        suspended: bool,
-        /// Workflow #191 H: while a later resume/suspend cycle records into its own context,
-        /// the owner context waits here. A failed cycle keeps its own context as `facts`.
-        owner_facts: Option<VendorStdioFacts>,
+    /// FW2: the vendor sink: one file, opened empty, and three handles to it that are never
+    /// closed: the append-only one a library's load puts into both standard slots (owned by a CRT
+    /// descriptor, not inheritable), one that only reads it, by offset (FW4), and one that cuts it
+    /// back (FW5).
+    pub(super) struct VendorSink {
+        writer: i32,
+        /// FW6: the writer's handle and file identity when the sink opened.
+        opened: StdioReferenceFact,
+        reader: File,
+        cutter: File,
     }
 
-    impl RedirectGuard {
-        pub(super) fn facts(&self) -> &VendorStdioFacts {
-            &self.facts
-        }
-
-        pub(super) const fn is_suspended(&self) -> bool {
-            self.suspended
-        }
-
-        /// Workflow #191 H: restores the standard targets after one native call; the saved and
-        /// capture descriptors stay open. The first cycle records into the owner context (the
-        /// complete successful path keeps its 32 steps); a later cycle's steps are dropped with
-        /// its context once it completes.
-        pub(super) fn suspend(&mut self) -> DeviceResult<()> {
-            if self.suspended {
-                return Ok(());
-            }
-            self.restore_targets()?;
-            self.suspended = true;
-            if let Some(owner) = self.owner_facts.take() {
-                self.facts = owner;
-            }
-            Ok(())
-        }
-
-        /// Workflow #191 H: installs the capture targets again before one native call. The cycle
-        /// records into its own context, not into the bounded owner context. A failed install
-        /// is restored at once, as at acquisition; its steps travel with the error.
-        pub(super) fn resume(&mut self) -> DeviceResult<()> {
-            if let Some(Err(error)) = &self.restore_result {
-                return Err(error.clone());
-            }
-            if self.restored || self.finish_result.is_some() {
-                return Err(DeviceError::fatal("vendor stdio session is closed"));
-            }
-            if !self.suspended {
-                return Ok(());
-            }
-            self.owner_facts = Some(std::mem::replace(&mut self.facts, VendorStdioFacts::new()));
-            if let Err(error) = self.install() {
-                let error = match self.restore_targets() {
-                    Ok(()) => {
-                        let error =
-                            error.with_vendor_stdio_facts(std::sync::Arc::new(self.facts.clone()));
-                        if let Some(owner) = self.owner_facts.take() {
-                            self.facts = owner;
-                        }
-                        error
-                    }
-                    Err(cleanup) => error
-                        .merge_resource_cleanup(cleanup)
-                        .with_vendor_stdio_facts(std::sync::Arc::new(self.facts.clone())),
-                };
-                return Err(error);
-            }
-            self.suspended = false;
-            Ok(())
-        }
-
-        pub(super) fn new() -> DeviceResult<Self> {
-            let mut facts = VendorStdioFacts::new();
-            let saved_stdout = dup_fd(
-                STDOUT_FD,
-                "stdout",
-                StdioReference::Stdout,
-                StdioReference::SavedStdout,
-                &mut facts,
-            )?;
-            let saved_stderr = match dup_fd(
-                STDERR_FD,
-                "stderr",
-                StdioReference::Stderr,
-                StdioReference::SavedStderr,
-                &mut facts,
-            ) {
-                Ok(fd) => fd,
-                Err(error) => {
-                    return Err(cleanup_acquisition(
-                        error,
-                        &[(saved_stdout, "saved stdout", StdioReference::SavedStdout)],
-                        &[],
-                        &mut facts,
-                    ));
-                }
+    impl VendorSink {
+        fn open(path: &Path) -> std::io::Result<Self> {
+            use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+            use windows_sys::Win32::Storage::FileSystem::{
+                CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE,
+                FILE_SHARE_READ, FILE_SHARE_WRITE,
             };
-            let stdout_path = capture_path("stdout");
-            let capture_stdout =
-                match open_capture_file(&stdout_path, StdioReference::CaptureStdout, &mut facts) {
-                    Ok(fd) => fd,
-                    Err(error) => {
-                        return Err(cleanup_acquisition(
-                            error,
-                            &[
-                                (saved_stdout, "saved stdout", StdioReference::SavedStdout),
-                                (saved_stderr, "saved stderr", StdioReference::SavedStderr),
-                            ],
-                            &[],
-                            &mut facts,
-                        ));
-                    }
-                };
-            let stderr_path = capture_path("stderr");
-            let capture_stderr =
-                match open_capture_file(&stderr_path, StdioReference::CaptureStderr, &mut facts) {
-                    Ok(fd) => fd,
-                    Err(error) => {
-                        return Err(cleanup_acquisition(
-                            error,
-                            &[
-                                (saved_stdout, "saved stdout", StdioReference::SavedStdout),
-                                (saved_stderr, "saved stderr", StdioReference::SavedStderr),
-                                (
-                                    capture_stdout,
-                                    "capture stdout",
-                                    StdioReference::CaptureStdout,
-                                ),
-                            ],
-                            &[(&stdout_path, StdioReference::CaptureStdout)],
-                            &mut facts,
-                        ));
-                    }
-                };
-
-            let stdout_slot = get_std_handle(
-                STD_OUTPUT_HANDLE,
-                STDOUT_FD,
-                StdioReference::Stdout,
-                StdioReference::Win32Stdout,
-                &mut facts,
-            );
-            let stderr_slot = get_std_handle(
-                STD_ERROR_HANDLE,
-                STDERR_FD,
-                StdioReference::Stderr,
-                StdioReference::Win32Stderr,
-                &mut facts,
-            );
-            // Workflow #411 A36a: a slot that holds a standard descriptor's own handle is
-            // restored from that descriptor; the install closes the number it holds now.
-            let stdout_owned = unsafe { _get_osfhandle(STDOUT_FD) };
-            let stderr_owned = unsafe { _get_osfhandle(STDERR_FD) };
-            let table_sources = [
-                redirect_order::table_source(
-                    StdStream::Stdout,
-                    stdout_slot as isize,
-                    stdout_owned,
-                    stderr_owned,
-                ),
-                redirect_order::table_source(
-                    StdStream::Stderr,
-                    stderr_slot as isize,
-                    stdout_owned,
-                    stderr_owned,
-                ),
-            ];
-            let mut guard = Self {
-                saved_stdout,
-                saved_stderr,
-                table_sources,
-                facts,
-                capture_stdout,
-                capture_stderr,
-                stdout_path,
-                stderr_path,
-                stdout_offset: 0,
-                stderr_offset: 0,
-                restored: false,
-                stdout_crt_redirected: false,
-                stderr_crt_redirected: false,
-                stdout_win32_redirected: false,
-                stderr_win32_redirected: false,
-                restore_result: None,
-                finish_result: None,
-                suspended: false,
-                owner_facts: None,
-            };
-            if let Err(mut error) = guard.install() {
-                if let Err(cleanup) = guard.finish() {
-                    error = error.merge_resource_cleanup(cleanup);
-                }
-                error = error.with_vendor_stdio_facts(std::sync::Arc::new(guard.facts.clone()));
-                if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) {
-                    std::mem::forget(guard);
-                }
-                return Err(error);
-            }
-            Ok(guard)
-        }
-
-        /// Points the standard targets at the capture files, in `redirect_order::INSTALL_ORDER`.
-        fn install(&mut self) -> DeviceResult<()> {
-            flush_recorded(StdioPhase::Install, &mut self.facts)?;
-            for target in redirect_order::INSTALL_ORDER {
-                match target {
-                    StdTarget::Descriptor(stream) => {
-                        *self.descriptor_redirected(stream) = true;
-                        dup2_fd(
-                            self.capture_fd(stream),
-                            stream.fd(),
-                            stream_name(stream),
-                            capture_reference(stream),
-                            standard_reference(stream),
-                            StdioPhase::Install,
-                            &mut self.facts,
-                        )?;
-                    }
-                    StdTarget::Table(stream) => {
-                        *self.table_redirected(stream) = true;
-                        set_std_handle(
-                            table_slot(stream),
-                            self.capture_fd(stream),
-                            stream_name(stream),
-                            capture_reference(stream),
-                            &mut self.facts,
-                        )?;
-                    }
-                }
-            }
-            Ok(())
-        }
-
-        fn capture_fd(&self, stream: StdStream) -> i32 {
-            match stream {
-                StdStream::Stdout => self.capture_stdout,
-                StdStream::Stderr => self.capture_stderr,
-            }
-        }
-
-        fn saved_fd(&self, stream: StdStream) -> i32 {
-            match stream {
-                StdStream::Stdout => self.saved_stdout,
-                StdStream::Stderr => self.saved_stderr,
-            }
-        }
-
-        fn descriptor_redirected(&mut self, stream: StdStream) -> &mut bool {
-            match stream {
-                StdStream::Stdout => &mut self.stdout_crt_redirected,
-                StdStream::Stderr => &mut self.stderr_crt_redirected,
-            }
-        }
-
-        fn table_redirected(&mut self, stream: StdStream) -> &mut bool {
-            match stream {
-                StdStream::Stdout => &mut self.stdout_win32_redirected,
-                StdStream::Stderr => &mut self.stderr_win32_redirected,
-            }
-        }
-
-        pub(super) fn snapshot(&mut self) -> DeviceResult<VendorStdioCapture> {
-            flush_all().map_err(|error| {
-                resource_close_error(
-                    error,
-                    DeviceResourceKind::VendorStdio,
-                    DeviceResourceClosePhase::SnapshotFlush,
+            let wide = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect::<Vec<_>>();
+            // Null security attributes: the handle is not inheritable. Reading, writing and
+            // deleting stay shared, so the reader and the cutter can open the file too.
+            let handle = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    std::ptr::null(),
+                    CREATE_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL,
+                    std::ptr::null_mut(),
                 )
-            })?;
-            let stdout = read_capture_fd(self.capture_stdout, &mut self.stdout_offset, "stdout")?;
-            let stderr = read_capture_fd(self.capture_stderr, &mut self.stderr_offset, "stderr")?;
-            Ok(VendorStdioCapture {
-                stdout: String::from_utf8_lossy(&stdout).to_string(),
-                stderr: String::from_utf8_lossy(&stderr).to_string(),
+            };
+            if handle == INVALID_HANDLE_VALUE {
+                return Err(std::io::Error::last_os_error());
+            }
+            let writer = unsafe { _open_osfhandle(handle as isize, O_BINARY | O_NOINHERIT) };
+            if writer < 0 {
+                // No load has seen this handle yet, so it can still be closed.
+                let closed = unsafe { CloseHandle(handle) };
+                return Err(std::io::Error::other(if closed == 0 {
+                    "the C runtime refused the vendor sink's handle, and closing it failed"
+                } else {
+                    "the C runtime refused the vendor sink's handle"
+                }));
+            }
+            let others = OpenOptions::new().read(true).open(path).and_then(|reader| {
+                OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .map(|cutter| (reader, cutter))
+            });
+            let (reader, cutter) = match others {
+                Ok(others) => others,
+                Err(error) => {
+                    // No load has seen the writer yet, so it can still be closed.
+                    if unsafe { _close(writer) } != 0 {
+                        return Err(std::io::Error::other(format!(
+                            "{error}; closing the vendor sink's write handle failed"
+                        )));
+                    }
+                    return Err(error);
+                }
+            };
+            Ok(Self {
+                opened: native_facts::owned_fd(writer, StdioReference::CaptureStdout),
+                writer,
+                reader,
+                cutter,
             })
         }
 
-        pub(super) fn finish(&mut self) -> DeviceResult<VendorStdioCapture> {
-            if let Some(result) = &self.finish_result {
-                return result.clone();
-            }
-            if let Err(error) = self.restore() {
-                let error = error.with_vendor_stdio_facts(std::sync::Arc::new(self.facts.clone()));
-                self.finish_result = Some(Err(error.clone()));
-                return Err(error);
-            }
-            let mut failure = None;
-            let mut resources_confirmed = true;
-            let captured = match self.snapshot() {
-                Ok(captured) => Some(captured),
-                Err(error) => {
-                    merge_close_failure(&mut failure, error);
-                    None
-                }
-            };
-            for result in [
-                close_fd(
-                    self.capture_stdout,
-                    "capture stdout",
-                    StdioReference::CaptureStdout,
-                    StdioPhase::Close,
-                    &mut self.facts,
-                ),
-                close_fd(
-                    self.capture_stderr,
-                    "capture stderr",
-                    StdioReference::CaptureStderr,
-                    StdioPhase::Close,
-                    &mut self.facts,
-                ),
-            ] {
-                if let Err(error) = result {
-                    resources_confirmed = false;
-                    merge_close_failure(
-                        &mut failure,
-                        resource_close_error(
-                            error,
-                            DeviceResourceKind::FileDescriptor,
-                            DeviceResourceClosePhase::FileDescriptorClose,
-                        ),
-                    );
-                }
-            }
-            for (path, reference) in [
-                (&self.stdout_path, StdioReference::CaptureStdout),
-                (&self.stderr_path, StdioReference::CaptureStderr),
-            ] {
-                unlink(path, reference, StdioPhase::Close, &mut self.facts);
-            }
-            native_facts::probe_residue(&mut self.facts);
-            let result = match (failure, captured) {
-                (Some(error), _) => Err(error.with_resource_summary(
-                    if resources_confirmed {
-                        DeviceResourceQuiescence::Confirmed
-                    } else {
-                        DeviceResourceQuiescence::Unconfirmed
-                    },
-                    6,
-                )),
-                (None, Some(captured)) => Ok(captured),
-                (None, None) => Err(DeviceError::fatal(
-                    "vendor stdio snapshot was unavailable without a close error",
-                )),
-            };
-            let result = result.map_err(|error| {
-                error.with_vendor_stdio_facts(std::sync::Arc::new(self.facts.clone()))
-            });
-            self.finish_result = Some(result.clone());
-            result
+        pub(super) const fn writer(&self) -> i32 {
+            self.writer
         }
 
-        /// The final restore: the standard targets (unless a suspend restored them already),
-        /// then the saved descriptors.
-        fn restore(&mut self) -> DeviceResult<()> {
-            if let Some(result) = &self.restore_result {
-                return result.clone();
-            }
-            self.suspend()?;
-            let mut failure = None;
-            for result in [
-                close_fd(
-                    self.saved_stdout,
-                    "saved stdout",
-                    StdioReference::SavedStdout,
-                    StdioPhase::Restore,
-                    &mut self.facts,
-                ),
-                close_fd(
-                    self.saved_stderr,
-                    "saved stderr",
-                    StdioReference::SavedStderr,
-                    StdioPhase::Restore,
-                    &mut self.facts,
-                ),
-            ] {
-                if let Err(error) = result {
-                    merge_close_failure(
-                        &mut failure,
-                        resource_close_error(
-                            error,
-                            DeviceResourceKind::FileDescriptor,
-                            DeviceResourceClosePhase::FileDescriptorClose,
-                        ),
-                    );
-                }
-            }
-            if let Some(error) = failure {
-                self.restore_result = Some(Err(error.clone()));
-                return Err(error);
-            }
-            self.restored = true;
-            self.restore_result = Some(Ok(()));
-            Ok(())
+        #[cfg(test)]
+        pub(super) const fn opened(&self) -> &StdioReferenceFact {
+            &self.opened
         }
 
-        /// Restores the standard targets this session redirected. Workflow #191 H: it runs after
-        /// every native call (`suspend`); a failure is cached as the session's restore result.
-        /// Workflow #411 A36a: in `redirect_order::RESTORE_ORDER`, the descriptors first, then
-        /// the Win32 standard handles from their `TableSource`.
-        fn restore_targets(&mut self) -> DeviceResult<()> {
-            if let Some(result) = &self.restore_result {
-                return result.clone();
-            }
-            let mut failure = flush_recorded(StdioPhase::Restore, &mut self.facts)
+        pub(super) fn length(&self) -> DeviceResult<u64> {
+            self.reader
+                .metadata()
+                .map(|metadata| metadata.len())
                 .map_err(|error| {
-                    resource_close_error(
-                        error,
-                        DeviceResourceKind::VendorStdio,
-                        DeviceResourceClosePhase::RestoreFlush,
-                    )
+                    DeviceError::fatal(format!("failed to read the vendor sink's length: {error}"))
                 })
-                .err();
-            for target in redirect_order::RESTORE_ORDER {
-                let restored = match target {
-                    StdTarget::Descriptor(stream) => self.restore_descriptor(stream),
-                    StdTarget::Table(stream) => self.restore_table(stream),
-                };
-                if let Err(error) = restored {
-                    merge_close_failure(&mut failure, error);
-                }
-            }
-            if let Some(error) = failure {
-                self.restore_result = Some(Err(error.clone()));
-                return Err(error);
-            }
-            Ok(())
         }
 
-        /// Retires the standard descriptor's capture duplicate and duplicates the saved original
-        /// back onto it (`dup2_fd`).
-        fn restore_descriptor(&mut self, stream: StdStream) -> DeviceResult<()> {
-            if !*self.descriptor_redirected(stream) {
-                return Ok(());
-            }
-            dup2_fd(
-                self.saved_fd(stream),
-                stream.fd(),
-                stream_name(stream),
-                saved_reference(stream),
-                standard_reference(stream),
-                StdioPhase::Restore,
-                &mut self.facts,
-            )
-            .map_err(|error| {
-                resource_close_error(
-                    error,
-                    DeviceResourceKind::FileDescriptor,
-                    DeviceResourceClosePhase::RestoreCrt,
-                )
+        /// FW4: what the sink grew by since it was `start` bytes long, at most its last
+        /// `VENDOR_STDIO_TEXT_LIMIT` bytes, the bytes before them counted.
+        pub(super) fn call_text(&self, start: u64) -> DeviceResult<VendorCallText> {
+            let end = self.length()?;
+            let (from, dropped) = call_window(start, end, VENDOR_STDIO_TEXT_LIMIT as u64);
+            let bytes = self.read(from, end)?;
+            Ok(VendorCallText {
+                capture: VendorStdioCapture {
+                    stdout: String::from_utf8_lossy(&bytes).into_owned(),
+                    stderr: String::new(),
+                },
+                dropped,
+            })
+        }
+
+        fn read(&self, from: u64, end: u64) -> DeviceResult<Vec<u8>> {
+            let length = usize::try_from(end.saturating_sub(from)).map_err(|_| {
+                DeviceError::fatal("the vendor sink's text exceeds the address space")
             })?;
-            *self.descriptor_redirected(stream) = false;
-            Ok(())
+            let mut bytes = vec![0; length];
+            let mut filled = 0;
+            while filled < length {
+                let read = self
+                    .reader
+                    .seek_read(&mut bytes[filled..], from + filled as u64)
+                    .map_err(|error| {
+                        DeviceError::fatal(format!("failed to read the vendor sink: {error}"))
+                    })?;
+                if read == 0 {
+                    break;
+                }
+                filled += read;
+            }
+            bytes.truncate(filled);
+            Ok(bytes)
         }
 
-        /// Workflow #411 A36a: points the Win32 standard handle back at its original object. A
-        /// slot that held a standard descriptor's own handle takes the handle that descriptor
-        /// owns after its restore, never the saved number, which the install closed and another
-        /// file may hold by now. While that descriptor is still redirected the slot keeps this
-        /// session's capture handle, which an unconfirmed session keeps open.
-        fn restore_table(&mut self, stream: StdStream) -> DeviceResult<()> {
-            if !*self.table_redirected(stream) {
+        /// FW5: past its bound the sink is cut back to empty. Called inside the gate once a call
+        /// or a load ended, so no vendor call is in progress; the append-only writer's next text
+        /// lands at the new end.
+        pub(super) fn cut_back_past_bound(&self) -> DeviceResult<()> {
+            if self.length()? <= VENDOR_SINK_BOUND {
                 return Ok(());
             }
-            let which = table_slot(stream);
-            let target = table_reference(stream);
-            let name = stream_name(stream);
-            let source = self.table_sources[stream.index()];
-            let (handle, source_reference, restored_owner) = match source {
-                TableSource::Descriptor(owner) => {
-                    if *self.descriptor_redirected(owner) {
-                        return Err(resource_close_error(
-                            DeviceError::fatal(format!(
-                                "vendor {name} Win32 handle stays redirected: its {} descriptor was not restored",
-                                stream_name(owner)
-                            )),
-                            DeviceResourceKind::VendorStdio,
-                            DeviceResourceClosePhase::RestoreWin32,
-                        ));
-                    }
-                    let restored = native_facts::owned_fd(owner.fd(), standard_reference(owner));
-                    let handle = match restored.handle {
-                        crate::StdioFact::Known(handle) => handle as isize,
-                        crate::StdioFact::Unknown(_) => {
-                            return Err(resource_close_error(
-                                DeviceError::fatal(format!(
-                                    "restored vendor {} descriptor handle is unavailable",
-                                    stream_name(owner)
-                                )),
-                                DeviceResourceKind::VendorStdio,
-                                DeviceResourceClosePhase::RestoreWin32,
-                            ));
-                        }
-                    };
-                    (handle, standard_reference(owner), Some(restored))
-                }
-                TableSource::Unowned(handle) => (handle, target, None),
-            };
-            let capture =
-                native_facts::owned_fd(self.capture_fd(stream), capture_reference(stream));
-            let before = native_facts::table(which, target, Some(&capture));
-            let returned = unsafe { SetStdHandle(which, handle as *mut c_void) };
-            let native_error = (returned == 0).then(native_facts::win32_error);
-            let mut observation = native_facts::step(
-                StdioPhase::Restore,
-                StdioApi::SetStdHandle,
-                target,
-                Some(source_reference),
-                i64::from(returned),
-                native_error,
-            );
-            observation.before = Some(before);
-            observation.after = Some(native_facts::table(which, target, restored_owner.as_ref()));
-            observation.related = restored_owner;
-            self.facts.push(observation);
-            if returned == 0 {
-                return Err(resource_close_error(
-                    DeviceError::fatal(format!("failed to restore vendor {name} Win32 handle")),
-                    DeviceResourceKind::VendorStdio,
-                    DeviceResourceClosePhase::RestoreWin32,
-                ));
-            }
-            *self.table_redirected(stream) = false;
-            Ok(())
+            self.cutter.set_len(0).map_err(|error| {
+                DeviceError::fatal(format!("failed to cut the vendor sink back: {error}"))
+            })
         }
-    }
 
-    const fn table_slot(stream: StdStream) -> u32 {
-        match stream {
-            StdStream::Stdout => STD_OUTPUT_HANDLE,
-            StdStream::Stderr => STD_ERROR_HANDLE,
-        }
-    }
-
-    const fn stream_name(stream: StdStream) -> &'static str {
-        match stream {
-            StdStream::Stdout => "stdout",
-            StdStream::Stderr => "stderr",
-        }
-    }
-
-    const fn standard_reference(stream: StdStream) -> StdioReference {
-        match stream {
-            StdStream::Stdout => StdioReference::Stdout,
-            StdStream::Stderr => StdioReference::Stderr,
-        }
-    }
-
-    const fn saved_reference(stream: StdStream) -> StdioReference {
-        match stream {
-            StdStream::Stdout => StdioReference::SavedStdout,
-            StdStream::Stderr => StdioReference::SavedStderr,
-        }
-    }
-
-    const fn capture_reference(stream: StdStream) -> StdioReference {
-        match stream {
-            StdStream::Stdout => StdioReference::CaptureStdout,
-            StdStream::Stderr => StdioReference::CaptureStderr,
-        }
-    }
-
-    const fn table_reference(stream: StdStream) -> StdioReference {
-        match stream {
-            StdStream::Stdout => StdioReference::Win32Stdout,
-            StdStream::Stderr => StdioReference::Win32Stderr,
-        }
-    }
-
-    impl Drop for RedirectGuard {
-        fn drop(&mut self) {
-            if !self.restored {
-                let _ = self.restore();
-            }
-        }
-    }
-
-    fn dup_fd(
-        fd: i32,
-        name: &str,
-        source: StdioReference,
-        target: StdioReference,
-        facts: &mut VendorStdioFacts,
-    ) -> DeviceResult<i32> {
-        let duplicated = unsafe { _dup(fd) };
-        let error = (duplicated < 0).then(native_facts::crt_error);
-        // WD-MT (Workflow #421, INV-1119): `_dup` duplicates the handle inheritable. The saved
-        // duplicate is the process's own stdout or stderr (actingd's log) and lives as long as
-        // the session, so every child process started meanwhile (an adb client that starts the
-        // adb server, MuMuManager, PowerShell) would inherit it and a long-lived one would keep
-        // the log open. It is made not inheritable at once, before it is observed: the `after`
-        // of this step shows its flags, the successful path keeps its steps, and a refusal is
-        // one more step that ends the acquisition.
-        let inheritance = (duplicated >= 0).then(|| not_inheritable(duplicated));
-        let mut observation = native_facts::step(
-            StdioPhase::Acquire,
-            StdioApi::Dup,
-            target,
-            Some(source),
-            i64::from(duplicated),
-            error,
-        );
-        if duplicated >= 0 {
-            observation.after = Some(native_facts::owned_fd(duplicated, target));
-            // A successful _dup establishes that the original descriptor was live.
-            observation.related = Some(native_facts::owned_fd(fd, source));
-        }
-        facts.push(observation);
-        if duplicated < 0 {
-            return Err(DeviceError::fatal(format!(
-                "failed to duplicate vendor {name} fd"
-            )));
-        }
-        if let Some(Err(refusal)) = inheritance {
-            let mut observation = native_facts::step(
-                StdioPhase::Acquire,
-                StdioApi::SetHandleInformation,
-                target,
+        /// FW6: the check at a session's close: the writer's handle as it is now (`after`: its
+        /// handle, flags and file identity), beside the load's record of it (`related`; the
+        /// sink's own at its open when the session loaded no library). A close step reading the
+        /// sink's descriptor (`get_osfhandle` of `capture_stdout`).
+        pub(super) fn check(
+            &self,
+            loaded: Option<&StdioReferenceFact>,
+            facts: &mut VendorStdioFacts,
+        ) {
+            let handle = unsafe { _get_osfhandle(self.writer) };
+            let error = (handle == -1).then(native_facts::crt_error);
+            let mut step = native_facts::step(
+                StdioPhase::Close,
+                StdioApi::GetOsfhandle,
+                StdioReference::CaptureStdout,
                 None,
-                0,
-                Some(refusal),
+                handle as i64,
+                error.clone(),
             );
-            observation.after = Some(native_facts::owned_fd(duplicated, target));
-            facts.push(observation);
-            let mut failure = DeviceError::fatal(format!(
-                "failed to make the saved vendor {name} duplicate not inheritable"
-            ));
-            merge_close_result(
-                &mut failure,
-                close_fd(
-                    duplicated,
-                    name,
-                    target,
-                    StdioPhase::AcquisitionCleanup,
-                    facts,
-                )
-                .map_err(|error| {
-                    resource_close_error(
-                        error,
-                        DeviceResourceKind::FileDescriptor,
-                        DeviceResourceClosePhase::AcquisitionCleanup,
-                    )
-                }),
-            );
-            return Err(failure);
-        }
-        Ok(duplicated)
-    }
-
-    /// WD-MT: clears `HANDLE_FLAG_INHERIT` on the handle descriptor `fd` owns; the CRT or Win32
-    /// error when the handle cannot be read or the flag cannot be cleared.
-    fn not_inheritable(fd: i32) -> Result<(), crate::StdioNativeError> {
-        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
-        let handle = unsafe { _get_osfhandle(fd) };
-        if handle == -1 {
-            return Err(native_facts::crt_error());
-        }
-        // SAFETY: `handle` is the live handle descriptor `fd` owns; only its inherit flag changes.
-        let returned =
-            unsafe { SetHandleInformation(handle as *mut c_void, HANDLE_FLAG_INHERIT, 0) };
-        if returned == 0 {
-            return Err(native_facts::win32_error());
-        }
-        Ok(())
-    }
-
-    fn dup2_fd(
-        source_fd: i32,
-        target_fd: i32,
-        name: &str,
-        source: StdioReference,
-        target: StdioReference,
-        phase: StdioPhase,
-        facts: &mut VendorStdioFacts,
-    ) -> DeviceResult<()> {
-        let target_handle = unsafe { _get_osfhandle(target_fd) };
-        let target_handle_error = (target_handle == -1).then(native_facts::crt_error);
-        let before = native_facts::owned_handle(
-            target_fd,
-            target,
-            target_handle,
-            target_handle_error.clone(),
-        );
-        let mut restore_flags = None;
-        if phase == StdioPhase::Restore {
-            // _dup2 ignores its internal target close error. Retire this live,
-            // owned CRT target explicitly and never query or close its old HANDLE again.
-            let installed = facts.steps.iter().rev().find(|step| {
-                step.phase == StdioPhase::Install
-                    && step.api == StdioApi::Dup2
-                    && step.target == target
-            });
-            let owned = installed
-                .and_then(|step| step.after.as_ref())
-                .is_some_and(|expected| {
-                    matches!(before.handle, crate::StdioFact::Known(_))
-                        && matches!(before.file_identity, crate::StdioFact::Known(_))
-                        && before.handle == expected.handle
-                        && before.file_identity == expected.file_identity
-                });
-            restore_flags = installed
-                .and_then(|step| step.before.as_ref())
-                .and_then(|original| match original.flags {
-                    crate::StdioFact::Known(flags) => Some(flags),
-                    _ => None,
-                });
-            if !owned || restore_flags.is_none() {
-                let mut observation = native_facts::step(
-                    phase,
-                    StdioApi::GetOsfhandle,
-                    target,
-                    None,
-                    target_handle as i64,
-                    target_handle_error,
-                );
-                observation.after = Some(before);
-                facts.push(observation);
-                return Err(DeviceError::fatal(
-                    "restore target handle ownership is unconfirmed",
-                ));
-            }
-            close_fd(target_fd, name, target, phase, facts)?;
-        }
-        let returned = unsafe { _dup2(source_fd, target_fd) };
-        let error = (returned != 0).then(native_facts::crt_error);
-        let mut observation = native_facts::step(
-            phase,
-            StdioApi::Dup2,
-            target,
-            Some(source),
-            i64::from(returned),
-            error,
-        );
-        observation.before = Some(before);
-        if phase == StdioPhase::Restore {
-            observation.target_retirement =
-                Some(crate::StdioTargetRetirement::ClosedBeforeReplacement);
-        }
-        if returned == 0 {
-            let current = native_facts::owned_fd(target_fd, target);
-            let (which, reference) = if target_fd == STDOUT_FD {
-                (STD_OUTPUT_HANDLE, StdioReference::Win32Stdout)
-            } else {
-                (STD_ERROR_HANDLE, StdioReference::Win32Stderr)
-            };
-            observation.related = Some(native_facts::table(which, reference, Some(&current)));
-            observation.after = Some(current);
-        }
-        facts.push(observation);
-        if returned != 0 {
-            return Err(DeviceError::fatal(format!(
-                "failed to redirect vendor {name} fd"
-            )));
-        }
-        if matches!(phase, StdioPhase::Install | StdioPhase::Restore) {
-            use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
-            let before = native_facts::owned_fd(target_fd, target);
-            let handle = match before.handle {
-                crate::StdioFact::Known(handle) => handle,
-                crate::StdioFact::Unknown(_) => {
-                    return Err(DeviceError::fatal(
-                        "redirected vendor stdio handle is unavailable",
-                    ));
-                }
-            };
-            let flags = restore_flags.unwrap_or(0) & HANDLE_FLAG_INHERIT;
-            let returned =
-                unsafe { SetHandleInformation(handle as *mut c_void, HANDLE_FLAG_INHERIT, flags) };
-            let error = (returned == 0).then(native_facts::win32_error);
-            let mut observation = native_facts::step(
-                phase,
-                StdioApi::SetHandleInformation,
-                target,
-                None,
-                i64::from(returned),
+            step.after = Some(native_facts::owned_handle(
+                self.writer,
+                StdioReference::CaptureStdout,
+                handle,
                 error,
-            );
-            observation.before = Some(before);
-            observation.after = Some(native_facts::owned_fd(target_fd, target));
-            facts.push(observation);
-            if returned == 0 {
-                return Err(DeviceError::fatal(
-                    "failed to set vendor stdio handle inheritance",
-                ));
-            }
+            ));
+            step.related = Some(loaded.unwrap_or(&self.opened).clone());
+            facts.push(step);
         }
-        Ok(())
     }
 
-    fn close_fd(
-        fd: i32,
-        name: &str,
-        reference: StdioReference,
-        phase: StdioPhase,
-        facts: &mut VendorStdioFacts,
-    ) -> DeviceResult<()> {
-        if fd < 0 {
-            return Ok(());
-        }
-        let before = native_facts::owned_fd(fd, reference);
-        let returned = unsafe { _close(fd) };
-        let error = (returned != 0).then(native_facts::crt_error);
-        let mut observation = native_facts::step(
-            phase,
-            StdioApi::Close,
-            reference,
-            None,
-            i64::from(returned),
-            error,
-        );
-        observation.before = Some(before);
-        // _close retires the CRT slot even on an OS close failure. No after-query.
-        let (which, table) = match reference {
-            StdioReference::Stdout
-            | StdioReference::SavedStdout
-            | StdioReference::CaptureStdout => (STD_OUTPUT_HANDLE, StdioReference::Win32Stdout),
-            _ => (STD_ERROR_HANDLE, StdioReference::Win32Stderr),
+    /// FW2: the process's sink: the daemon's, opened by its start in the state root, or (a
+    /// process other than the daemon, or a daemon whose own did not open) one opened in the
+    /// system's temporary directory when it is first needed.
+    static SINK: OnceLock<Result<VendorSink, String>> = OnceLock::new();
+
+    pub(super) fn process_sink() -> DeviceResult<&'static VendorSink> {
+        SINK.get_or_init(|| {
+            let path = std::env::temp_dir().join(format!(
+                "actingcommand-vendor-output-{}.log",
+                std::process::id()
+            ));
+            VendorSink::open(&path).map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|reason| DeviceError::fatal(format!("vendor output sink unavailable: {reason}")))
+    }
+
+    pub(super) fn open_daemon_sink(state_root: &Path) -> VendorOutputStart {
+        let stdout = standard_handle_state(STD_OUTPUT_HANDLE);
+        let stderr = standard_handle_state(STD_ERROR_HANDLE);
+        let sink = match VendorSink::open(&state_root.join(SINK_FILE)) {
+            Ok(sink) => SINK
+                .set(Ok(sink))
+                .map_err(|_| "another vendor sink was open already".to_owned()),
+            Err(error) => Err(error.to_string()),
         };
-        // The borrowed table may still contain a retired handle number. Read only
-        // its value; do not query metadata through that number or through the FD.
-        observation.related = Some(native_facts::table(which, table, None));
-        facts.push(observation);
-        if returned != 0 {
-            return Err(DeviceError::fatal(format!(
-                "failed to close vendor {name} fd"
-            )));
+        VendorOutputStart {
+            stdout,
+            stderr,
+            sink,
         }
-        Ok(())
     }
 
-    fn set_std_handle(
-        std_handle: u32,
-        fd: i32,
-        name: &str,
-        source: StdioReference,
-        facts: &mut VendorStdioFacts,
-    ) -> DeviceResult<()> {
-        let handle = unsafe { _get_osfhandle(fd) };
-        let error = (handle == -1).then(native_facts::crt_error);
-        let mut observation = native_facts::step(
-            StdioPhase::Install,
-            StdioApi::GetOsfhandle,
-            source,
-            None,
-            handle as i64,
-            error.clone(),
-        );
-        let owner = native_facts::owned_handle(fd, source, handle, error);
-        observation.after = Some(owner.clone());
-        facts.push(observation);
-        if handle == -1 {
-            return Err(DeviceError::fatal(format!(
-                "failed to get vendor {name} OS handle"
-            )));
-        }
-        let returned = unsafe { SetStdHandle(std_handle, handle as *mut c_void) };
-        let error = (returned == 0).then(native_facts::win32_error);
-        let target = if std_handle == STD_OUTPUT_HANDLE {
-            StdioReference::Win32Stdout
-        } else {
-            StdioReference::Win32Stderr
-        };
-        let mut observation = native_facts::step(
-            StdioPhase::Install,
-            StdioApi::SetStdHandle,
-            target,
-            Some(source),
-            i64::from(returned),
-            error,
-        );
-        observation.after = Some(native_facts::table(std_handle, target, Some(&owner)));
-        facts.push(observation);
-        if returned == 0 {
-            return Err(DeviceError::fatal(format!(
-                "failed to redirect vendor {name} Win32 handle"
-            )));
-        }
-        Ok(())
-    }
-
-    fn flush_all() -> DeviceResult<()> {
-        if unsafe { fflush(std::ptr::null_mut()) } != 0 {
-            return Err(DeviceError::fatal("failed to flush vendor stdio"));
-        }
-        Ok(())
-    }
-
-    fn flush_recorded(phase: StdioPhase, facts: &mut VendorStdioFacts) -> DeviceResult<()> {
-        let returned = unsafe { fflush(std::ptr::null_mut()) };
-        let error = (returned != 0).then(native_facts::crt_error);
-        facts.push(native_facts::step(
-            phase,
-            StdioApi::Flush,
-            StdioReference::All,
-            None,
-            i64::from(returned),
-            error,
-        ));
-        if returned != 0 {
-            return Err(DeviceError::fatal("failed to flush vendor stdio"));
-        }
-        Ok(())
-    }
-
-    fn get_std_handle(
-        which: u32,
-        fd: i32,
-        owner: StdioReference,
-        target: StdioReference,
-        facts: &mut VendorStdioFacts,
-    ) -> *mut c_void {
+    /// FW6: one standard handle of the process, as the start's line names it.
+    fn standard_handle_state(which: u32) -> &'static str {
         let handle = unsafe { GetStdHandle(which) };
-        let error = (handle as isize == -1).then(native_facts::win32_error);
-        let mut observation = native_facts::step(
-            StdioPhase::Acquire,
-            StdioApi::GetStdHandle,
-            target,
-            None,
-            handle as i64,
-            error.clone(),
-        );
-        let owner = native_facts::owned_fd(fd, owner);
-        observation.after = Some(native_facts::table_value(
-            handle as isize,
-            error,
-            target,
-            Some(&owner),
-        ));
-        observation.related = Some(owner);
-        facts.push(observation);
-        handle
+        if handle.is_null() {
+            return "absent";
+        }
+        if handle as isize == -1 {
+            return "invalid";
+        }
+        unsafe { SetLastError(0) };
+        match unsafe { GetFileType(handle) } {
+            1 => "file",
+            2 => "char",
+            3 => "pipe",
+            _ if unsafe { GetLastError() } != 0 => "invalid",
+            _ => "unknown",
+        }
     }
 
-    fn unlink(
+    /// FW1, FW2: loads the library at `path` inside the gate, both standard slots holding the
+    /// sink, and keeps it, also when giving the slots back failed (that failure is the answer
+    /// then); with the text its load wrote into the sink.
+    pub(super) fn load_library(
         path: &Path,
-        reference: StdioReference,
-        phase: StdioPhase,
-        facts: &mut VendorStdioFacts,
-    ) {
-        let result = std::fs::remove_file(path);
-        let error = result
-            .as_ref()
-            .err()
-            .map(|error| crate::StdioNativeError::Io {
-                code: error.raw_os_error(),
-            });
-        facts.push(native_facts::step(
-            phase,
-            StdioApi::Unlink,
-            reference,
-            None,
-            if result.is_ok() { 0 } else { -1 },
-            error.clone(),
-        ));
-        facts.paths.push(crate::StdioPathFact {
-            reference,
-            path_utf16: path.as_os_str().encode_wide().collect(),
-            removal: match error {
-                Some(error) => crate::StdioPathRemoval::Residual(error),
-                None => crate::StdioPathRemoval::Removed,
-            },
-        });
-    }
-
-    fn resource_close_error(
-        error: DeviceError,
-        resource: DeviceResourceKind,
-        phase: DeviceResourceClosePhase,
-    ) -> DeviceError {
-        error.with_resource_close_cause(
-            resource,
-            phase,
-            "nemu_vendor_stdio",
-            None,
-            None,
-            DeviceResourceQuiescence::Unconfirmed,
-            1,
-        )
-    }
-
-    fn merge_close_failure(failure: &mut Option<DeviceError>, error: DeviceError) {
-        *failure = Some(match failure.take() {
-            Some(primary) => primary.merge_resource_cleanup(error),
-            None => error,
-        });
-    }
-
-    fn merge_close_result(primary: &mut DeviceError, result: DeviceResult<()>) {
-        if let Err(cleanup) = result {
-            *primary = primary.clone().merge_resource_cleanup(cleanup);
+    ) -> DeviceResult<(&'static VendorLibrary, VendorCallText)> {
+        let sink = process_sink()?;
+        let _gate = stdio_gate().enter(VENDOR_STDIO_GATE_WAIT)?;
+        if let Some(library) = loaded_library(path) {
+            return Ok((library, VendorCallText::default()));
         }
-    }
-
-    fn cleanup_acquisition(
-        mut primary: DeviceError,
-        descriptors: &[(i32, &str, StdioReference)],
-        paths: &[(&PathBuf, StdioReference)],
-        facts: &mut VendorStdioFacts,
-    ) -> DeviceError {
-        for (descriptor, name, reference) in descriptors {
-            merge_close_result(
-                &mut primary,
-                close_fd(
-                    *descriptor,
-                    name,
-                    *reference,
-                    StdioPhase::AcquisitionCleanup,
-                    facts,
-                )
-                .map_err(|error| {
-                    resource_close_error(
-                        error,
-                        DeviceResourceKind::FileDescriptor,
-                        DeviceResourceClosePhase::AcquisitionCleanup,
-                    )
-                }),
-            );
-        }
-        for (path, reference) in paths {
-            unlink(path, *reference, StdioPhase::AcquisitionCleanup, facts);
-        }
-        native_facts::probe_residue(facts);
-        primary.with_vendor_stdio_facts(std::sync::Arc::new(facts.clone()))
-    }
-
-    fn open_capture_file(
-        path: &Path,
-        reference: StdioReference,
-        facts: &mut VendorStdioFacts,
-    ) -> DeviceResult<i32> {
-        use windows_sys::Win32::Foundation::{
-            CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
-        };
-        use windows_sys::Win32::Storage::FileSystem::{
-            CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ,
-            FILE_SHARE_WRITE,
-        };
-        let wide = wide_path(path);
-        // Null security attributes create a non-inheritable handle. Preserve
-        // read/write access and sharing, including deletion by this owner.
-        let handle = unsafe {
-            CreateFileW(
-                wide.as_ptr(),
-                GENERIC_READ | GENERIC_WRITE,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                std::ptr::null(),
-                CREATE_ALWAYS,
-                FILE_ATTRIBUTE_NORMAL,
-                std::ptr::null_mut(),
-            )
-        };
-        let error = (handle == INVALID_HANDLE_VALUE).then(native_facts::win32_error);
-        facts.push(native_facts::step(
-            StdioPhase::Acquire,
-            StdioApi::CreateFile,
-            reference,
-            None,
-            handle as i64,
-            error,
-        ));
-        if handle == INVALID_HANDLE_VALUE {
-            return Err(DeviceError::fatal(format!(
-                "failed to create vendor stdio capture file {}",
-                path.display()
-            )));
-        }
-        let fd = unsafe { _open_osfhandle(handle as isize, O_BINARY | O_NOINHERIT) };
-        let error = (fd < 0).then(native_facts::crt_error);
-        let mut observation = native_facts::step(
-            StdioPhase::Acquire,
-            StdioApi::Open,
-            reference,
-            None,
-            i64::from(fd),
-            error,
-        );
-        if fd >= 0 {
-            observation.after = Some(native_facts::owned_fd(fd, reference));
-        }
-        facts.push(observation);
-        if fd < 0 {
-            // CRT did not acquire this newly created handle. It is still ours;
-            // this is not a lookup or close through a retired handle value.
-            let returned = unsafe { CloseHandle(handle) };
-            let error = (returned == 0).then(native_facts::win32_error);
-            facts.push(native_facts::step(
-                StdioPhase::AcquisitionCleanup,
-                StdioApi::CloseHandle,
-                reference,
-                None,
-                i64::from(returned),
-                error,
-            ));
-            let mut failure = DeviceError::fatal(format!(
-                "failed to open vendor stdio capture file {}",
-                path.display()
-            ));
-            if returned == 0 {
-                failure = resource_close_error(
-                    failure,
-                    DeviceResourceKind::FileDescriptor,
-                    DeviceResourceClosePhase::AcquisitionCleanup,
-                );
+        let start = sink.length()?;
+        // SAFETY: the configured vendor library; loading it runs its initialization.
+        let loaded =
+            load::with_sink_in_slots(sink.writer(), || unsafe { libloading::Library::new(path) })?;
+        let library = match (loaded.value, loaded.given_back) {
+            (Ok(library), given_back) => {
+                let library = keep_library(VendorLibrary {
+                    path: path.to_path_buf(),
+                    library,
+                    slots: loaded.record,
+                });
+                given_back?;
+                library
             }
-            // The creation succeeded even when CRT attachment failed.
-            unlink(path, reference, StdioPhase::AcquisitionCleanup, facts);
-            return Err(failure);
-        }
-        Ok(fd)
-    }
-
-    fn read_capture_fd(fd: i32, offset: &mut i32, name: &str) -> DeviceResult<Vec<u8>> {
-        if unsafe { _lseek(fd, *offset, SEEK_SET) } < 0 {
-            return Err(DeviceError::fatal(format!(
-                "failed to rewind vendor {name} capture fd"
-            )));
-        }
-        let mut output = Vec::new();
-        let mut buffer = [0u8; 4096];
-        loop {
-            let read = unsafe { _read(fd, buffer.as_mut_ptr().cast::<c_void>(), 4096) };
-            if read < 0 {
+            (Err(error), Ok(())) => return Err(load_refused(path, &error)),
+            (Err(error), Err(failure)) => {
                 return Err(DeviceError::fatal(format!(
-                    "failed to read vendor {name} capture fd"
+                    "{}; {}",
+                    load_refused(path, &error).message(),
+                    failure.message()
                 )));
             }
-            if read == 0 {
-                *offset += i32::try_from(output.len()).map_err(|_| {
-                    DeviceError::fatal(format!("vendor {name} capture offset exceeded i32"))
-                })?;
-                return Ok(output);
-            }
-            output.extend_from_slice(&buffer[..read as usize]);
+        };
+        let text = sink.call_text(start)?;
+        sink.cut_back_past_bound()?;
+        Ok((library, text))
+    }
+
+    /// `lab vendor-stdio-selftest`: see `vendor_stdio_session_diagnostic`.
+    pub(super) fn selftest() -> DeviceResult<VendorStdioCapture> {
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let path: PathBuf = std::env::temp_dir().join(format!(
+            "actingcommand-vendor-stdio-selftest-{}-{}.log",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let sink = VendorSink::open(&path).map_err(|error| {
+            DeviceError::fatal(format!(
+                "failed to open the vendor stdio selftest's sink {}: {error}",
+                path.display()
+            ))
+        })?;
+        let captured = selftest_text(&sink);
+        // The sink's reading handles close here; its write handle stays open (FW2).
+        drop(sink);
+        let removed = std::fs::remove_file(&path).map_err(|error| {
+            DeviceError::fatal(format!(
+                "failed to delete the vendor stdio selftest's sink {}: {error}",
+                path.display()
+            ))
+        });
+        match (captured, removed) {
+            (Ok(text), Ok(())) => Ok(text.capture),
+            (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+            (Err(error), Err(cleanup)) => Err(DeviceError::fatal(format!(
+                "{}; {}",
+                error.message(),
+                cleanup.message()
+            ))),
         }
     }
 
-    fn capture_path(label: &str) -> PathBuf {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "actingcommand-vendor-stdio-{}-{seq}-{label}.log",
-            std::process::id()
-        ))
+    /// The selftest's lines: written through the slots while they hold `sink`, inside the gate,
+    /// then read back from it.
+    fn selftest_text(sink: &VendorSink) -> DeviceResult<VendorCallText> {
+        let written = {
+            let _gate = stdio_gate().enter(VENDOR_STDIO_GATE_WAIT)?;
+            load::with_sink_in_slots(sink.writer(), super::write_vendor_stdio_diagnostic_noise)?
+        };
+        written.value?;
+        written.given_back?;
+        sink.call_text(0)
     }
 
-    fn wide_path(path: &Path) -> Vec<u16> {
-        path.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    }
-
-    #[cfg(test)]
-    pub(super) fn write_fd_for_test(fd: i32, bytes: &[u8]) -> DeviceResult<()> {
-        #[link(name = "ucrt")]
-        unsafe extern "C" {
-            fn _write(fd: i32, buffer: *const c_void, count: u32) -> i32;
-        }
-        let written = unsafe { _write(fd, bytes.as_ptr().cast::<c_void>(), bytes.len() as u32) };
-        if written < 0 || written as usize != bytes.len() {
-            return Err(DeviceError::fatal("failed to write test vendor fd noise"));
-        }
-        Ok(())
-    }
-
-    pub(super) fn write_win32_handle(std_handle: u32, bytes: &[u8]) -> DeviceResult<()> {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn WriteFile(
-                handle: *mut c_void,
-                buffer: *const c_void,
-                bytes_to_write: u32,
-                bytes_written: *mut u32,
-                overlapped: *mut c_void,
-            ) -> i32;
-        }
-        // SAFETY: std_handle is one of the Win32 standard handle constants supplied by
-        // this module's callers; the returned handle is checked by the following write.
-        let handle = unsafe { GetStdHandle(std_handle) };
+    fn write_handle(handle: *mut c_void, bytes: &[u8]) -> DeviceResult<()> {
         let mut written = 0u32;
-        // SAFETY: bytes points to a valid immutable buffer for bytes.len(), and the
-        // stack-local written pointer remains valid for the duration of WriteFile.
+        // SAFETY: bytes points to a valid immutable buffer for bytes.len(), and the stack-local
+        // written pointer remains valid for the duration of WriteFile.
         let ok = unsafe {
             WriteFile(
                 handle,
@@ -1566,16 +852,36 @@ mod imp {
             )
         };
         if ok == 0 || written as usize != bytes.len() {
-            return Err(DeviceError::fatal(
-                "failed to write test vendor Win32 noise",
-            ));
+            return Err(DeviceError::fatal("failed to write vendor stdio noise"));
         }
         Ok(())
     }
 
+    pub(super) fn write_win32_handle(std_handle: u32, bytes: &[u8]) -> DeviceResult<()> {
+        // SAFETY: std_handle is one of the Win32 standard handle constants supplied by this
+        // module's callers; the returned handle is checked by the following write.
+        write_handle(unsafe { GetStdHandle(std_handle) }, bytes)
+    }
+
+    /// The vendor library's own runtime, for the tests: writes `bytes` through the handle a load
+    /// puts into the slots, the sink's writer.
     #[cfg(test)]
-    pub(super) fn write_win32_handle_for_test(std_handle: u32, bytes: &[u8]) -> DeviceResult<()> {
-        write_win32_handle(std_handle, bytes)
+    pub(super) fn write_as_vendor(sink: &VendorSink, bytes: &[u8]) -> DeviceResult<()> {
+        write_handle(unsafe { _get_osfhandle(sink.writer) } as *mut c_void, bytes)
+    }
+
+    /// The process's standard streams, for the tests: the two Win32 standard slots and the
+    /// handles FD1 and FD2 own.
+    #[cfg(test)]
+    pub(super) fn standard_streams() -> [isize; 4] {
+        unsafe {
+            [
+                GetStdHandle(STD_OUTPUT_HANDLE) as isize,
+                GetStdHandle(STD_ERROR_HANDLE) as isize,
+                _get_osfhandle(1),
+                _get_osfhandle(2),
+            ]
+        }
     }
 }
 
@@ -1583,146 +889,49 @@ mod imp {
 mod tests {
     use super::*;
 
+    /// WD-MT (Workflow #421, INV-1119), FOREIGN-WRITE's shape: the vendor sink's write handle, the
+    /// one a library's load puts into both standard slots, is not inheritable, so no child process
+    /// started while the process runs keeps the sink open.
     #[cfg(windows)]
     #[test]
-    fn captures_crt_stdout_and_stderr_noise() {
-        let mut session = VendorStdioSession::start().expect("start vendor stdio session");
-        imp::write_fd_for_test(1, b"vendor stdout noise\n").expect("write stdout noise");
-        imp::write_fd_for_test(2, b"vendor stderr noise\n").expect("write stderr noise");
-        let value = 7;
-        let capture = session.snapshot().expect("capture vendor stdio");
-
-        assert_eq!(value, 7);
-        assert!(capture.stdout.contains("vendor stdout noise\n"));
-        assert!(capture.stderr.contains("vendor stderr noise\n"));
-
-        // Workflow #269 NEMU-STDIO-FACTS-v1: existing owner operations supply facts.
-        let guard = session.guard.as_mut().expect("active owner");
-        guard.finish().expect("original close path");
-        let facts = guard.facts().clone();
-        assert_eq!(facts.process_id, std::process::id());
+    fn wd_mt_the_vendor_sink_handle_is_not_inheritable() {
+        let sink = imp::process_sink().expect("the process's vendor sink");
         assert!(
-            matches!(facts.process_created_filetime, crate::StdioFact::Known(value) if value > 0)
+            matches!(sink.opened().flags, crate::StdioFact::Known(flags) if flags & 1 == 0),
+            "{:?}",
+            sink.opened().flags
         );
-        assert_eq!(facts.steps.len(), 32);
-        assert_eq!(facts.dropped_count, 0);
-        for reference in [
-            crate::StdioReference::CaptureStdout,
-            crate::StdioReference::CaptureStderr,
-        ] {
-            let opened = facts
-                .steps
-                .iter()
-                .find(|step| step.api == crate::StdioApi::Open && step.target == reference)
-                .and_then(|step| step.after.as_ref())
-                .expect("opened capture FD");
-            assert!(matches!(opened.file_identity, crate::StdioFact::Known(_)));
-            assert!(matches!(opened.flags, crate::StdioFact::Known(flags) if flags & 1 == 0));
-            let redirected = facts
-                .steps
-                .iter()
-                .find(|step| step.api == crate::StdioApi::Dup2 && step.source == Some(reference))
-                .and_then(|step| step.after.as_ref())
-                .expect("actual standard FD duplicate");
-            assert_eq!(opened.file_identity, redirected.file_identity);
-        }
-        let closes = facts
-            .steps
-            .iter()
-            .filter(|step| step.api == crate::StdioApi::Close)
-            .collect::<Vec<_>>();
-        assert_eq!(closes.len(), 6);
-        for close in closes {
-            assert_eq!(close.returned, 0);
-            assert!(close.error.is_none());
-            assert!(
-                close
-                    .before
-                    .as_ref()
-                    .is_some_and(|value| value.fd.is_some())
-            );
-            assert!(close.after.is_none(), "a retired FD is never queried");
-            assert!(
-                close
-                    .related
-                    .as_ref()
-                    .is_some_and(|value| value.fd.is_none())
-            );
-        }
-        guard.finish().expect("cached guard finish");
-        assert_eq!(&facts, guard.facts());
-        let first = session.finish().expect("session finish");
-        assert_eq!(first, session.finish().expect("cached session finish"));
+        assert!(
+            matches!(sink.opened().file_identity, crate::StdioFact::Known(_)),
+            "{:?}",
+            sink.opened().file_identity
+        );
     }
 
-    /// WD-MT (Workflow #421, INV-1119): the session's saved duplicates of the process's stdout
-    /// and stderr are not inheritable, so no child process started while the session lasts
-    /// inherits the process's log.
+    /// `lab vendor-stdio-selftest`: the two lines written through the slots while they held the
+    /// selftest's sink come back from it, both as `stdout`.
     #[cfg(windows)]
     #[test]
-    fn wd_mt_the_saved_standard_duplicates_are_not_inheritable() {
-        let mut session = VendorStdioSession::start().expect("start vendor stdio session");
-        let guard = session.guard.as_mut().expect("active owner");
-        for reference in [
-            crate::StdioReference::SavedStdout,
-            crate::StdioReference::SavedStderr,
-        ] {
-            let saved = guard
-                .facts()
-                .steps
-                .iter()
-                .find(|step| step.api == crate::StdioApi::Dup && step.target == reference)
-                .and_then(|step| step.after.as_ref())
-                .expect("the saved duplicate");
-            assert!(
-                matches!(saved.flags, crate::StdioFact::Known(flags) if flags & 1 == 0),
-                "{reference:?}: {:?}",
-                saved.flags
-            );
-        }
-        session.finish().expect("session finish");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn captures_win32_stdout_and_stderr_noise() {
-        let mut session = VendorStdioSession::start().expect("start vendor stdio session");
-        imp::write_win32_handle_for_test(imp::STD_OUTPUT_HANDLE, b"win32 stdout noise\n")
-            .expect("write stdout noise");
-        imp::write_win32_handle_for_test(imp::STD_ERROR_HANDLE, b"win32 stderr noise\n")
-            .expect("write stderr noise");
-        let value = 7;
-        let capture = session.snapshot().expect("capture vendor Win32 stdio");
-
-        assert_eq!(value, 7);
-        assert!(capture.stdout.contains("win32 stdout noise\n"));
-        assert!(capture.stderr.contains("win32 stderr noise\n"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn session_captures_win32_noise_across_snapshots() {
-        let mut session = VendorStdioSession::start().expect("start vendor stdio session");
-        imp::write_win32_handle_for_test(imp::STD_OUTPUT_HANDLE, b"first stdout\n")
-            .expect("write first stdout noise");
-        let first = session.snapshot().expect("first snapshot");
-        imp::write_win32_handle_for_test(imp::STD_OUTPUT_HANDLE, b"second stdout\n")
-            .expect("write second stdout noise");
-        let second = session.snapshot().expect("second snapshot");
-
-        assert!(first.stdout.contains("first stdout\n"));
-        assert!(!first.stdout.contains("second stdout\n"));
-        assert!(second.stdout.contains("second stdout\n"));
+    fn the_selftest_reads_both_lines_back_from_its_own_sink() {
+        let capture = vendor_stdio_session_diagnostic().expect("the selftest");
+        assert!(
+            capture.stdout.contains("nemu dll init stdout diagnostic\n"),
+            "{capture:?}"
+        );
+        assert!(
+            capture.stdout.contains("nemu dll init stderr diagnostic\n"),
+            "{capture:?}"
+        );
+        assert!(capture.stderr.is_empty(), "{capture:?}");
     }
 
     #[cfg(not(windows))]
     #[test]
     fn non_windows_capture_is_noop() {
-        let mut session = VendorStdioSession::start().expect("start vendor stdio session");
-        let value = 7;
-        let capture = session.snapshot().expect("capture vendor stdio");
+        let mut session = VendorStdioSession::start(None).expect("start vendor stdio session");
+        let text = session.snapshot().expect("capture vendor stdio");
 
-        assert_eq!(value, 7);
-        assert!(capture.is_empty());
+        assert!(text.capture.is_empty());
+        assert_eq!(text.dropped, 0);
     }
 }
