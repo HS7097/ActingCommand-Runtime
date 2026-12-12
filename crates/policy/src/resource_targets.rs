@@ -37,10 +37,11 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome, Record};
 use actingcommand_contract::{
     FactScalar as ContractFactScalar, MAX_DESIGNATED_EFFECT_REPEATS, MAX_RESOURCE_TARGETS,
-    MAX_RESOURCE_TARGETS_DOCUMENT_BYTES, NotTargetableResource, RESOURCE_TARGETS_FACT_KEY,
-    ResourceTargetCondition, ResourceTargetConditionState, ResourceTargetObservation,
-    ResourceTargetPendingReason, ResourceTargetsRejection, ResourceTargetsRejectionReason,
-    RuntimeErrorCode, TargetableResource,
+    MAX_RESOURCE_TARGETS_DOCUMENT_BYTES, NotTargetableResource, PoolCapacitySource,
+    PoolReadingPending, PoolReadingSource, PoolViewCapacity, PoolViewRegeneration, PoolViewRow,
+    RESOURCE_TARGETS_FACT_KEY, ResourceTargetCondition, ResourceTargetConditionState,
+    ResourceTargetObservation, ResourceTargetPendingReason, ResourceTargetsRejection,
+    ResourceTargetsRejectionReason, RuntimeErrorCode, TargetableResource,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
@@ -60,8 +61,9 @@ use crate::{
     CatalogDiagnostic, CatalogDiagnosticCode, CompiledCatalog, ConsumptionFact, DecisionReason,
     EvaluationFacts, EvaluationTime, FactScalar, FactValue, GivenPoolReadings, GivenReadingState,
     InstanceSnapshot, MAX_ID_BYTES, ObservationRef, ObservedFact, PolicyEvaluationError,
-    PolicyEvaluationResult, PoolSpec, PoolValueSnapshot, PoolValueSource, ResourceEffectSpec,
-    SchedulingDocumentKind, ScopeSelector, TaskRuntimeSnapshot, TaskSpec,
+    PolicyEvaluationResult, PoolCapacity, PoolProjection, PoolSpec, PoolValueSnapshot,
+    PoolValueSource, ResourceEffectSpec, SchedulingDocumentKind, ScopeSelector,
+    TaskRuntimeSnapshot, TaskSpec,
 };
 use actingcommand_selection_policy::UnknownReason;
 
@@ -2459,6 +2461,172 @@ pub fn targetable_resources_with_readings(
         });
     }
     Ok((targetable, not_targetable))
+}
+
+/// POOL-VIEW (`runtime-client` 23; `contracts/runtime-interface.md`, "The pools of an
+/// application"): one row for each pool of `catalog` that `instance` uses, in the catalog's order:
+/// each pool named once, as the game root's files write it (a composed copy without `@<alias>`),
+/// and resolved for the instance as a target of that name is ([`target_pool`]); a pool whose scope
+/// does not cover the instance is not one it uses and has no row. Each row is read at `time` from
+/// `facts` and `readings` (the pools read from rows of a list), as the targetable list reads a
+/// pool: the reading as [`observe_target`] gives it (a `ledger_fact` pool's projected by its
+/// regeneration rule up to its capacity, a reading above its capacity as read, any other as
+/// observed; a pool observed through a task's outcome reads none, `not_observable`), but for a pool
+/// that does not regenerate whose capacity fact gives no capacity ([`observe_pool_view`]), with its
+/// source and its fact key; the capacity as the evaluator reads it ([`pool_bound`]: the catalog's
+/// number, or the one its capacity fact gives, else why it gives none); the regeneration rule of a
+/// pool that regenerates; and the valuation's `name` and `unit`, copied. No line is computed and
+/// no name is made: the names a `goal-tables.json` gives are the host's to copy. Pure.
+pub fn pool_view_rows(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    readings: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<Vec<PoolViewRow>> {
+    let projected = project_time_validity(catalog, facts, time)?;
+    let given = project_given_validity(catalog, readings, &facts.instances, time)?;
+    let mut named = BTreeSet::new();
+    let mut rows = Vec::new();
+    for declared in &catalog.catalog().pools.pools {
+        let pool_id = file_pool_id(&declared.id);
+        if !named.insert(pool_id) {
+            continue;
+        }
+        let Some(pool) = target_pool(catalog, pool_id, instance)
+            .filter(|pool| scope_matches_instance(&pool.scope, instance))
+        else {
+            continue;
+        };
+        rows.push(pool_view_row(
+            &projected, &given, instance, pool, pool_id, time,
+        ));
+    }
+    Ok(rows)
+}
+
+/// POOL-VIEW: the row of `pool`, named `pool_id`, read at `time` ([`pool_view_rows`]).
+fn pool_view_row(
+    projected: &EvaluationFacts,
+    given: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+    pool_id: &str,
+    time: EvaluationTime,
+) -> PoolViewRow {
+    let (source, fact_key) = match &pool.observation {
+        ObservationRef::Fact { fact_key } => (PoolReadingSource::Fact, Some(fact_key.clone())),
+        ObservationRef::ListRows { fact_key, .. } => {
+            (PoolReadingSource::ListRows, Some(fact_key.clone()))
+        }
+        ObservationRef::Outcome { .. } => (PoolReadingSource::Outcome, None),
+    };
+    let (current, observed_at_unix_ms, fresh_until_unix_ms, pending) = match fact_key.as_deref() {
+        None => (None, None, None, Some(PoolReadingPending::NotObservable)),
+        Some(fact_key) => match observe_pool_view(projected, given, instance, pool, fact_key, time)
+        {
+            TargetObservation::Known {
+                current,
+                observed_at_unix_ms,
+                fresh_until_unix_ms,
+            } => (
+                Some(current),
+                Some(observed_at_unix_ms),
+                fresh_until_unix_ms,
+                None,
+            ),
+            TargetObservation::Pending { reason } => {
+                (None, None, None, Some(PoolReadingPending::from(reason)))
+            }
+        },
+    };
+    let regenerating = match &pool.projection {
+        PoolProjection::Regenerating(projection) => Some(PoolViewRegeneration {
+            amount: projection.amount,
+            per_ms: projection.per_ms,
+        }),
+        PoolProjection::NonRegenerating { .. } => None,
+    };
+    let valuation = pool.declared_valuation();
+    PoolViewRow {
+        pool: pool_id.to_owned(),
+        source,
+        fact_key,
+        current,
+        observed_at_unix_ms,
+        fresh_until_unix_ms,
+        pending,
+        capacity: pool_view_capacity(pool, projected, time),
+        regenerating,
+        valuation_name: valuation.map(|valuation| valuation.name.clone()),
+        valuation_unit: valuation.map(|valuation| valuation.unit.clone()),
+        names: None,
+    }
+}
+
+/// POOL-VIEW fix round 1 (the coordinator's choice on the review's M1): the reading of `pool` the
+/// view gives, read under `fact_key` at `time`. [`observe_target`]'s, but for one case: a pool that
+/// does not regenerate reads as observed whatever its capacity ([`project_pool_value`] gives such a
+/// reading back as it is), so when its capacity fact gives no capacity ([`pool_bound`]) and
+/// [`observe_target`] leaves it pending, its reading is [`observe_target`]'s of the same pool held
+/// to a capacity every reading is within (the largest constant): the same checks of the reading
+/// (present, confident enough, not expired, an integer), the freshness of the reading alone, and
+/// nothing of the capacity, which the row's own `capacity` says. A pool that regenerates reads as
+/// [`observe_target`] gives it: a `ledger_fact` one cannot be projected without its capacity and
+/// is pending with the capacity fact's word. Nothing [`observe_target`] or what it calls does is
+/// changed.
+fn observe_pool_view(
+    projected: &EvaluationFacts,
+    given: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+    fact_key: &str,
+    time: EvaluationTime,
+) -> TargetObservation {
+    let observed = observe_target(projected, given, instance, pool, fact_key, time);
+    let capacity_unread = matches!(pool.projection, PoolProjection::NonRegenerating { .. })
+        && matches!(observed, TargetObservation::Pending { .. })
+        && pool_bound(pool, projected, time).is_err();
+    if !capacity_unread {
+        return observed;
+    }
+    let unbounded = PoolSpec {
+        capacity: PoolCapacity::Constant(u64::MAX),
+        ..pool.clone()
+    };
+    observe_target(projected, given, instance, &unbounded, fact_key, time)
+}
+
+/// POOL-VIEW: the capacity of `pool` at `time` in `facts`, as the evaluator holds the pool to it
+/// ([`pool_bound`]): a number the catalog writes is itself; one read from a fact names its fact
+/// and gives its number, or why it gives none (`missing`, `low_confidence`, `expired`, or
+/// `invalid_value` for no integer or no positive capacity).
+fn pool_view_capacity(
+    pool: &PoolSpec,
+    facts: &EvaluationFacts,
+    time: EvaluationTime,
+) -> PoolViewCapacity {
+    let fact_key = match &pool.capacity {
+        PoolCapacity::Constant(capacity) => {
+            return PoolViewCapacity {
+                source: PoolCapacitySource::Constant,
+                fact_key: None,
+                value: Some(*capacity),
+                pending: None,
+            };
+        }
+        PoolCapacity::Fact(reference) => reference.fact_key.clone(),
+    };
+    let (value, pending) = match pool_bound(pool, facts, time) {
+        Ok(bound) => (Some(bound.capacity()), None),
+        Err(reason) => (None, Some(PoolReadingPending::from(pending_reason(reason)))),
+    };
+    PoolViewCapacity {
+        source: PoolCapacitySource::Fact,
+        fact_key: Some(fact_key),
+        value,
+        pending,
+    }
 }
 
 /// One instance's stored resource target policy as the evaluator reads it (Workflow #338 R5).

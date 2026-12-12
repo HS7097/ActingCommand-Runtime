@@ -440,6 +440,8 @@ runtime_operation_kinds! {
     // Workflow #392 (`runtime-client` 22): how the frame gate judges a frame of a size on an
     // instance.
     DisplayRuleView,
+    // POOL-VIEW (`runtime-client` 23): one application's pools read now.
+    PoolView,
 }
 
 impl RuntimeOperationKind {
@@ -477,7 +479,10 @@ impl RuntimeOperationKind {
             | Self::GoalPageView
             // Workflow #392: the rule a frame is judged under, a general read that records
             // nothing; on the UI list.
-            | Self::DisplayRuleView => GENERAL_QUERY,
+            | Self::DisplayRuleView
+            // POOL-VIEW: an application's pools read now, a general read that records nothing;
+            // on the UI list.
+            | Self::PoolView => GENERAL_QUERY,
             // General reads that record: looking at frames, instance discovery.
             Self::ObserveReadonly | Self::CaptureSequence | Self::DiscoverInstances => {
                 GENERAL_RECORDED_READ
@@ -563,7 +568,8 @@ impl RuntimeOperationKind {
 /// document that `ResourceTargetView` reads. Workflow #463 V3 (0.12.61): `GoalView` and
 /// `EditGoal` join it, the goal page the console's Goals tab reads and writes. Workflow #455 RR4b-1
 /// (0.12.104): `GoalPageView` joins it, the goal page's records and options in pages. Workflow #392
-/// (0.12.137): `DisplayRuleView` joins it, how the frame gate judges a frame of a size.
+/// (0.12.137): `DisplayRuleView` joins it, how the frame gate judges a frame of a size. POOL-VIEW
+/// (`runtime-client` 23): `PoolView` joins it, an application's pools read now.
 pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
     use RuntimeOperationKind as Kind;
     matches!(
@@ -611,6 +617,9 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             // frame gate judges a frame of a size, a read that records nothing, whose first
             // reader is the console.
             | Kind::DisplayRuleView
+            // POOL-VIEW (`runtime-client` 23): an application's pools read now, a read that
+            // records nothing, whose first reader is the console's resource bar.
+            | Kind::PoolView
             // Writes on the list before they are built.
             | Kind::RunInstanceTask
             | Kind::EditResourceTarget
@@ -736,6 +745,8 @@ impl RuntimeOperationKind {
             Self::ApplyInstanceChange => Some(ReceiptCode::ApplyInstanceChangeCompleted.code()),
             // Workflow #392 (`runtime-client` 22).
             Self::DisplayRuleView => Some(ReceiptCode::DisplayRuleViewCompleted.code()),
+            // POOL-VIEW (`runtime-client` 23).
+            Self::PoolView => Some(ReceiptCode::PoolViewCompleted.code()),
         }
     }
 }
@@ -833,6 +844,7 @@ impl RuntimeOperation {
             Self::GoalPageView { .. } => Kind::GoalPageView,
             Self::ApplyInstanceChange { .. } => Kind::ApplyInstanceChange,
             Self::DisplayRuleView { .. } => Kind::DisplayRuleView,
+            Self::PoolView { .. } => Kind::PoolView,
         }
     }
 
@@ -997,6 +1009,9 @@ mod tests {
             // Workflow #392 (`runtime-client` 22): the rule a frame is judged under, a general read
             // that records nothing.
             K::DisplayRuleView => (General, Some(Read), false),
+            // POOL-VIEW (`runtime-client` 23): an application's pools read now, a general read
+            // that records nothing.
+            K::PoolView => (General, Some(Read), false),
         }
     }
 

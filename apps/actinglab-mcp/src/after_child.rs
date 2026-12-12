@@ -31,7 +31,9 @@
 //!   while the answer still fits, its warnings `answer_exported` first (or the export's
 //!   `material_export_failed`, and no `export`, when the file could not be written) and then the
 //!   line's, and the line's `outcome`. A failure line is never exported. An answer that does not
-//!   fit even so is the job's, as every line over the budget is (LAB-5G3, point 10).
+//!   fit even so is the job's, as every line over the budget is (LAB-5G3, point 10). POOL-VIEW fix
+//!   round 1: nor is a line of `pools` ever exported ([`NEVER_EXPORTED`]): over the budget it is
+//!   refused `output_budget_exceeded`.
 
 use crate::children::Answer;
 use crate::look::{self, LookImage};
@@ -88,6 +90,12 @@ const REGRESSION_PARTS: [&str; 1] = ["counts"];
 /// path and how the screen was taken), whose image is attached beside the line; #517 LOOK-2: and
 /// of a line of `look`.
 const LOOK_PARTS: [&str; 1] = ["look"];
+/// POOL-VIEW fix round 1 (the coordinator's ruling P7): the rows whose line is never written to a
+/// file, `pools`, whose answer holds an account's numbers. This server serves `pools` in its own
+/// process (`lab_ops::core_ops`, which cuts its answer to the budget); should a child ever answer
+/// it, a success line over the budget is answered as it is, which the call then refuses
+/// `output_budget_exceeded` (`calls::call_result`), and nothing is exported.
+const NEVER_EXPORTED: [&str; 1] = ["pools"];
 
 /// What a line written whole to the export keeps inline beside `{req_id, export, overflowed}`.
 #[derive(Debug, Clone, Copy)]
@@ -281,8 +289,8 @@ fn client_action(tool: &str, params: &Map<String, Value>, req_id: Option<&str>) 
 /// exit code `code` and the request id `req_id`, `added` the warnings this server joins after the
 /// line's own (today's `finish` and `keep_frame_parts`). The line with them joined is answered as
 /// it is when it fits `budget`, when it is a failure (`code` not 0: a failure is never exported),
-/// and when `budget` has no export writer. Else the child's line is written whole and answered
-/// [`exported`].
+/// when the row is one whose line is never exported ([`NEVER_EXPORTED`]), and when `budget` has no
+/// export writer. Else the child's line is written whole and answered [`exported`].
 fn overflow_rule(
     row: &str,
     child_line: Map<String, Value>,
@@ -292,7 +300,7 @@ fn overflow_rule(
     budget: &Budget<'_>,
 ) -> Value {
     let whole = Value::Object(joined(child_line.clone(), added));
-    if code != 0 || (budget.fits)(&whole) {
+    if code != 0 || NEVER_EXPORTED.contains(&row) || (budget.fits)(&whole) {
         return whole;
     }
     let Some(export) = budget.export else {

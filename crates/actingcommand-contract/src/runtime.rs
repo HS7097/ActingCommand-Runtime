@@ -93,6 +93,9 @@ pub use instance_change::*;
 // frame of a size on an instance, the answer of `DisplayRuleView`.
 mod display_rule;
 pub use display_rule::*;
+// POOL-VIEW (`runtime-client` 23): one application's pools read now, the answer of `PoolView`.
+mod pool_view;
+pub use pool_view::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -152,7 +155,9 @@ pub use display_rule::*;
 // asks for its effect intents' sampling evidence sends (a page without it is byte for byte that
 // of 21, its answer too), and the request kind `DisplayRuleView` with its result
 // `DisplayRuleViewed` (`display_rule.rs`), which no client of 21 sends; every other request is
-// answered as before, declared [12, 22].
+// answered as before, declared [12, 22]. Revision 23 (POOL-VIEW): the request kind `PoolView` with
+// its result `PoolViewed` (`pool_view.rs`), which no client of 22 sends; every earlier request is
+// answered as before, declared [12, 23].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4741,6 +4746,15 @@ pub enum RuntimeOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rotation: Option<crate::CaptureRotationObservation>,
     },
+    // POOL-VIEW (`runtime-client` 23; `pool_view.rs`): one application's pools read now, a read no
+    // client of revision 22 sends.
+    /// Reads the pools of the application `instance_alias` uses (`PoolView`): for each pool of the
+    /// active catalog that covers it, its reading as it stands now, where it comes from, its
+    /// capacity, its regeneration rule and the names the game root's files give it. A general read
+    /// that records nothing and stores nothing.
+    PoolView {
+        instance_alias: String,
+    },
 }
 
 impl RuntimeOperation {
@@ -4930,7 +4944,9 @@ impl RuntimeOperation {
             // Workflow #463 V3: the alias; the Runtime judges the name and the value
             // (`goal_value_invalid`).
             | Self::GoalView { instance_alias }
-            | Self::EditGoal { instance_alias, .. } => validate_instance_alias(instance_alias),
+            | Self::EditGoal { instance_alias, .. }
+            // POOL-VIEW: the alias alone.
+            | Self::PoolView { instance_alias } => validate_instance_alias(instance_alias),
             // Workflow #455 RR4b-1: the alias, then the part's names, the limit and the cursor's
             // form and part; what only the Runtime knows (a moved source, a name the root does
             // not have) is the host's.
@@ -5279,6 +5295,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::GoalPageView { .. } => "RuntimeOperation::GoalPageView(<redacted>)",
             Self::ApplyInstanceChange { .. } => "RuntimeOperation::ApplyInstanceChange(<redacted>)",
             Self::DisplayRuleView { .. } => "RuntimeOperation::DisplayRuleView(<redacted>)",
+            Self::PoolView { .. } => "RuntimeOperation::PoolView(<redacted>)",
         })
     }
 }
@@ -6267,6 +6284,10 @@ pub enum RuntimeResult {
     /// under comes from, and the kind of the frame's map or the gate's refusal.
     DisplayRuleViewed {
         view: DisplayRuleView,
+    },
+    /// POOL-VIEW (`runtime-client` 23): `PoolView`: the application's pools read now.
+    PoolViewed {
+        view: Box<PoolView>,
     },
 }
 
@@ -7476,3 +7497,8 @@ mod gate_482_t;
 // (`runtime-client` 19).
 #[cfg(test)]
 mod gate_479_person;
+
+// POOL-VIEW: the request `PoolView`, its answer's shape and the cut of its rows (`runtime-client`
+// 23).
+#[cfg(test)]
+mod gate_pool_view;

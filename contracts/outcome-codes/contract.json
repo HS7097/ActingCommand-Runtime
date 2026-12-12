@@ -18391,6 +18391,20 @@
       "common_causes": "The request succeeded.",
       "handling": "Nothing to do; the result carries the answer."
     },
+    "request_pool_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.158",
+      "description": "A completed receipt of a PoolView request (POOL-VIEW, runtime-client 23): one row for each pool of the active catalog the application uses, read when the request is answered from the catalog in force, the fact store and the readings of the pools read from rows of a list: the pool's id as the game root's files write it, where its reading comes from (source fact, list_rows or outcome, and fact_key), the reading at the read (a ledger_fact pool's projected by its regeneration rule, a reading above its capacity as read) with observed_at_unix_ms and fresh_until_unix_ms, or why there is none (pending: missing, expired, low_confidence, invalid_value, or not_observable for a pool observed through an outcome), the capacity (capacity.source constant or fact, capacity.fact_key, capacity.value or capacity.pending), the regeneration rule of a pool that regenerates, and the names the game root's files give it, copied as written (valuation_name, valuation_unit, names). When a capacity read from a fact gives no number, a pool that does not regenerate keeps its reading, fresh as that reading alone, and a ledger_fact pool that regenerates has none, its pending the capacity fact's word, as capacity.pending says. The rows are cut past their byte bound and pools_total counts every row. The request itself records and stores nothing (the projection's fact-store synchronization is that of every policy read); the answer alone carries the numbers. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer."
+    },
     "invalid_contained_task_variable_count": {
       "category": "error",
       "ladder_class": "none",

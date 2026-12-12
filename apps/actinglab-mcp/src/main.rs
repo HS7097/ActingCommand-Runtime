@@ -124,6 +124,10 @@ mod gate_517_look;
 // (`list_a3_the_list_check_is_offered_as_ac_package_list_check`).
 #[cfg(test)]
 mod gate_503_list_a3;
+// Test-only: POOL-VIEW fix round 1 (X6), `pools` is served in this process and its line is never
+// written to a file, even past the budget.
+#[cfg(test)]
+mod gate_pool_view;
 
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};

@@ -46,6 +46,8 @@ mod gate_480_pg2d;
 mod gate_455_rr4b1;
 // Workflow #503 FACT-P (register §1.563): the instance fact read in pages, `runtime-client` 16.
 mod gate_503_factp;
+// POOL-VIEW: an application's pools read now, `runtime-client` 23.
+mod gate_pool_view;
 use crate::client::{
     MAX_OFFICIAL_OCR_ARTIFACT_BYTES, OCR_COMPARISON_ENVELOPE_SCHEMA, OCR_COMPARISON_SCHEMA_V2,
     OCR_OBSERVATION_SCHEMA, canonical_sha256, resolve_official_ocr_projection,

@@ -214,6 +214,8 @@ crate::outcome_codes! {
         ApplyInstanceChangeCompleted => "request_apply_instance_change_completed": success / none,
         // Workflow #392 (`runtime-client` 22): how the frame gate judges a frame of a size.
         DisplayRuleViewCompleted => "request_display_rule_view_completed": success / none,
+        // POOL-VIEW (`runtime-client` 23): an application's pools read now.
+        PoolViewCompleted => "request_pool_view_completed": success / none,
     }
 }
 

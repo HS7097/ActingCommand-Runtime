@@ -51,7 +51,7 @@ use crate::wait::{Waited, wait_at_most};
 use crate::{
     capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
     fact_publish, facts, frames, ladder_drill, material, material_export, observe_export, overview,
-    packs, perf_preset, remedy, report, routine_summary, run_evidence, run_list, run_show,
+    packs, perf_preset, pools, remedy, report, routine_summary, run_evidence, run_list, run_show,
     schedule, scheduling, shutdown, targets, unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
@@ -117,7 +117,8 @@ pub struct Caller<'a> {
     pub connection: Connection<'a>,
     /// Workflow #434 LAB-5G1b: the answer budget. `None` (actinglab): the whole answer, the line
     /// the command line prints. `Some`: handed to the step that shapes the answer of `status`,
-    /// `diagnose`, `events`, `schedule`, `runs`, `run evidence` and `codes` (each cuts it) and of
+    /// `diagnose`, `events`, `schedule`, `runs`, `run evidence`, `codes` and (POOL-VIEW) `pools`
+    /// (each cuts it; `pools` is never exported) and of
     /// `facts`, `config`, `packs`, `remedy` and `summary` (each writes it whole through the
     /// budget's export and answers its header, `answer_exported` the line's one warning,
     /// [`budget::line_members`]). Every other row answers whole whatever the budget.
@@ -966,6 +967,9 @@ fn served(
         "goals get" => goals_get(params, client)?,
         "goals set" => goals_edit(params, client, GoalChange::Set)?,
         "goals clear" => goals_edit(params, client, GoalChange::Clear)?,
+        // POOL-VIEW: one application's pools read now, cut to the caller's budget, never written
+        // to a file.
+        "pools" => pools_view(params, client, budget)?,
         "run start" => run_start(params, client)?,
         "run stop" => run_stop(params, client)?,
         "reset" => {
@@ -1151,6 +1155,24 @@ fn goals_get(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> {
     Ok(cli_line::success(
         members,
         &Outcome::new(ReceiptCode::GoalViewCompleted),
+    ))
+}
+
+/// POOL-VIEW (`runtime-client` 23): `pools <inst>`, `PoolView`: the application's pools as the
+/// Runtime reads them now, beside the read's success code. Within the caller's budget the answer
+/// is cut, its last pools first, and marked `pools_truncated` (`pools::within_budget`); it is never
+/// exported. A refusal is the client's failure.
+fn pools_view(
+    params: Params<'_>,
+    client: &RuntimeClient,
+    budget: Option<&Budget<'_>>,
+) -> Result<Exit, Exit> {
+    let alias = alias_of(client, required_text(params, "instance")?)?;
+    let view = pools::view(client, &alias).map_err(|error| client_failed(&error))?;
+    let answer = pools::within_budget(&view, budget).map_err(|error| output_failed(&error))?;
+    Ok(cli_line::success(
+        cli_line::members(answer, RESULT_MEMBER),
+        &Outcome::new(ReceiptCode::PoolViewCompleted),
     ))
 }
 

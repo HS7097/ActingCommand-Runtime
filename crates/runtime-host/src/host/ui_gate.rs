@@ -227,5 +227,7 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         Kind::ApplyInstanceChange => "apply_instance_change",
         // Workflow #392: the runtime client's name of the request.
         Kind::DisplayRuleView => "runtime_display_rule_view",
+        // POOL-VIEW: the host's own location of the kind.
+        Kind::PoolView => "pool_view",
     }
 }
