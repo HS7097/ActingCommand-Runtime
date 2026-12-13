@@ -418,6 +418,9 @@ mod gate_load3;
 // with no limit refused at admission.
 #[cfg(test)]
 mod gate_load4;
+// MARK-LOUD ML8: the public checks of a task declaration against its control name their rule.
+#[cfg(test)]
+mod gate_mark_loud_ml8;
 // Workflow #392 DA-2a: the display adapter's frame gate.
 mod display_gate;
 // Workflow #392 DA-2a (model 392 v1.2 §13 rows DA2-T1 to T3, T6, T12, T14, T15, the identity
@@ -10373,7 +10376,12 @@ impl TaskProgram {
         bundle: &LoadedBundle,
         detector: &PageDetector,
     ) -> Result<(), ContainedTaskError> {
-        let schema_valid = match self.schema() {
+        // MARK-LOUD ML8 (Workflow #411 A39's form): each public check of the task declaration
+        // against its schema and its control declaration refuses with
+        // `contained_task_program_invalid` naming its rule (`program_problem`), the task
+        // declaration's path and the refused member, in this order; what is refused is as before.
+        let path = bundle.operation_path();
+        let post_admission_ocr_valid = match self.schema() {
             Some(TaskSchema::V0_3 | TaskSchema::V0_4 | TaskSchema::V0_5 | TaskSchema::V0_6) => {
                 self.post_admission_ocr.is_none()
             }
@@ -10389,27 +10397,79 @@ impl TaskProgram {
             Some(TaskSchema::V0_9) => self.post_admission_ocr.as_ref().is_none_or(|value| {
                 serde_json::from_value::<OcrFieldsDeclaration>(value.clone()).is_ok()
             }),
-            None => false,
-        } && (self.schema_at_least(TaskSchema::V0_9)
-            || !matches!(self.entry_page, Some(EntryPageDeclaration::Set(_))));
-        if !schema_valid
-            || self.task_id != control.entry_task_id
-            || self.game != control.game
-            || (!self.server_scope.is_empty()
-                && !self
-                    .server_scope
-                    .iter()
-                    .any(|value| value == &control.server))
-            || self.coordinate_space.width != control.resolution.width
-            || self.coordinate_space.height != control.resolution.height
-            || self.error_pages.iter().any(|value| value.trim().is_empty())
-        {
-            return Err(ContainedTaskError::new(
-                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+            None => {
+                return Err(program_refusal(
+                    ProgramProblem::SchemaVersionUnknown,
+                    path,
+                    "/schema_version",
+                ));
+            }
+        };
+        if !post_admission_ocr_valid {
+            return Err(program_refusal(
+                ProgramProblem::PostAdmissionOcrInvalid,
+                path,
+                "/post_admission_ocr",
             ));
         }
-        self.validate_task_timeout(control)?;
-        self.validate_task_max_steps(control)?;
+        if !self.schema_at_least(TaskSchema::V0_9)
+            && matches!(self.entry_page, Some(EntryPageDeclaration::Set(_)))
+        {
+            return Err(program_refusal(
+                ProgramProblem::EntryPageSetUnsupported,
+                path,
+                "/entry_page",
+            ));
+        }
+        if self.task_id != control.entry_task_id {
+            return Err(program_refusal(
+                ProgramProblem::TaskIdMismatch,
+                path,
+                "/task_id",
+            ));
+        }
+        if self.game != control.game {
+            return Err(program_refusal(ProgramProblem::GameMismatch, path, "/game"));
+        }
+        if !self.server_scope.is_empty()
+            && !self
+                .server_scope
+                .iter()
+                .any(|value| value == &control.server)
+        {
+            return Err(program_refusal(
+                ProgramProblem::ServerOutOfScope,
+                path,
+                "/server_scope",
+            ));
+        }
+        if self.coordinate_space.width != control.resolution.width {
+            return Err(program_refusal(
+                ProgramProblem::CoordinateSpaceMismatch,
+                path,
+                "/coordinate_space/width",
+            ));
+        }
+        if self.coordinate_space.height != control.resolution.height {
+            return Err(program_refusal(
+                ProgramProblem::CoordinateSpaceMismatch,
+                path,
+                "/coordinate_space/height",
+            ));
+        }
+        if let Some(index) = self
+            .error_pages
+            .iter()
+            .position(|value| value.trim().is_empty())
+        {
+            return Err(program_refusal(
+                ProgramProblem::ErrorPageBlank,
+                path,
+                &format!("/error_pages/{index}"),
+            ));
+        }
+        self.validate_task_timeout(control, path)?;
+        self.validate_task_max_steps(control, path)?;
         self.validate_reading_marks()?;
         // Workflow #384 D2-S3: the adjustments follow the marks' declaration rules, each names
         // one of the task's operations, and one read after its operation has a mark of its key.
@@ -10962,7 +11022,14 @@ impl TaskProgram {
             .collect::<Result<Vec<_>, ContainedTaskError>>()
     }
 
-    fn validate_task_timeout(&self, control: &TaskControl) -> Result<(), ContainedTaskError> {
+    /// The task's `timeout_ms` against its control's: none before task schema 0.7, from 0.7 on
+    /// none or the control's own. MARK-LOUD ML8: a refusal names its rule (`timeout_mismatch`),
+    /// the task declaration's `path` and the member `/timeout_ms`.
+    fn validate_task_timeout(
+        &self,
+        control: &TaskControl,
+        path: &str,
+    ) -> Result<(), ContainedTaskError> {
         let valid = match self.schema() {
             Some(TaskSchema::V0_3 | TaskSchema::V0_4 | TaskSchema::V0_5 | TaskSchema::V0_6) => {
                 self.timeout_ms.is_none()
@@ -10970,18 +11037,33 @@ impl TaskProgram {
             Some(TaskSchema::V0_7 | TaskSchema::V0_8 | TaskSchema::V0_9) => self
                 .timeout_ms
                 .is_none_or(|timeout_ms| control.timeout_ms == Some(timeout_ms)),
-            None => false,
+            None => {
+                return Err(program_refusal(
+                    ProgramProblem::SchemaVersionUnknown,
+                    path,
+                    "/schema_version",
+                ));
+            }
         };
         if valid {
             Ok(())
         } else {
-            Err(ContainedTaskError::new(
-                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+            Err(program_refusal(
+                ProgramProblem::TimeoutMismatch,
+                path,
+                "/timeout_ms",
             ))
         }
     }
 
-    fn validate_task_max_steps(&self, control: &TaskControl) -> Result<(), ContainedTaskError> {
+    /// The task's `max_steps` against its control's: none before task schema 0.7, from 0.7 on
+    /// none or one within 1..=1000 that is the control's own. MARK-LOUD ML8: a refusal names its
+    /// rule (`max_steps_mismatch`), the task declaration's `path` and the member `/max_steps`.
+    fn validate_task_max_steps(
+        &self,
+        control: &TaskControl,
+        path: &str,
+    ) -> Result<(), ContainedTaskError> {
         let valid = match self.schema() {
             Some(TaskSchema::V0_3 | TaskSchema::V0_4 | TaskSchema::V0_5 | TaskSchema::V0_6) => {
                 self.max_steps.is_none()
@@ -10991,13 +11073,21 @@ impl TaskProgram {
                     (1..=MAX_STEPS).contains(&max_steps) && control.max_steps == Some(max_steps)
                 })
             }
-            None => false,
+            None => {
+                return Err(program_refusal(
+                    ProgramProblem::SchemaVersionUnknown,
+                    path,
+                    "/schema_version",
+                ));
+            }
         };
         if valid {
             Ok(())
         } else {
-            Err(ContainedTaskError::new(
-                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+            Err(program_refusal(
+                ProgramProblem::MaxStepsMismatch,
+                path,
+                "/max_steps",
             ))
         }
     }
@@ -15366,7 +15456,9 @@ mod post_admission_ocr_tests {
                 control.step_timeout_ms = Some(1);
             }
             control.validate().unwrap();
-            program.validate_task_timeout(&control).unwrap();
+            program
+                .validate_task_timeout(&control, "task.json")
+                .unwrap();
             program.operations[0]
                 .validate(&control, program.defaults, &program.schema_version)
                 .unwrap();
@@ -16848,15 +16940,15 @@ mod post_admission_ocr_tests {
 
         let absent = program("0.7", None).expect("absent timeout program");
         absent
-            .validate_task_timeout(&control(Some(5_000)))
+            .validate_task_timeout(&control(Some(5_000)), "task.json")
             .expect("absence preserves the existing control timeout");
         let bounded = program("0.7", Some(json!(300_000))).expect("bounded timeout program");
         bounded
-            .validate_task_timeout(&control(Some(300_000)))
+            .validate_task_timeout(&control(Some(300_000)), "task.json")
             .expect("matching bounded timeout");
         assert_eq!(
             bounded
-                .validate_task_timeout(&control(Some(299_999)))
+                .validate_task_timeout(&control(Some(299_999)), "task.json")
                 .expect_err("timeout mismatch must fail closed")
                 .code()
                 .as_str(),
@@ -16866,7 +16958,7 @@ mod post_admission_ocr_tests {
         assert_eq!(
             program("0.6", Some(json!(300_000)))
                 .expect("legacy timeout parses for explicit validation")
-                .validate_task_timeout(&control(None))
+                .validate_task_timeout(&control(None), "task.json")
                 .expect_err("legacy schema cannot declare task timeout")
                 .code()
                 .as_str(),
@@ -16934,18 +17026,18 @@ mod post_admission_ocr_tests {
 
         program("0.7", None)
             .expect("absent max steps")
-            .validate_task_max_steps(&control(None))
+            .validate_task_max_steps(&control(None), "task.json")
             .expect("absence preserves default behavior");
         for max_steps in [1_u32, 61, 1_000] {
             program("0.7", Some(json!(max_steps)))
                 .expect("bounded max steps")
-                .validate_task_max_steps(&control(Some(max_steps)))
+                .validate_task_max_steps(&control(Some(max_steps)), "task.json")
                 .expect("matching bounded max steps");
         }
         assert_eq!(
             program("0.7", Some(json!(61)))
                 .expect("mismatch program")
-                .validate_task_max_steps(&control(Some(62)))
+                .validate_task_max_steps(&control(Some(62)), "task.json")
                 .expect_err("max-steps mismatch must fail closed")
                 .code()
                 .as_str(),
@@ -16958,7 +17050,7 @@ mod post_admission_ocr_tests {
             assert_eq!(
                 program("0.7", Some(json!(invalid)))
                     .expect("integer max steps")
-                    .validate_task_max_steps(&control(Some(invalid)))
+                    .validate_task_max_steps(&control(Some(invalid)), "task.json")
                     .expect_err("out-of-range max steps must fail closed")
                     .code()
                     .as_str(),
@@ -16968,7 +17060,7 @@ mod post_admission_ocr_tests {
         assert_eq!(
             program("0.6", Some(json!(61)))
                 .expect("legacy max steps parses for explicit validation")
-                .validate_task_max_steps(&control(Some(61)))
+                .validate_task_max_steps(&control(Some(61)), "task.json")
                 .expect_err("legacy schema cannot declare max steps")
                 .code()
                 .as_str(),
@@ -18324,7 +18416,7 @@ mod retry_wiring_tests {
         bounded.control.max_steps = Some(61);
         bounded
             .program
-            .validate_task_max_steps(&bounded.control)
+            .validate_task_max_steps(&bounded.control, "task.json")
             .expect("exact source/control max-steps binding");
         let mut bounded_runtime = ScriptedRuntime::new("home");
         assert_eq!(

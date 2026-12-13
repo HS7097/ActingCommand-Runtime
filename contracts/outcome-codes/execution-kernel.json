@@ -1020,7 +1020,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's task program breaks a rule. Workflow #411 A39: where the refusal names its rule, program_problem is that rule, path the task declaration's path inside the package and json_pointer the refused member.",
+      "description": "A contained task package's task program breaks a rule. Workflow #411 A39: where the refusal names its rule, program_problem is that rule, path the task declaration's path inside the package and json_pointer the refused member. MARK-LOUD ML8 (since 0.12.161): so do the public checks of the task declaration against its schema and its control declaration (schema_version_unknown, post_admission_ocr_invalid, entry_page_set_unsupported, task_id_mismatch, game_mismatch, server_out_of_scope, coordinate_space_mismatch, error_page_blank, timeout_mismatch, max_steps_mismatch); what is refused is as before.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
