@@ -373,7 +373,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   request kind `DisplayRuleView` with its result, which no client of 21 sends, are added; every
 ///   other request is answered as before, so [12, 22]. POOL-VIEW raises `max` to 23: the request
 ///   kind `PoolView` with its result, which no client of 22 sends; every earlier request is
-///   answered as before, so [12, 23].
+///   answered as before, so [12, 23]. HOLD-WAIT raises `max` to 24: the same word `quiet_or_lift`
+///   asks no run to stop and `PauseScheduling.drain_timeout_ms` is taken up to 3 600 000; no word
+///   or member changes, so [12, 24].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 48]),
@@ -381,7 +383,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 13]),
     ("package", [3, 46]),
-    ("runtime-client", [12, 23]),
+    ("runtime-client", [12, 24]),
     ("runtime-outcomes", [1, 1]),
 ];
 

@@ -550,9 +550,16 @@ does not read the journals of kind `stop` or `start` or with `rollback` (review 
   `not_available`). The hold takes every instance S0 shows unpaused (and one already paused with
   `--hold`, a hold a failed step kept): all are paused at once with reason `--hold` (one pause
   per instance, side by side, so no instance keeps dispatching while another drains), each run
-  in flight left to reach its end within `install.stop.drain_timeout_ms` and then its next
-  checkpoint (the Runtime's own drain; never cut mid-action, never killed); how each drain ended
-  is journalled (`drained: [{alias, finished, cancelled}]`). A pause the Runtime refuses while the
+  in flight left to reach its end (the Runtime's own drain of a tool's hold, `quiet_or_lift`:
+  HOLD-WAIT, [scheduling-pause.md](scheduling-pause.md), "Two modes": no run is asked to stop or
+  cut, nothing is killed; `install.stop.drain_timeout_ms`, `1_000..=3_600_000`, is how long the
+  hold waits at most, the Runtime's `30_000` ms grace after it); how each drain ended is journalled
+  (`drained: [{alias, finished, cancelled}]`, `cancelled` always 0 from a Runtime with
+  HOLD-WAIT). A run still in flight at the end of that time fails the instance's pause
+  (`scheduling_pause_drain_incomplete`, `count` the runs; the Runtime lifts that pause and the run
+  goes on): the step ends `runtime_stop_failed` (`alias`) caused by it, the hold not taken, as for
+  any pause that cannot be taken below; nothing has changed, and the operation can run again once
+  the run has ended, or after a person paused the instance. A pause the Runtime refuses while the
   instance has a queued request or a lease (an operator's `ac_run_pack` waiting) is tried again
   once after the status shows no queued request (a run in flight is left to the pause's own
   drain: re-review S2 N2), read every 500 ms within `install.stop.busy_wait_ms`;
@@ -560,9 +567,10 @@ does not read the journals of kind `stop` or `start` or with `rollback` (review 
   request ids are not readable from the status). `status` must then show the hold on every
   instance it took and, on every other instance, the pause S0 had or none (its owner may lift it
   meanwhile); `runtime_stop_failed` with `count` and `aliases` otherwise. A hold refused here,
-  before anything changed, journals the drains that ran, resumes the instances it paused
-  (`hold.kept: false`), reports the runs those drains cut (`runs_not_continued`, re-review S2 N3)
-  and still ends refused. Tools pauses only with `--hold` and resumes only that reason; another party's pause is
+  before anything changed, journals the drains that ran (re-review S2 N3), resumes the instances
+  it paused (`hold.kept: false`) and still ends refused. A pause refused for any cause, a drain
+  that did not end among them, is sent once more after the status shows no queued request, as
+  above, so such an instance's drain may wait twice before the step ends. Tools pauses only with `--hold` and resumes only that reason; another party's pause is
   kept and allowed only when named by `--known-pause` with exactly its reason; a global pause and
   an unnamed pause refuse (`guard_failed`, which no acknowledgment passes). A Runtime that does
   not answer refuses `runtime_not_running`.
@@ -595,10 +603,10 @@ does not read the journals of kind `stop` or `start` or with `rollback` (review 
   `owner_lock_held`). The upgrade state (`install-control` 2) is not used: no build ships it.
   `stop` answers done (`installation_changed: false`) with `s0`, `held` and `next` (the
   `install start` form: the Runtime is down, so `release-hold`, which needs a running Runtime,
-  is no next step; the hold is released from the start's result), and the caveats
-  `runs_not_continued` (`count` the runs its drains stopped at a checkpoint) and
+  is no next step; the hold is released from the start's result), and the caveat
   `idle_wakes_rederived` (`count` the held instances whose idle action is not `none`: their owed
-  idle wakes were not read and the Runtime derives them again). A failed step keeps the hold's
+  idle wakes were not read and the Runtime derives them again). HOLD-WAIT retired the caveat
+  `runs_not_continued` with its source: no drain of the hold stops a run. A failed step keeps the hold's
   pauses and ends the operation refused; while the Runtime still runs its `next` names
   `release-hold`, and once the Runtime is down or may be going down (a close whose wait passed
   after `request-shutdown`: re-review S2 N1) it names only `install start`, the hold again
@@ -634,10 +642,10 @@ does not read the journals of kind `stop` or `start` or with `rollback` (review 
   never touched), and hands the deferred work back: from the hold's deferred record (this
   operation's, else the newest operation whose hold has that reason) it records per instance
   whether it was resumed, each due task and selected decision with `re_evaluated` (the Runtime's
-  latest plan was evaluated since the release) or `pending_evaluation`, its queued requests, and
-  the runs its drain stopped at a checkpoint (`not_continued`: the Runtime evaluates their tasks
-  again from their start; the caveats `runs_not_continued` and `idle_wakes_rederived` with
-  `count`). The Runtime itself
+  latest plan was evaluated since the release) or `pending_evaluation`, and its queued requests
+  (the caveat `idle_wakes_rederived` with `count`; HOLD-WAIT removed each row's
+  `runs_stopped_at_checkpoint` and `runs` and the caveat `runs_not_continued`, which no drain of
+  the hold has a source for any more). The Runtime itself
   evaluates the deferred dispatches again from its next cycle; the installer sends nothing the
   record names, so no operation already sent is replayed. Result: done (`count` the instances
   resumed) with `release`. `install.hold_after_start` (default `true`) keeps a composite `update
@@ -656,7 +664,7 @@ does not read the journals of kind `stop` or `start` or with `rollback` (review 
   update's own steps (S0's head read at the close), then with `--start` the steps `start`,
   `post_check` and, unless `install.hold_after_start` keeps the hold, `release_hold`. Result:
   the update's done (with `start`, `post_check` and `hold`), its caveats as `note` links
-  (`runs_not_continued` and `idle_wakes_rederived` whether or not the hold was released). A
+  (`idle_wakes_rederived` whether or not the hold was released). A
   composite refused before its first file step resumes what its hold paused, as `stop` does; one
   refused after the close names `install start` in `next`.
 - **The automatic rollback** (decision 74 A; only a composite update with `--start`, only between
@@ -789,9 +797,8 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `indexes` | the open noted no incomplete derived index | no |
 | `one_way` | the one-way watch (S6, a later slice): `not_evaluated` | no |
 
-What S2 does not do yet (#421 deploy design §8 and decision 75 of 10-27, for a later slice): a
-run the drain stopped at a checkpoint is evaluated again from its start, not continued mid-run
-(the caveat `runs_not_continued` says so in every answer that held); the owed idle wakes are not
+What S2 does not do yet (#421 deploy design §8 and decision 75 of 10-27, for a later slice): the
+owed idle wakes are not
 recorded before the stop (the Runtime derives them again after its start, IDLE-2; the caveat
 `idle_wakes_rederived`) nor queued again by the installer; the one-way watch (S6); the
 Runtime-chosen window (S4); the configuration transition in the same command (S7); checks a
@@ -1520,7 +1527,15 @@ the rescue face:
   changed on disk (the pause step refused, the close did not complete, `place`'s instances not idle
   in time) hands its own pauses back at once by the rule above and says so: `hold` `kept: false`
   with the release's `resumed` and `left`; `kept` is false only because nothing of the operation's
-  own stays paused. A hand-back that fails keeps the hold (`kept: true`), its failure a note. After
+  own stays paused. HOLD-WAIT: every pause of the module is a tool's hold
+  ([scheduling-pause.md](scheduling-pause.md), "Two modes"), which stops no run; a run still in
+  flight at the end of the drain (`install.stop.drain_timeout_ms`) and the grace fails that
+  instance's pause, which the Runtime lifts, and the pause step refuses `runtime_stop_failed`
+  (`alias`) caused by `scheduling_pause_drain_incomplete` (`count` the runs): `deploy`,
+  `rollback`, `down`, `place`, `instance add`, `instance device`, `instance remove`, `config
+  replace` and `config restore` end so before anything changed, the run goes on, and the operation
+  runs again once it has ended (or after a person's `pause` of the instance, which the hold then
+  keeps as a known pause). A hand-back that fails keeps the hold (`kept: true`), its failure a note. After
   a change on disk the hold stays as for `actingctl install` (a failed start or post-check,
   `place`'s failed checks), with `kept: true`, `next` naming the ways out below (and `undo` where it
   applies). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
@@ -1638,7 +1653,11 @@ the rescue face:
   before it refuses such a zip at its layout check, naming the first `loading/` member, before
   anything is paused or written), then, while a Runtime runs (without one: "`place` while the
   Runtime is stopped", below), holds
-  the instances bound to the bundle's game (the game comes from the bundle), waits until they are
+  the instances bound to the bundle's game (the game comes from the bundle; HOLD-WAIT: its pauses
+  wait for the runs in flight on those instances to end, within `install.stop.drain_timeout_ms`
+  and the Runtime's grace, and stop none: one still running then ends the placement refused at its
+  pause step, `runtime_stop_failed` caused by `scheduling_pause_drain_incomplete`, with no file
+  placed and the hold handed back), waits until they are
   idle, places each item `.part` → `.old-<ms>` → in place (step `pack_item`), checks the bundle
   again, runs `<root>\tools\actinglab.exe standard-pack check` on the placed game root and checks
   the composition ("The composition after a placement", below), releases and reads the schedule
@@ -3127,8 +3146,9 @@ the fragment registers, names the command.
   (`--plan`), which only the rescue module answers; `install_caveat_noted` takes the existing key
   `names`; the existing `actingctl_usage_invalid` (`unusable`, `--plan`) for `--plan` of another
   kind of operation; no code, location or key is new.
-- **`install_caveat`, INST-2**: `start_stalled`, `stop_terminal_unconfirmed`,
-  `runs_not_continued`.
+- **`install_caveat`, INST-2**: `start_stalled`, `stop_terminal_unconfirmed`; the third,
+  `runs_not_continued` (runs a hold's drain stopped at a checkpoint), was removed from the
+  vocabulary by HOLD-WAIT with its source: a tool's hold stops no run, so no answer carries it.
 - **`install_refusal`**: `not_single_location`, `layout_ab_unsupported`, `not_adopted`,
   `state_invalid`, `operation_unfinished`, `foreign_part`, `writer_lock_failed`,
   `release_check_failed`, `live_build_invalid`, `live_build_modified`, `build_not_kept`,

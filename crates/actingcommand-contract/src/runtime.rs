@@ -189,13 +189,18 @@ pub const MAX_RUNTIME_EVENT_QUERY_EVENTS: u16 = 256;
 pub const MAX_RUNTIME_EVENT_QUERY_RESPONSE_BYTES: usize = 768 * 1024;
 pub const MAX_GOVERNANCE_CLIENT_BYTES: usize = 64;
 pub const MAX_GOVERNANCE_CLIENT_VERSION_BYTES: usize = 32;
-/// Closed bounds of `PauseScheduling.drain_timeout_ms` (Workflow #191 ps1).
+/// Closed bounds of `PauseScheduling.drain_timeout_ms` (Workflow #191 ps1). HOLD-WAIT
+/// (`runtime-client` 24; contracts/component-interfaces.md): the upper bound is the one the
+/// configuration key `install.stop.drain_timeout_ms` allows, so every drain a tool's hold is
+/// configured with is one the Runtime takes.
 pub const MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 1_000;
-pub const MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 600_000;
+pub const MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 3_600_000;
 /// Bound of a scheduling pause reason `pause_reason` (`[a-z0-9_.-]`).
 pub const MAX_SCHEDULING_PAUSE_REASON_BYTES: usize = 64;
-/// How long an instance pause waits, once its drain timeout expired, for the runs it asked to
-/// stop to reach their next checkpoint; past it the pause fails and its gate is lifted.
+/// How long an instance pause's request waits past its drain timeout: a person's pause for the
+/// runs it asked to stop to reach their next checkpoint, a tool's hold (HOLD-WAIT: it asks no run
+/// to stop) for the runs still in flight to end on their own. Past it a tool's hold fails and its
+/// gate is lifted; a person's pause answers and stands.
 pub const SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS: u64 = 30_000;
 /// The bound of a device reconnect's backend opens (the touch handshake, 8 s by default, and the
 /// capture prime): a client waits this long plus its IO timeout for the receipt of an instance
@@ -2294,7 +2299,8 @@ impl SchedulingPauseExpectation {
 }
 
 /// The in-flight contained runs an instance pause drained: `finished` ended on their own,
-/// `cancelled` were asked to stop after the drain timeout (`contained_task_paused`).
+/// `cancelled` were asked to stop after the drain timeout (`contained_task_paused`). HOLD-WAIT: only
+/// a person's pause (`stand`) asks a run to stop, so a tool's hold's `cancelled` is always 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchedulingDrainSummary {
@@ -2419,8 +2425,11 @@ impl crate::outcome::VocabularyToken for InstancePauseStage {
 /// at the end of the caller's time with what is in the way, and the host carries the rest of its
 /// stages on by itself. A tool's hold (the rescue module's, the recording's) is quiet or nothing: as
 /// before 0.12.72, anything still in the way past the grace fails it and lifts it, and a shutdown
-/// lifts it. Absent from a request, the member is `stand`. A global pause has no stages, so the
-/// mode changes nothing for it.
+/// lifts it. HOLD-WAIT (`runtime-client` 24): a tool's hold asks no run to stop; it waits for the
+/// runs in flight to end on their own, and one still in flight at the end of its caller's time fails
+/// it (`scheduling_pause_drain_incomplete`) and lifts it, the run going on. The two words are those
+/// of revision 12. Absent from a request, the member is `stand`. A global pause has no stages, so
+/// the mode changes nothing for it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SchedulingPauseMode {
@@ -2449,8 +2458,8 @@ impl SchedulingPauseMode {
 #[serde(rename_all = "snake_case")]
 pub enum PauseObstacle {
     /// A contained run of the instance is still in flight (a client's, a policy dispatch's or a
-    /// package the host started itself); past the drain it was asked to stop at its next
-    /// checkpoint.
+    /// package the host started itself); past the drain a person's pause asked it to stop at its
+    /// next checkpoint (HOLD-WAIT: a tool's hold asks it nothing and waits for its end).
     ContainedRun,
     /// A policy run the instance's worker still holds, from its hand-off to its settlement.
     PolicyRun,
@@ -4393,8 +4402,10 @@ pub enum RuntimeOperation {
     /// or Cli+Cli request could issue it; since then any client envelope may, the Lab's
     /// included. `Global` closes the dispatch gate for every instance; `Instance` closes it
     /// for one physical instance and then drains that instance's in-flight contained runs:
-    /// they finish on their own within `drain_timeout_ms` (`1_000..=600_000`, validated for
-    /// both scopes, used only by `Instance`) or are asked to stop at their next checkpoint.
+    /// they finish on their own within `drain_timeout_ms` (`1_000..=3_600_000` since HOLD-WAIT,
+    /// `runtime-client` 24, before it `1_000..=600_000`; validated for both scopes, used only by
+    /// `Instance`) or, under a person's pause, are asked to stop at their next checkpoint; a tool's
+    /// hold asks none and fails when one is still in flight at the end of its caller's time.
     /// #480 PG-2c (register §1.472, `runtime-client` 12): `pause_mode` says what an instance pause
     /// does when something is still in the way at the end of its caller's time
     /// ([`SchedulingPauseMode`]); absent, it is `stand`. A Runtime of revision 11 or lower cannot

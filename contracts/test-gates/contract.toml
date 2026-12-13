@@ -1142,3 +1142,12 @@ tests = [
     "actingcommand-runtime-client::lib::tests::gate_pool_view::pool_view_t4_c2_an_older_runtime_is_unsupported_and_another_instances_view_unexpected",
 ]
 incident = ["POOL-VIEW"]
+
+# HOLD-WAIT T5 (runtime-client 24; the coordinator's ruling HW5; contracts/scheduling-pause.md, "Operations and origin gate"; contracts/runtime-config.md, install.stop.drain_timeout_ms): the Runtime takes PauseScheduling.drain_timeout_ms 1000, 600001 and 3600000 in both modes and refuses 999 and 3600001 invalid_scheduling_pause_drain_timeout, the mode's two words written as revision 12 writes them, the player hold's bound still 600000; the configuration key allows exactly the same bounds (each taken as written, one past either refused out_of_range). Adapted: runtime-client's gate_c1::gate_a_pause_waits_its_drain_plus_30_s_grace_plus_io asks the receipt wait at 1000, 600000 and 3600000 ms (drain plus 30 s grace plus IO, no shorter bound of the client's); actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([12, 24])
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::tests::hold_wait_t5_the_runtime_takes_every_drain_the_install_key_allows",
+    "actingcommand-runtime-config::lib::install::tests::hold_wait_t5_the_drain_key_allows_exactly_the_drains_the_runtime_takes",
+]
+incident = ["HOLD-WAIT"]

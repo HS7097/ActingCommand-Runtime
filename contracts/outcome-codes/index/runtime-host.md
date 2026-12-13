@@ -1173,7 +1173,7 @@ hand. The [summary](README.md) says what each column means. 1253 codes.
 | `scheduling_pause_carry_on_spawn_failed` | error | none | 0.12.73 | active | pending | written | The thread that carries the rest of a standing instance pause's stages on after its request answered (#480 PG-2c, contracts/scheduling-pause.md "Two modes")… |
 | `scheduling_pause_drain_count_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause drain count overflow. |
 | `scheduling_pause_drain_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause drain deadline overflow. |
-| `scheduling_pause_drain_incomplete` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause drain incomplete. |
+| `scheduling_pause_drain_incomplete` | error | none | 0.12.0 | active | pending | written | A tool's hold (an instance pause with pause_mode quiet_or_lift: a rescue operation's hold, a recording's hold) failed because runs of the instance were still in… |
 | `scheduling_pause_drain_interrupted` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause drain interrupted. |
 | `scheduling_pause_draining` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause draining. |
 | `scheduling_pause_dropped` | info | none | 0.12.0 | active | settled | written | The start dropped an instance's scheduling pause because the instance (alias) is not registered in the new configuration. |

@@ -26,9 +26,13 @@ expected = { "owner_epoch": "<epoch>", "revision": <u64 >= 1> }
   governance identity card.
 - `pause_reason` is a name (outcome key `pause_reason`, type `name`; Workflow #378 A2a): 1..=64
   bytes of `[a-z0-9_.-]` (`invalid_scheduling_pause_reason`).
-- `drain_timeout_ms` is bounded to `1_000..=600_000`
-  (`invalid_scheduling_pause_drain_timeout`). It is validated for both scopes and used only
-  by an instance pause.
+- `drain_timeout_ms` is bounded to `1_000..=3_600_000`
+  (`invalid_scheduling_pause_drain_timeout`), the bounds of the configuration key
+  `install.stop.drain_timeout_ms` that the rescue module's hold sends (HOLD-WAIT, `runtime-client`
+  24; before it `1_000..=600_000`, so a key above `600_000` made every hold refused). It is
+  validated for both scopes and both modes and used only by an instance pause. A client waits
+  for an instance pause's receipt the drain timeout, the `30_000` ms grace and its IO timeout,
+  with no shorter bound of its own.
 - An instance scope names a registered physical instance (`require_physical_instance_alias`):
   a fixture instance is `fixture_execution_scope_forbidden`, an unknown alias
   `instance_unknown`; this holds for pause and resume alike.
@@ -38,7 +42,13 @@ expected = { "owner_epoch": "<epoch>", "revision": <u64 >= 1> }
   pause; every client of 12 writes it. A word outside the pair fails the frame's decode, and a
   Runtime of revision 11 or lower cannot decode a request that names the member (the operation
   denies unknown members): it ends the connection without a receipt. The global pause has no
-  stages, so the mode changes nothing for it.
+  stages, so the mode changes nothing for it. HOLD-WAIT (`runtime-client` 24) changed what
+  `quiet_or_lift` does (its drain asks no run to stop) and the bound of `drain_timeout_ms`, not a
+  word: the request member and the status member `InstancePauseState.pause_mode` carry the same
+  two words, and every other member of the request, its result and the status is as it was, so a
+  client of revision 12 to 23 reads and writes them as before (the failure's outcome
+  `scheduling_pause_drain_incomplete` gains the value `count`, which a client relays as it relays
+  every received outcome); only a drain above `600_000`, which such a client never sends, is new.
 
 ## The dispatch gate
 
@@ -281,11 +291,26 @@ request set ("Status" below).
     continuation's (the instance is fenced, the request answers the fence's failure); the gate stays closed and the persisted
     row still names the instance, so the next start restores it; there is no stage to carry on, and
     on a Runtime that latched nothing does.
-- **`quiet_or_lift`** (a tool's hold: the rescue module's holds before a deploy, a rollback, a
-  `down`, a placement and an instance's addition, and the recording's hold; set in code, never a
-  parameter): the instance quiet within the caller's time, or nothing, as before 0.12.72, for every
-  obstacle, the Runtime's own included: anything in the way past the grace fails it
-  (`scheduling_pause_release_busy`, `scheduling_pause_drain_incomplete`), the instance's admission
+- **`quiet_or_lift`** (a tool's hold; set in code, never a parameter): every pause the installer
+  of the rescue module sends ([install-cli.md](install-cli.md), "The Lab's rescue module"): the
+  hold's pause step of `stop` (`down`), of the composite update and rollback with `--stop`
+  (`deploy`, `rollback`), of `place` and of the configuration swaps that hold (`config replace`,
+  `config restore`, `instance add` and `instance device` on their restart path, `instance
+  remove`), the global pause of `instance add`'s hold, the pause of the instance `instance add`
+  added, and the pause of an `instance remove`'s target that `op resume` sets again; and the
+  recording's hold (`record start`, [lab-recording.md](lab-recording.md)). Nothing else sends it:
+  the instance quiet within the caller's time,
+  or nothing, as before 0.12.72, for every obstacle, the Runtime's own included. **HOLD-WAIT: a
+  tool's hold asks no run to stop.** Its drain waits for the runs in flight (those in flight at the
+  pause and any that start while it drains, as before) to end on their own; a run still in flight
+  at the end of the caller's time (the drain timeout plus the grace) fails the hold,
+  `scheduling_pause_drain_incomplete` (`count` the runs still in flight), and lifts it: the runs go
+  on and end as if no hold had been asked, nothing of the hold remains, and the tool's operation
+  changes nothing (its caller runs it again once the run has ended, or after a person's pause). Before
+  HOLD-WAIT the drain asked such a run to stop at its next checkpoint (`contained_task_paused`)
+  and failed only when the run had not reached it by the grace; no third mode, no member and no
+  configuration key was added for it. Anything else in the way past the grace fails it too
+  (`scheduling_pause_release_busy`), the instance's admission
   guard still taken by another party at the grace too (`scheduling_pause_release_busy`; fix round
   1: before it, the wait for the guard had no bound), a refusing queued entry at once
   (`lease_transfer_not_safe`), a refused or an unconfirmed close too, any failure of a check, and a
@@ -324,7 +349,9 @@ pause recorded while that Start runs listing `automatic_start`, and
 | Case | `stand` | `quiet_or_lift` |
 |---|---|---|
 | `released` within the caller's time | Completed, no cause | Completed, no cause |
-| something in the way at the end of the caller's time | Completed, `scheduling_pause_standing`; carried on | Failed, its code; lifted |
+| a run still in flight once the drain timeout elapsed | asked to stop at its next checkpoint (`contained_task_paused`) | asked nothing; waited for until the end of the caller's time (HOLD-WAIT) |
+| a run still in flight at the end of the caller's time | Completed, `scheduling_pause_standing`; carried on | Failed, `scheduling_pause_drain_incomplete` (`count`); lifted; the run goes on |
+| something else in the way at the end of the caller's time | Completed, `scheduling_pause_standing`; carried on | Failed, its code; lifted |
 | a refusing queued entry | waited for (as above) | Failed, `lease_transfer_not_safe`; lifted |
 | a shutdown before `released` | Completed, `scheduling_pause_kept_at_shutdown`; kept | Failed, `..._drain_interrupted` or `..._release_interrupted`; lifted |
 | a person's resume meanwhile | Completed, `scheduling_pause_lifted_by_resume` | refused (`scheduling_pause_draining`, `scheduling_pause_releasing`) |
@@ -349,8 +376,13 @@ the pause holds as written for a `quiet_or_lift` pause; for a `stand` pause "Two
 1. **(a) Stop dispatch.** The instance's gate closes at once; `Status` shows its pause with
    `stage: draining`.
 2. **(b) Drain.** The request waits for the instance's in-flight contained runs (those in
-   flight at the pause and any that start while it drains) to end on their own. A run still
-   in flight once `drain_timeout_ms` elapsed is asked to stop at its next checkpoint: it ends
+   flight at the pause and any that start while it drains) to end on their own. Under a
+   person's pause (`stand`) a run still in flight once `drain_timeout_ms` elapsed is asked to
+   stop at its next checkpoint; under a tool's hold (`quiet_or_lift`) it is asked nothing
+   (HOLD-WAIT): the drain only waits, and a run still in flight at the end of the caller's time
+   (`drain_timeout_ms` plus the grace) fails the hold `scheduling_pause_drain_incomplete`
+   (`count` the runs still in flight) and goes on, the hold lifted ("If a stage fails" below). A
+   run a person's pause asked to stop ends
    as a typed failure with the code `contained_task_paused`
    (`ContainedTaskCancellationReason::PausedByOperator`,
    `RuntimeErrorCode::ContainedTaskPaused`): a policy run commits `task.failed` with that
@@ -360,7 +392,8 @@ the pause holds as written for a `quiet_or_lift` pause; for a `stand` pause "Two
    flight the stage becomes `paused` and the request answers
    `SchedulingPaused { scope, revision, drained: { finished, cancelled } }` once (c) is
    done: `finished` runs ended on their own, `cancelled` runs were asked to stop by this pause
-   (a run drained again in (c) is counted too).
+   (a run drained again in (c) is counted too; a tool's hold's `cancelled` is always 0, the
+   member kept).
 3. **(c) Wait until the device is idle** (ps2; Workflow #191 H). A pause is not a disconnect
    (owner ruling 2026-09-29): the instance's device session stays open and the Runtime keeps
    using nothing of it while the gate is closed. Under the instance admission guard the pause
@@ -488,10 +521,13 @@ shutdown exceptions this paragraph and the next name are a tool's hold's ("Two m
 `stand` pause a shutdown before `released` within its caller's time answers
 `scheduling_pause_kept_at_shutdown` (now Completed, information) whatever is in the way, and for a
 `quiet_or_lift` pause it answers `scheduling_pause_drain_interrupted` or
-`scheduling_pause_release_interrupted` and lifts it, whatever is in the way, as before 0.12.72. A drain whose stopped runs have not reached
-their next checkpoint `30_000` ms after the drain timeout
+`scheduling_pause_release_interrupted` and lifts it, whatever is in the way, as before 0.12.72. A
+tool's hold whose drain still has runs in flight `30_000` ms after the drain timeout
 (`SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS`) fails with `scheduling_pause_drain_incomplete`
-(`ContainedTaskBusy`); a Runtime shutdown during the drain fails it with
+(`ContainedTaskBusy`; `count` the runs still in flight, required): since HOLD-WAIT it asked them
+nothing, so this is its one cause, and the runs go on (before it, the drain had asked them to stop
+and this was a run that had not reached its next checkpoint by the grace). A Runtime shutdown
+during the drain fails it with
 `scheduling_pause_drain_interrupted`, during the hand-back with
 `scheduling_pause_release_interrupted` (`RuntimeUnavailable`). The exceptions (#480 PG-1, since
 0.12.72) are judged on the moment of the shutdown (since fix round 2): the hand-back reads again
@@ -757,7 +793,7 @@ try:
 | a person's resume lifted a `stand` pause in `draining` or `paused` without a reconnect | `scheduling_resume_without_reconnect` (info): the resume's receipt's own cause | the resume, after the lift, under the persist gate with it |
 | Workflow #479 F-2 ([device-binding.md](device-binding.md), "An iOS handset"): an instance whose device system has no backend in this build (an iOS handset, bound or not) is resumed, a person's resume or a tool's, its pause in stage `released` (a restored one and a start's hold included) or, fenced, in any stage or none, and no reconnect is attempted (a pause held again with `instance.added` writes none) | `scheduling_resume_without_backend` (info, no member): the resume's receipt's own cause | the resume, after the lift, under the persist gate with it; under the pause request's links, else (no request set the pause, or none holds) the instance's own under fresh system links |
 | a shutdown kept a `stand` pause before `released` | `scheduling_pause_kept_at_shutdown` (info, `pause_stage`): the cause its request answers, or would have answered | the request within its caller's time (as it writes the standing record: under the persist gate, only while the pause still holds), else the continuation (since #480 PG-2e the same way) |
-| a `quiet_or_lift` hold was lifted without its instance having become quiet: its caller's time ended first (its drain past the checkpoint grace, `scheduling_pause_drain_incomplete`; its hand-back past the grace, `scheduling_pause_release_busy`, the admission guard still taken by another party included) or, since fix round 1 (the coordinator's ruling: every lift of a hold without quiet is recorded), a queued entry refused its hand-back (`lease_transfer_not_safe`) or the scheduler refused its close lease (another member's entry ahead, the takeover cooldown, a holder: `lease_busy`, `lease_cooldown`) | `scheduling_pause_lifted_not_quiet` (warning): `pause_reason` the hold's reason, `in_the_way` what was in the way (what its last check read, or what is read outside the guard another party holds, which may be empty; for a refusing entry what that check read, `queued_entry` among it; for a refused close lease `close_refused`), that failure as its cause | the request, after the lift |
+| a `quiet_or_lift` hold was lifted without its instance having become quiet: its caller's time ended first (its drain past the checkpoint grace with runs still in flight, which since HOLD-WAIT it asked nothing and which go on, `scheduling_pause_drain_incomplete`; its hand-back past the grace, `scheduling_pause_release_busy`, the admission guard still taken by another party included) or, since fix round 1 (the coordinator's ruling: every lift of a hold without quiet is recorded), a queued entry refused its hand-back (`lease_transfer_not_safe`) or the scheduler refused its close lease (another member's entry ahead, the takeover cooldown, a holder: `lease_busy`, `lease_cooldown`) | `scheduling_pause_lifted_not_quiet` (warning): `pause_reason` the hold's reason, `in_the_way` what was in the way (what its last check read, or what is read outside the guard another party holds, which may be empty; for a refusing entry what that check read, `queued_entry` among it; for a refused close lease `close_refused`), that failure as its cause | the request, after the lift |
 
 Nothing else of a pause writes one: a pause quiet within its caller's time (its receipt and its stage
 say all); a check that fails and is tried again (the daemon's log says it once per pause and code,

@@ -745,11 +745,10 @@ actingcommand_contract::outcome_vocabulary! {
         CheckConfigWithoutInstallRoot => "check_config_without_install_root",
         // Workflow #421 INST-2 (#421 deploy design §4, §7; decision 75 of 10-27 14:2x): the
         // start looks stalled (no log growth, or reads past the key); a close whose terminal
-        // outcome was not `runtime_stopped` or was not found; runs the hold's drain stopped at a
-        // checkpoint, whose tasks the Runtime evaluates again from their start.
+        // outcome was not `runtime_stopped` or was not found. HOLD-WAIT removed the third, runs
+        // the hold's drain stopped at a checkpoint: a tool's hold stops no run any more.
         StartStalled => "start_stalled",
         StopTerminalUnconfirmed => "stop_terminal_unconfirmed",
-        RunsNotContinued => "runs_not_continued",
         // Workflow #421 INST-2 fix round 1 (review S2 M6; decision 75 of 10-27): the owed idle
         // wakes of the held instances could not be read and are derived again by the Runtime;
         // (decision 75, `actingd-config` revision 18) the configuration names a retired key of

@@ -1140,6 +1140,11 @@ pub(super) struct FakeRuntime {
     /// a person's pause: the instance is paused with the reason and stays paused, and the module's
     /// client takes it as `quiet_hold` does (`scheduling_hold_not_quiet`).
     pub(super) unquiet_pause: RefCell<Vec<String>>,
+    /// HOLD-WAIT: by alias, the runs still in flight on the instance at the end of a tool's hold's
+    /// time (none by default): every pause of that instance fails as the Runtime fails such a hold
+    /// (`scheduling_pause_drain_incomplete`, `count` these runs), the Runtime having lifted it, so
+    /// the instance shows no pause after it; the runs go on, which nothing here models.
+    pub(super) incomplete_pause: RefCell<BTreeMap<String, u32>>,
     /// The Runtime goes away right after it answered readiness (its process died).
     pub(super) dies_after_ready: Cell<bool>,
     /// The `StartReport` read fails (not as an older build's: the connection failed).
@@ -1301,6 +1306,7 @@ impl FakeRuntime {
             batches: RefCell::new(Vec::new()),
             refuse_pause: RefCell::new(Vec::new()),
             unquiet_pause: RefCell::new(Vec::new()),
+            incomplete_pause: RefCell::new(BTreeMap::new()),
             dies_after_ready: Cell::new(false),
             report_fails: Cell::new(false),
             calls: RefCell::new(Vec::new()),
@@ -1545,6 +1551,19 @@ fn refused() -> Outcome {
         .timeout_ms(std::time::Duration::from_millis(60_000))
 }
 
+/// HOLD-WAIT: the Runtime's failure of a tool's hold whose drain still had `in_flight` runs at the
+/// end of its caller's time, as the module's client receives it (the failed receipt's outcome).
+fn drain_incomplete(in_flight: u32) -> Outcome {
+    serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": "scheduling_pause_drain_incomplete",
+        "category": "error",
+        "values": {"count": in_flight},
+    }))
+    .expect("a received outcome")
+    .into_outcome()
+}
+
 /// C3: the Runtime's refusal of a resume whose reconnect did not get the instance's lease within
 /// its wait, as the module's client receives it.
 fn lease_queue_expired() -> Outcome {
@@ -1695,6 +1714,15 @@ impl RuntimeLink for FakeRuntime {
             return Err(PauseFailed::Failed(refused()));
         }
         drop(refuse);
+        // HOLD-WAIT: runs still in flight at the end of the hold's time: the pause fails and the
+        // Runtime lifts it, so nothing is paused.
+        let in_flight = self.incomplete_pause.borrow().get(alias).copied();
+        if let Some(in_flight) = in_flight {
+            self.calls
+                .borrow_mut()
+                .push(format!("pause {alias} {reason} incomplete"));
+            return Err(PauseFailed::Failed(drain_incomplete(in_flight)));
+        }
         // #480 PG-2c fix round 2 (item 2): answered before the instance was quiet; it stands.
         let mut unquiet = self.unquiet_pause.borrow_mut();
         if let Some(index) = unquiet.iter().position(|known| known == alias) {

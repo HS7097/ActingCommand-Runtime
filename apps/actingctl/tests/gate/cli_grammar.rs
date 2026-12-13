@@ -4,7 +4,8 @@
 // G10 (apps 13): a usage error of pause / resume, emulator and selfcheck is reported before any
 // connection (inventory-apps item 13). The grammar: contracts/scheduling-pause.md "CLI" (the scope
 // is global only without --instance; --reason and --drain-timeout-ms are checked against their
-// bounds, 1..=64 bytes of [a-z0-9_.-] and 1000..=600000, before any request is sent);
+// bounds, 1..=64 bytes of [a-z0-9_.-] and 1000..=3600000 since HOLD-WAIT, 1000..=600000 before,
+// before any request is sent);
 // contracts/emulator-control.md (status, start, stop and restart require --instance; discover
 // takes none); REFERENCE.md (`selfcheck <alias>`). Workflow #434 LAB-6S4a (0.12.63):
 // `install-transition` is gone, so each of its forms, the one it took included, is now a usage
@@ -113,7 +114,8 @@ fn gate_a_usage_error_of_these_subcommands_is_reported_before_any_connection() {
         &["pause", "--reason", "Operator"],
         &["pause", "--reason", long_reason.as_str()],
         &["pause", "--drain-timeout-ms", "999"],
-        &["pause", "--drain-timeout-ms", "600001"],
+        // HOLD-WAIT (`runtime-client` 24): the bound is the contract's, 3 600 000 since then.
+        &["pause", "--drain-timeout-ms", "3600001"],
         &["emulator"],
         &["emulator", "reboot", "--instance", ALIAS],
         // The instance subcommands of `emulator` require `--instance`.
@@ -139,6 +141,7 @@ fn gate_a_usage_error_of_these_subcommands_is_reported_before_any_connection() {
             "1000",
         ],
         &["pause", "--drain-timeout-ms", "600000"],
+        &["pause", "--drain-timeout-ms", "3600000"],
         &["resume"],
         &["resume", "--instance", ALIAS],
         &["emulator", "status", "--instance", ALIAS],

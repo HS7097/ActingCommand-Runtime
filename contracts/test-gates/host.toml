@@ -6280,3 +6280,12 @@ tests = [
     "actingcommand-device::lib::vendor_stdio::gate_foreign_write::foreign_write_x1_a_refused_cut_fails_no_call_and_the_next_call_cuts_again",
 ]
 incident = ["FOREIGN-WRITE"]
+
+# HOLD-WAIT (runtime-client 24; the coordinator's ruling HW1 to HW8, its tests T1, T2 and T4; contracts/scheduling-pause.md, "Two modes"), on two instances that capture through the Nemu IPC (every lease end closes the session) and a direct run of the one-tap package held at its package admission: T1, a tool's hold (quiet_or_lift) meets the run, which ends on its own within the hold's time: the run completes as a success (not contained_task_paused) and the hold is taken, released, drained {finished 1, cancelled 0}, no cause; T2, the run outlasts the hold's time: the hold fails at once scheduling_pause_drain_incomplete with count 1 and is lifted (its record and its lift's) while the run is still in flight, asked nothing, and the run then completes as a success. T4 (a person's pause still asks its runs to stop at the drain timeout) stays pinned by instance_workers::a_pause_that_cancels_rung_three_s_package_run_ends_the_climb_at_warning and gate_480_pg2c's L2 stand half. Adapted (checked, the coordinator's check 4): gate_480_pg2c::pg2c_l2_a_tools_hold_meeting_a_host_package_past_its_checkpoint_fails_and_is_lifted also asserts the failure's count 1; the hold now asks the held rung run nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_hold_wait::hold_wait_t1_a_tools_hold_waits_for_a_run_that_ends_in_its_time_and_is_taken",
+    "actingcommand-runtime-host::lib::tests::gate_hold_wait::hold_wait_t2_a_tools_hold_that_a_run_outlasts_fails_and_the_run_goes_on",
+]
+incident = ["HOLD-WAIT"]

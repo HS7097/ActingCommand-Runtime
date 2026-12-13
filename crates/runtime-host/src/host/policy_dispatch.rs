@@ -1390,9 +1390,10 @@ struct PausedInstance<'a> {
 /// instance pause run on.
 #[derive(Clone, Copy)]
 enum StagesBound {
-    /// Its request's time: runs still in flight at `drain` are asked to stop at their next
-    /// checkpoint, and by `grace` the request answers (a `quiet_or_lift` pause fails there and is
-    /// lifted; a `stand` pause answers `scheduling_pause_standing`).
+    /// Its request's time: a `stand` pause asks the runs still in flight at `drain` to stop at
+    /// their next checkpoint (HOLD-WAIT: a `quiet_or_lift` pause asks none and waits), and by
+    /// `grace` the request answers (a `quiet_or_lift` pause fails there and is lifted, its runs
+    /// going on; a `stand` pause answers `scheduling_pause_standing`).
     Caller(SchedulingPauseDeadlines),
     /// A standing pause's stages after its request answered: runs still in flight are asked to
     /// stop at once and are waited for; only a quiet instance, a person's resume or the shutdown
@@ -1401,12 +1402,17 @@ enum StagesBound {
 }
 
 impl StagesBound {
-    /// When a run still in flight is asked to stop at its next checkpoint.
-    fn stop_runs_at(self) -> Instant {
-        match self {
+    /// When a run still in flight is asked to stop at its next checkpoint by a pause of `mode`:
+    /// a `stand` pause at its drain deadline (a continuation at once); HOLD-WAIT: a
+    /// `quiet_or_lift` pause never (`None`), whatever its bound.
+    fn stop_runs_at(self, mode: SchedulingPauseMode) -> Option<Instant> {
+        if mode == SchedulingPauseMode::QuietOrLift {
+            return None;
+        }
+        Some(match self {
             Self::Caller(deadlines) => deadlines.drain,
             Self::Unbounded => Instant::now(),
-        }
+        })
     }
 
     /// The end of the caller's time, if any.
@@ -4181,7 +4187,9 @@ impl HostShared {
     /// board #480: a pause a person asked for closes the gate at once and stands until a person
     /// lifts it): `pause_mode` says what an instance pause does when something is still in the
     /// way. `quiet_or_lift` (a tool's hold) is the all-or-nothing of before 0.12.72 for every
-    /// obstacle: past its grace it fails and is lifted, as at a shutdown. `stand` (a person's) is
+    /// obstacle: past its grace it fails and is lifted, as at a shutdown; HOLD-WAIT: it asks no run
+    /// to stop, so a run still in flight then fails it (`scheduling_pause_drain_incomplete`,
+    /// `count` the runs) and goes on as if no hold had been asked. `stand` (a person's) is
     /// never lifted by the Runtime: at the end of its caller's time it answers Completed with
     /// `scheduling_pause_standing` (its stage and what is in the way) and a thread of the host
     /// carries its stages on (`carry_pause_on`); a shutdown before `released` answers
@@ -4538,7 +4546,7 @@ impl HostShared {
     /// `bound`. The drain (b) and the hand-back (c) as before; a `stand` pause's stages end, short
     /// of a failure, at a shutdown (kept), at the end of its caller's time (standing) or at a
     /// person's resume (lifted), each in the stage it had reached; a `quiet_or_lift` pause's are
-    /// released or fail as before 0.12.72.
+    /// released or fail as before 0.12.72, its drains asking no run to stop (HOLD-WAIT).
     fn run_instance_pause_stages(
         &self,
         paused: PausedInstance<'_>,
@@ -4587,9 +4595,10 @@ impl HostShared {
         }
         if from == InstancePauseStage::Draining {
             // #480 PG-2e: the drain notes what it reads in the pause's way at every poll.
+            // HOLD-WAIT: only a person's pause asks its runs to stop (`stop_runs_at`).
             match self.drain_contained_runs_for_pause(
                 paused.instance_id,
-                bound.stop_runs_at(),
+                bound.stop_runs_at(paused.mode),
                 bound.grace(),
                 watched,
                 Some((paused.alias, paused.revision)),
@@ -4602,7 +4611,7 @@ impl HostShared {
                     });
                 }
                 PauseDrainEnd::Interrupted(_) => return Err(pause_drain_interrupted()),
-                PauseDrainEnd::PastGrace(summary) if stand => {
+                PauseDrainEnd::PastGrace(summary, _) if stand => {
                     let in_the_way = vec![PauseObstacle::ContainedRun];
                     self.note_in_the_way(paused, &in_the_way)?;
                     return Ok(StagesEnd::Standing {
@@ -4613,10 +4622,11 @@ impl HostShared {
                         drained: summary,
                     });
                 }
-                PauseDrainEnd::PastGrace(_) => {
-                    // #480 PG-2d: a tool's hold not quiet in its caller's time.
+                PauseDrainEnd::PastGrace(_, runs_in_flight) => {
+                    // #480 PG-2d: a tool's hold not quiet in its caller's time. HOLD-WAIT: its
+                    // runs were asked nothing and go on; the hold fails with how many there were.
                     self.mark_not_quiet(paused, Some(vec![PauseObstacle::ContainedRun]))?;
-                    return Err(pause_drain_incomplete());
+                    return Err(pause_drain_incomplete(runs_in_flight));
                 }
                 PauseDrainEnd::Lifted(summary) => {
                     return Ok(StagesEnd::Resumed {
@@ -5358,9 +5368,10 @@ impl HostShared {
         if obstacles.run_in_flight {
             let watched = stand.then_some((paused.alias, paused.revision));
             // #480 PG-2e: this check noted what it read, the run among it; the drain notes nothing.
+            // HOLD-WAIT: only a person's pause asks its runs to stop (`stop_runs_at`).
             let again = match self.drain_contained_runs_for_pause(
                 instance_id,
-                bound.stop_runs_at(),
+                bound.stop_runs_at(paused.mode),
                 bound.grace(),
                 watched,
                 None,
@@ -5370,18 +5381,19 @@ impl HostShared {
                     return Ok(HandBackCheck::End(ReleaseEnd::KeptAtShutdown));
                 }
                 PauseDrainEnd::Interrupted(_) => return Err(pause_drain_interrupted()),
-                PauseDrainEnd::PastGrace(_) if stand => {
+                PauseDrainEnd::PastGrace(_, _) if stand => {
                     return Ok(HandBackCheck::End(ReleaseEnd::Standing {
                         in_the_way: self.noted_in_the_way(paused)?,
                         carry_on: true,
                         failure: None,
                     }));
                 }
-                PauseDrainEnd::PastGrace(_) => {
+                PauseDrainEnd::PastGrace(_, runs_in_flight) => {
                     // #480 PG-2d: a tool's hold not quiet in its caller's time; what this check
-                    // noted (the run drained again among it) was in the way.
+                    // noted (the run drained again among it) was in the way. HOLD-WAIT: the run
+                    // was asked nothing and goes on.
                     self.mark_not_quiet(paused, None)?;
-                    return Err(pause_drain_incomplete());
+                    return Err(pause_drain_incomplete(runs_in_flight));
                 }
                 PauseDrainEnd::Lifted(_) => return Ok(HandBackCheck::End(ReleaseEnd::Lifted)),
             };

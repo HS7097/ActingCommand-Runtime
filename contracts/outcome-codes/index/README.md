@@ -40,9 +40,9 @@ here.
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 983 |
+| `common_causes` and `handling` both written | 984 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 3042 |
+| neither written (`TBD` or empty) | 3041 |
 | `settled` | 153 |
 | `pending` | 3876 |
 | all active codes | 4029 |
@@ -76,9 +76,9 @@ here.
 | [runtime-client](runtime-client.md) | 211 | 208 | 5 | 0 |
 | [runtime-config](runtime-config.md) | 11 | 11 | 11 | 0 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1253 | 1171 | 344 | 6 |
+| [runtime-host](runtime-host.md) | 1253 | 1171 | 345 | 6 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4167 | 4029 | 983 | 153 |
+| all | 4167 | 4029 | 984 | 153 |

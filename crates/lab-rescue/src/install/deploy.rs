@@ -30,8 +30,11 @@
 //!
 //! A stop or composite refused before it changed a file releases the hold it took (fix round 1,
 //! review S2 M4) and still ends refused; one that already closed the Runtime names `install
-//! start` in `next`. Every answer reports the runs its drain cut (`runs_not_continued`) and the
-//! idle wakes the Runtime derives again (`idle_wakes_rederived`), never silently (review S2 M6).
+//! start` in `next`. Every answer reports the idle wakes the Runtime derives again
+//! (`idle_wakes_rederived`), never silently (review S2 M6). HOLD-WAIT: the hold's drains stop no
+//! run, so no answer reports runs cut (`runs_not_continued` is gone); a run still in flight at the
+//! end of a drain's time fails the pause step (`runtime_stop_failed` caused by
+//! `scheduling_pause_drain_incomplete`) before anything changed, and the hold is handed back.
 //! Every step is journalled and resumable (`install resume`); nothing is killed, and nothing is
 //! deleted but by the `prune` step that ends an update that succeeded (#503 INST-KEEP).
 //!
@@ -270,7 +273,6 @@ fn pause(
                 "drained": hold::drained_value(&drained),
                 "held": intent.instances,
                 "known": intent.known,
-                "runs_stopped_at_checkpoint": hold::runs_cut(&drained),
             });
             if rescue && let Some(seen) = &seen {
                 evidence[hold::OWN_PAUSES] =
@@ -306,15 +308,13 @@ fn pause(
             Ok(StepEnd::Done(Some(evidence)))
         }
         Err(hold::PauseRefused { refusal, drained }) => {
-            // The runs the drains before the refusal cut are journalled and reported (re-review
-            // S2 N3).
-            let cut = hold::runs_cut(&drained);
+            // How the drains before the refusal ended is journalled (re-review S2 N3). HOLD-WAIT:
+            // they stopped no run, so none is reported as cut.
             let mut evidence = json!({
                 "deferred": deferred,
                 "drained": hold::drained_value(&drained),
                 "held": intent.instances,
                 "known": intent.known,
-                "runs_stopped_at_checkpoint": cut,
             });
             // Workflow #434 LAB-3 fix 1: the pauses this step set before it was refused are the
             // rescue module's own, which it hands back at once. Workflow #421 INST-5b: so is a
@@ -332,9 +332,6 @@ fn pause(
                         .value();
             }
             operation.progress(n, evidence)?;
-            if cut > 0 {
-                notes.push(super::caveat(command, InstallCaveat::RunsNotContinued).count(cut));
-            }
             if rescue {
                 return Ok(StepEnd::Ends(
                     refusal,
@@ -1102,12 +1099,10 @@ fn reverse_files(
     )))
 }
 
-/// The deferred work a hold of `reason` recorded and how its drains ended: the pause step of
-/// this operation, else of the newest journalled operation whose hold has that reason.
-fn deferred_for(
-    operation: &Operation<'_>,
-    reason: &SchedulingPauseReason,
-) -> (Option<Value>, BTreeMap<String, super::runtime::Drained>) {
+/// The deferred work a hold of `reason` recorded: the pause step of this operation, else of the
+/// newest journalled operation whose hold has that reason (HOLD-WAIT: how its drains ended is no
+/// longer read here, since no drain of a hold stops a run). `None` when none recorded it.
+fn deferred_for(operation: &Operation<'_>, reason: &SchedulingPauseReason) -> Option<Value> {
     let of = |journal: &journal::Journal| {
         journal
             .steps
@@ -1117,13 +1112,10 @@ fn deferred_for(
                     && PauseIntent::of(&step.intent).is_some_and(|intent| &intent.reason == reason)
             })
             .map(|step| {
-                (
-                    step.evidence
-                        .as_ref()
-                        .and_then(|evidence| evidence.get("deferred"))
-                        .cloned(),
-                    hold::drained_of(step.evidence.as_ref()),
-                )
+                step.evidence
+                    .as_ref()
+                    .and_then(|evidence| evidence.get("deferred"))
+                    .cloned()
             })
     };
     if let Some(found) = of(operation.journal()) {
@@ -1142,7 +1134,7 @@ fn deferred_for(
             return found;
         }
     }
-    (None, BTreeMap::new())
+    None
 }
 
 /// Workflow #434 LAB-3 fix 1 and 2 (contracts/lab-two-entries.md §5: the rescue module hands back
@@ -1391,11 +1383,10 @@ fn release_hold(
         }
     };
     let released_at = host.now_unix_ms();
-    let (deferred, drained) = deferred_for(operation, &reason);
+    let deferred = deferred_for(operation, &reason);
     let plan_after = runtime.plan(&loaded.state_root);
     let handed_back = hold::hand_back(
         deferred.as_ref(),
-        &drained,
         &released.resumed,
         plan_after.as_ref(),
         released_at,
@@ -1420,11 +1411,12 @@ fn has(notes: &[Outcome], caveat: InstallCaveat) -> bool {
         .any(|note| note.value("install_caveat").and_then(Value::as_str) == Some(caveat.as_str()))
 }
 
-/// The caveats of a hold that an answer must carry (review S2 M6, decision 75's two gaps): the
-/// runs its drains stopped at a checkpoint (`runs_not_continued`), and the held instances whose
-/// owed idle wakes could not be read and are derived again by the Runtime
+/// The caveat of a hold that an answer must carry (review S2 M6, decision 75's gap): the held
+/// instances whose owed idle wakes could not be read and are derived again by the Runtime
 /// (`idle_wakes_rederived`). Those of this operation's own pause step, else (a release of the
-/// hold) of the newest pause step with the released reason. Each is added once.
+/// hold) of the newest pause step with the released reason. Added once. HOLD-WAIT: the other gap,
+/// runs a drain stopped at a checkpoint (`runs_not_continued`), has no source any more: a tool's
+/// hold stops no run.
 fn hold_caveats(operation: &Operation<'_>, config: &Value, notes: &mut Vec<Outcome>) {
     let journal = operation.journal();
     let command = journal.kind.location();
@@ -1438,17 +1430,16 @@ fn hold_caveats(operation: &Operation<'_>, config: &Value, notes: &mut Vec<Outco
                     .as_ref()
                     .and_then(|evidence| evidence.get("deferred"))
                     .cloned(),
-                hold::drained_of(step.evidence.as_ref()),
                 PauseIntent::of(&step.intent).map(|intent| intent.instances),
             )
         });
-    let (deferred, drained, held) = match own {
+    let (deferred, held) = match own {
         Some(found) => found,
         None if journal.kind == OperationKind::ReleaseHold => {
             let Some(reason) = hold_of(journal) else {
                 return;
             };
-            let (deferred, drained) = deferred_for(operation, &reason);
+            let deferred = deferred_for(operation, &reason);
             let held = deferred
                 .as_ref()
                 .and_then(|deferred| deferred.get("instances"))
@@ -1458,14 +1449,10 @@ fn hold_caveats(operation: &Operation<'_>, config: &Value, notes: &mut Vec<Outco
                         .filter_map(|row| Some(row.get("alias")?.as_str()?.to_owned()))
                         .collect()
                 });
-            (deferred, drained, held)
+            (deferred, held)
         }
         None => return,
     };
-    let cut = hold::runs_cut(&drained);
-    if cut > 0 && !has(notes.as_slice(), InstallCaveat::RunsNotContinued) {
-        notes.push(super::caveat(command, InstallCaveat::RunsNotContinued).count(cut));
-    }
     let waking = hold::idle_waking(config, &held.unwrap_or_default());
     if waking > 0
         && hold::idle_wakes_unread(deferred.as_ref())

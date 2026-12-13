@@ -719,6 +719,98 @@ fn pu_a_refusal_before_any_write_still_hands_the_hold_back() {
     }
 }
 
+// HOLD-WAIT T3 (the coordinator's ruling HW1, HW4, HW5; contracts/install-cli.md, "No residue after
+// a refusal"): the root's `install.stop.drain_timeout_ms` is the key's upper bound, 3 600 000, and
+// the placement's pause step asks the Runtime for that drain as configured (its intent carries it:
+// no shorter bound of the module's own). A run on B outlasts the hold's time, so the Runtime fails
+// every pause of B `scheduling_pause_drain_incomplete` (`count` 1, the run still in flight) and
+// lifts it, asking the run nothing; the step sends B's pause once more once the status shows
+// nothing queued, as for every refused pause. The placement ends refused `runtime_stop_failed`
+// (`alias` B) caused by that failure: A's pause is handed back at once (`kept: false`), no pause is
+// left, no file of the game root is touched, nothing is unfinished, and the pause step's evidence
+// names no run stopped at a checkpoint.
+#[test]
+fn hold_wait_t3_a_placement_whose_hold_meets_a_long_run_changes_nothing_and_says_why() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = live_root(temp.path(), "long-run", &BuildSpec::new(C1));
+    let game_root = temp.path().join("long-run-packs").join(GAME);
+    fs::create_dir_all(&game_root).expect("the game root");
+    let config_path = root.join("actingd.config.json");
+    let mut config: Value =
+        serde_json::from_slice(&fs::read(&config_path).expect("the configuration")).expect("JSON");
+    config["standard_packs"] = json!({"root": temp.path().join("long-run-packs")});
+    config["install"] = json!({"stop": {
+        "drain_timeout_ms": actingcommand_contract::MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS
+    }});
+    write_json(&config_path, &config);
+    let adopted = run(&host, &["adopt", "--root", word(&root)]);
+    assert_eq!(code(&adopted), "install_command_done", "{adopted:?}");
+    host.installer_package.set(Some(INSTALLER_PACKAGE));
+    let unchanged = tree(&game_root);
+    boot(&host, &["neutral.a", "neutral.b"]);
+    host.runtime
+        .incomplete_pause
+        .borrow_mut()
+        .insert("neutral.b".to_owned(), 1);
+    let zip = temp.path().join("neutral-long-run.zip");
+    write_bundle(&zip);
+
+    let before = journals(&root);
+    let (refused, exit) = place(&host, &root, &zip);
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(top_code(&refused), "install_command_refused", "{refused}");
+    assert_eq!(
+        top_value(&refused, "install_refusal"),
+        "runtime_stop_failed",
+        "{refused}"
+    );
+    assert_eq!(top_value(&refused, "alias"), "neutral.b", "{refused}");
+    assert!(
+        carries(
+            &refused,
+            "scheduling_pause_drain_incomplete",
+            "count",
+            &json!(1)
+        ),
+        "{refused}"
+    );
+    assert_eq!(refused["hold"]["kept"], json!(false), "{refused}");
+    assert_eq!(refused["hold"]["release"]["resumed"], json!(["neutral.a"]));
+    let asked = calls_of(&host, "pause neutral.b ");
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(
+        asked.iter().all(|call| call.ends_with(" incomplete")),
+        "{asked:?}"
+    );
+    assert_eq!(calls_of(&host, "resume "), ["resume neutral.a"]);
+    assert_eq!(host.runtime.pause_of("neutral.a"), None);
+    assert_eq!(host.runtime.pause_of("neutral.b"), None);
+    assert_eq!(tree(&game_root), unchanged, "nothing was placed");
+
+    let (_, journal) = new_journal(&root, &before);
+    assert_eq!(current(&root), None, "nothing is unfinished");
+    assert!(!journal["finished_at_unix_ms"].is_null(), "{journal}");
+    assert_eq!(journal["result"]["code"], "install_command_refused");
+    let pause = step_of(&journal, "pause");
+    assert_eq!(
+        pause["intent"]["drain_timeout_ms"],
+        json!(actingcommand_contract::MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS),
+        "{journal}"
+    );
+    assert!(
+        pause["evidence"]
+            .get("runs_stopped_at_checkpoint")
+            .is_none(),
+        "{journal}"
+    );
+    for step in journal["steps"].as_array().expect("the steps") {
+        if step["kind"] == "pack_item" {
+            assert_eq!(step["state"], "planned", "{journal}");
+        }
+    }
+}
+
 // S1, the shape of 12-08: A bound to the game shares its device with an instance of another game,
 // whose run holds the device for `DEVICE_HELD_MS` from the release's first resume, within the hot
 // idle wait. A's own status shows nothing (no lease, nothing queued), so the release asks A every

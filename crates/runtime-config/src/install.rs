@@ -640,4 +640,39 @@ mod tests {
             assert_eq!(failure.problem(), Some(problem), "{file}");
         }
     }
+
+    // HOLD-WAIT T5 (`contracts/runtime-config.md`, the key `install.stop.drain_timeout_ms`): the
+    // key allows exactly the drains the Runtime takes (`PauseScheduling.drain_timeout_ms`, the
+    // contract's bounds): each bound is taken as written, and one millisecond past either is
+    // refused here, so no configuration that passes the check makes every hold refused.
+    #[test]
+    fn hold_wait_t5_the_drain_key_allows_exactly_the_drains_the_runtime_takes() {
+        use actingcommand_contract::{
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+        };
+        let drain = |ms: u64| settings(&json!({"install": {"stop": {"drain_timeout_ms": ms}}}));
+        for taken in [
+            MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+        ] {
+            assert_eq!(
+                drain(taken)
+                    .expect("a drain the Runtime takes")
+                    .stop_drain_timeout_ms,
+                taken
+            );
+        }
+        for refused in [
+            MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS - 1,
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS + 1,
+        ] {
+            let failure = drain(refused).expect_err("a drain the Runtime refuses");
+            assert_eq!(failure.config_key(), STOP_DRAIN_TIMEOUT_MS, "{refused}");
+            assert_eq!(
+                failure.problem(),
+                Some(ConfigValueProblem::OutOfRange),
+                "{refused}"
+            );
+        }
+    }
 }

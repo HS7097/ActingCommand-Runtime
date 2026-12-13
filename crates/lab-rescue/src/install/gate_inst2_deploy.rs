@@ -40,14 +40,18 @@
 // - F-7 (M3, M4): the hold pauses every instance at once, waits for a queued request to clear
 //   and pauses again; a hold that cannot be taken is released and the stop ends refused;
 // - F-8 (M6, decision 75's retirement): the composite's own answer carries
-//   `runs_not_continued`, `idle_wakes_rederived` and `config_key_retired`.
+//   `idle_wakes_rederived` and `config_key_retired` (HOLD-WAIT: no longer `runs_not_continued`,
+//   which no drain of a tool's hold has a source for; the test renamed for it).
 // Fix round 2 (re-review S2, `rd-1027\inst-deploy\review-s2-fix1.md`; work order items 1-4) adds:
 // - N4: a rollback resumed past its gate reverses nothing while an actingd runs under the root,
 //   and goes on once it is gone;
 // - N1: a close whose wait passes after `request-shutdown` names `install start` in `next`;
 // - N2: a pause refused for a queued request is tried again once the queue is empty, though a
 //   run holds the lease;
-// - N3: a refused hold reports the runs the drains of the instances that paused cut.
+// - N3: a refused hold journals how the drains of the instances that paused ended (HOLD-WAIT: it
+//   reports no runs cut, the drains stopping none; the test renamed for it).
+// HOLD-WAIT (the coordinator's ruling HW1, HW4, T3) adds `hold_wait_t3_*`: a composite whose hold
+// meets a run that outlasts its time ends refused at its pause step with nothing changed.
 // Register §1.242 (INST-UNDO-EDGE, 0.12.36) adds `inst_undo_edge_*`: `install undo` of a composite
 // whose start spawned meets the interface edges and the gate a rollback to the previous build
 // would, and a composite's success names `next.undo` only when the edges would pass.
@@ -1578,11 +1582,14 @@ fn inst2_f_7_the_hold_pauses_together_waits_for_a_queued_request_and_releases_wh
 }
 
 // F-8 (review S2 M6; decision 75's retirement): the composite's own answer, with the default
-// `install.hold_after_start` (held), says the runs its drain cut are not continued and the idle
-// wakes are derived again, and that the configuration names the retired
-// `install.guard.blocked_windows`, which has no effect.
+// `install.hold_after_start` (held), says the idle wakes are derived again, and that the
+// configuration names the retired `install.guard.blocked_windows`, which has no effect. HOLD-WAIT
+// (the coordinator's ruling HW6): before it the answer also said the runs the drain cut were not
+// continued (`runs_not_continued`, the fake's drain answering two runs cancelled); a tool's hold
+// now stops no run, so the drain answers its runs as finished on their own (`cancelled` 0, as a
+// Runtime with HOLD-WAIT answers it) and no answer carries that caveat. Renamed for it.
 #[test]
-fn inst2_f_8_the_composite_reports_cut_runs_rederived_idle_wakes_and_a_retired_key() {
+fn inst2_f_8_the_composite_reports_rederived_idle_wakes_and_a_retired_key() {
     let temp = TempDir::new().expect("tempdir");
     let host = FakeHost::new(&temp.path().join("work"));
     let root = prepared(
@@ -1597,15 +1604,15 @@ fn inst2_f_8_the_composite_reports_cut_runs_rederived_idle_wakes_and_a_retired_k
     host.runtime.drains.borrow_mut().insert(
         "node.a".to_owned(),
         Drained {
-            finished: 0,
-            cancelled: 2,
+            finished: 2,
+            cancelled: 0,
         },
     );
 
     let answer = composite(&host, &root, "deploy-f8", &[]);
     assert_done(&answer, "install_update_apply");
     let noted = caveats(&answer);
-    assert_eq!(noted["runs_not_continued"]["count"], 2, "{noted:?}");
+    assert!(!noted.contains_key("runs_not_continued"), "{noted:?}");
     assert_eq!(noted["idle_wakes_rederived"]["count"], 1, "{noted:?}");
     assert_eq!(
         noted["config_key_retired"]["config_key"], "install.guard.blocked_windows",
@@ -1809,10 +1816,13 @@ fn inst2_n2_a_refused_pause_is_tried_again_once_the_queue_is_empty() {
 }
 
 // N3 (re-review S2; work order item 4): a hold refused after other instances paused and their
-// drains cut runs is released and ends refused, and its answer reports those runs
-// (`runs_not_continued`); the pause step journals how the drains ended.
+// drains ended is released and ends refused; the pause step journals how the drains ended.
+// HOLD-WAIT (the coordinator's ruling HW6): before it the drains cut runs (the fake answering two
+// cancelled) and the answer reported them (`runs_not_continued`), the evidence counted them
+// (`runs_stopped_at_checkpoint`); a tool's hold now stops no run, so the drain answers its runs as
+// finished (`cancelled` 0) and neither the caveat nor that member is written. Renamed for it.
 #[test]
-fn inst2_n3_a_refused_hold_reports_the_runs_its_drains_cut() {
+fn inst2_n3_a_refused_hold_journals_how_its_drains_ended() {
     let temp = TempDir::new().expect("tempdir");
     let host = FakeHost::new(&temp.path().join("work"));
     let root = prepared(
@@ -1825,8 +1835,8 @@ fn inst2_n3_a_refused_hold_reports_the_runs_its_drains_cut() {
     host.runtime.drains.borrow_mut().insert(
         "node.a".to_owned(),
         Drained {
-            finished: 0,
-            cancelled: 2,
+            finished: 2,
+            cancelled: 0,
         },
     );
     let until = host.now_unix_ms() + 600_000;
@@ -1845,12 +1855,77 @@ fn inst2_n3_a_refused_hold_reports_the_runs_its_drains_cut() {
     assert_eq!(host.runtime.pause_of("node.a"), None, "the hold released");
     assert!(host.runtime.running.get(), "nothing closed");
     let noted = caveats(&refused);
-    assert_eq!(noted["runs_not_continued"]["count"], 2, "{noted:?}");
+    assert!(!noted.contains_key("runs_not_continued"), "{noted:?}");
+    let journal = journal_of(&root, &operation_id(&refused));
+    assert_eq!(journal["steps"][0]["kind"], "pause");
+    let evidence = &journal["steps"][0]["evidence"];
+    assert_eq!(
+        evidence["drained"],
+        json!([{"alias": "node.a", "finished": 2, "cancelled": 0}])
+    );
+    assert!(
+        evidence.get("runs_stopped_at_checkpoint").is_none(),
+        "{evidence}"
+    );
+}
+
+// HOLD-WAIT T3 (the coordinator's ruling HW1, HW4; contracts/install-cli.md, "Formal stop, start
+// and the hold"): the composite update with `--stop` (the one the rescue module's `deploy` runs)
+// holds node.a and node.b; a run on node.b outlasts the hold's time, so the Runtime fails each pause
+// of node.b `scheduling_pause_drain_incomplete` (`count` 2, the runs still in flight) and lifts
+// it, asking the runs nothing. The pause step sends node.b's pause once more once the status shows
+// nothing queued, as for every refused pause, and ends refused `runtime_stop_failed` (`alias`
+// node.b) caused by that failure; node.a's pause is handed back, no pause is left, nothing is
+// closed, and no file of the live build has changed.
+#[test]
+fn hold_wait_t3_a_composite_whose_hold_meets_a_long_run_changes_nothing_and_says_why() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = prepared(temp.path(), "long-run", &host, json!({}));
+    host.runtime.boot(&["node.a", "node.b"]);
+    host.runtime
+        .incomplete_pause
+        .borrow_mut()
+        .insert("node.b".to_owned(), 2);
+
+    let refused = composite(&host, &root, "deploy-hw", &[]);
+    assert_refused(&refused, "install_update_apply", "runtime_stop_failed");
+    assert_eq!(text(&refused, "alias"), Some("node.b"), "{refused:?}");
+    let in_flight = refused
+        .outcome
+        .causes()
+        .iter()
+        .map(|link| link.outcome())
+        .find(|cause| cause.code().as_str() == "scheduling_pause_drain_incomplete")
+        .unwrap_or_else(|| panic!("the Runtime's failure as the cause: {refused:?}"))
+        .value("count")
+        .cloned();
+    assert_eq!(in_flight, Some(json!(2)), "{refused:?}");
+    assert_eq!(refused.members["hold"]["kept"], false, "{refused:?}");
+    assert_eq!(
+        calls(&host),
+        [
+            "pause node.a deploy-hw",
+            "pause node.b deploy-hw incomplete",
+            "pause node.b deploy-hw incomplete",
+            "resume node.a",
+        ]
+    );
+    assert_eq!(
+        host.runtime.pause_of("node.a"),
+        None,
+        "the hold handed back"
+    );
+    assert_eq!(host.runtime.pause_of("node.b"), None, "no pause left");
+    assert!(host.runtime.running.get(), "nothing closed");
+    assert!(holds_build(&root, &BuildSpec::new(C1)), "no file changed");
+    assert_eq!(state_of(&root)["live"]["commit"], C1);
+    assert!(!caveats(&refused).contains_key("runs_not_continued"));
     let journal = journal_of(&root, &operation_id(&refused));
     assert_eq!(journal["steps"][0]["kind"], "pause");
     assert_eq!(
         journal["steps"][0]["evidence"]["drained"],
-        json!([{"alias": "node.a", "finished": 0, "cancelled": 2}])
+        json!([{"alias": "node.a", "finished": 0, "cancelled": 0}])
     );
 }
 

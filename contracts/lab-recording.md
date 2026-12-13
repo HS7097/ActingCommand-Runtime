@@ -3370,12 +3370,18 @@ Runtime is asked to pause):
   (its session header's `started_at_unix_ms`, which every `--record` answer names as
   `record_started_at_unix_ms`), as the Lab's rescue module names its holds `lab-<word>-<ms>`. The
   pause waits by its own rules ([scheduling-pause.md](scheduling-pause.md), "Instance pause: three
-  stages"): a scheduled run in flight is drained, or stopped at its next checkpoint once the drain
-  elapsed (`contained_task_paused`, its task evaluated again), and an active lease is waited for.
-  **So `record start` waits until the instance's running task has ended:** the client waits for the
-  pause's receipt up to the drain (300000 ms), the pause's checkpoint grace
-  (`SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS`, 30000 ms) and its IO timeout (5000 ms), 335 s in all. A
-  caller with a shorter time limit (a tool call, a shell's command timeout) must give it that time.
+  stages"; a tool's hold, `quiet_or_lift`): a scheduled run in flight is waited for, and an active
+  lease too. HOLD-WAIT: the hold asks no run to stop; a run still in flight at the end of the drain
+  and the grace fails the pause (`scheduling_pause_drain_incomplete`, `count` the runs), which the
+  Runtime lifts, the run going on as if no recording had been started: the status read after the
+  failure shows no pause with the hold's reason, so the session header is put back and the start
+  fails `device_error`, its message saying that it paused nothing and started nothing and naming
+  that code; start it again once the task has ended, or pause the instance first (the recording
+  then runs under that pause). **So `record start` waits until the instance's running task has
+  ended:** the client waits for the pause's receipt up to the drain (300000 ms), the pause's
+  checkpoint grace (`SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS`, 30000 ms) and its IO timeout
+  (5000 ms), 335 s in all. A caller with a shorter time limit (a tool call, a shell's command
+  timeout) must give it that time.
 - **The instance is already paused** (another party's pause, which a pause would meet as
   `scheduling_already_paused`): nothing is sent. The recording runs under that pause, holds nothing
   of its own, remembers its reason as another party's, and never resumes it.

@@ -8,8 +8,9 @@
 //! selected decision, its due tasks and its wake); every instance S0 shows unpaused (and every
 //! one already paused with the hold's own reason) is paused with `--hold`, all at once (fix
 //! round 1, review S2 M3: no instance keeps dispatching while another drains), its run in flight
-//! let reach its end within `install.stop.drain_timeout_ms` and then its next checkpoint (the
-//! Runtime's own drain: never cut mid-action, never killed), and how each drain ended is
+//! let reach its end (the Runtime's own drain; HOLD-WAIT: a tool's hold asks no run to stop, and a
+//! run still in flight past `install.stop.drain_timeout_ms` and the Runtime's grace fails the pause,
+//! `scheduling_pause_drain_incomplete`, the run going on), and how each drain ended is
 //! recorded. A pause the Runtime refuses while the instance has queued requests or a lease (an
 //! operator's request waiting) is tried again once after they cleared, within
 //! `install.stop.busy_wait_ms` (review S2 M4). The status must then show the hold on every
@@ -19,10 +20,10 @@
 //! wait. The release resumes only the instances paused with exactly the hold's reason, each by
 //! the pause it saw, and hands the deferred work back: the Runtime evaluates the deferred
 //! dispatches again from its next cycle; nothing the installer recorded is sent again by the
-//! installer, so no operation already sent is replayed. A run the drain stopped at a checkpoint
-//! is not continued mid-run (its task is evaluated again from its start: the caveat
-//! `runs_not_continued`), and the owed idle wakes of a build without a read for them are not
-//! recorded (the caveat `idle_wakes_rederived`): both are the follow-up's (#421 S2 report).
+//! installer, so no operation already sent is replayed. HOLD-WAIT: no drain of the hold stops a
+//! run, so none is reported as cut (the caveat `runs_not_continued` and the evidence
+//! `runs_stopped_at_checkpoint` are gone). The owed idle wakes of a build without a read for them
+//! are not recorded (the caveat `idle_wakes_rederived`): the follow-up's (#421 S2 report).
 //!
 //! Workflow #434 LAB-3 fix 1 and 2 (`contracts/install-cli.md`, "The Lab's rescue module"): a
 //! hold of the Lab's rescue module never takes a pause it did not set, keeps a global pause, and
@@ -469,8 +470,8 @@ fn wait_not_busy(
     }
 }
 
-/// A pause step refused: its refusal, and how the drains that ran before it ended (their cut
-/// runs are reported all the same: re-review S2 N3).
+/// A pause step refused: its refusal, and how the drains that ran before it ended (journalled all
+/// the same: re-review S2 N3).
 pub(crate) struct PauseRefused {
     pub(crate) refusal: Outcome,
     pub(crate) drained: BTreeMap<String, Drained>,
@@ -653,11 +654,6 @@ pub(crate) fn drained_of(evidence: Option<&Value>) -> BTreeMap<String, Drained> 
             ))
         })
         .collect()
-}
-
-/// How many runs the drains stopped at a checkpoint.
-pub(crate) fn runs_cut(drained: &BTreeMap<String, Drained>) -> u32 {
-    drained.values().map(|drained| drained.cancelled).sum()
 }
 
 /// Workflow #503 SD-1: when a refused `request-shutdown` says to ask again, the `retry_after_ms`
@@ -1072,13 +1068,12 @@ pub(crate) fn not_owned(
 }
 
 /// The hand-back of the deferred work after the release at `released_at_unix_ms`: per
-/// instance the hold recorded, whether it was resumed, each due task and the selected decision
+/// instance the hold recorded, whether it was resumed, and each due task and the selected decision
 /// it deferred with whether the Runtime's latest plan was evaluated since the release
-/// (`re_evaluated`) or not yet (`pending_evaluation`), and the runs its drain stopped at a
-/// checkpoint (`not_continued`: their tasks are evaluated again from their start).
+/// (`re_evaluated`) or not yet (`pending_evaluation`). HOLD-WAIT: a tool's hold stops no run, so
+/// no row names runs stopped at a checkpoint any more.
 pub(crate) fn hand_back(
     deferred: Option<&Value>,
-    drained: &BTreeMap<String, Drained>,
     resumed: &[String],
     plan: Result<&PlanSeen, &Outcome>,
     released_at_unix_ms: u64,
@@ -1099,7 +1094,6 @@ pub(crate) fn hand_back(
         .flatten()
         .filter_map(|row| {
             let alias = row.get("alias")?.as_str()?;
-            let cut = drained.get(alias).map_or(0, |drained| drained.cancelled);
             let mut tasks = row
                 .get("due_tasks")
                 .and_then(Value::as_array)
@@ -1124,8 +1118,6 @@ pub(crate) fn hand_back(
                     .map(|task| json!({"task_id": task, "state": state}))
                     .collect::<Vec<_>>(),
                 "queued_requests": row.get("queued_requests"),
-                "runs_stopped_at_checkpoint": cut,
-                "runs": if cut > 0 { "not_continued" } else { "none_cut" },
             }))
         })
         .collect::<Vec<_>>();
