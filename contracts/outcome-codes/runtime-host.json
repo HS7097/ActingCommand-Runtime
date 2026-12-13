@@ -33359,6 +33359,14 @@
       "status": "active",
       "since": "0.12.116",
       "description": "A Runtime host operation or stage: read or update the instances that wait for a person, which the host keeps beside their health.application.person_required for its gates (the routine gate, the ladder's, the automatic emulator start's, the lease sweep's take-ups), loaded at the start (#479 PERSON fix round 1)."
+    },
+    "record_vendor_output_warnings": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.159",
+      "description": "A Runtime host operation or stage (FOREIGN-WRITE fix round 1, contracts/nemu-owned-resource-close.md \"Vendor output\"): take the warnings the device layer gave about the vendor output since the last take, at the start and at each tick of the sweep, and write each as its daemon lines and a Warning runtime.failed record."
     }
   }
 }

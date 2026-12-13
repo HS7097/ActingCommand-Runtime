@@ -207,9 +207,11 @@ jobs:
           $selection = "$env:CI_PACKAGES".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
           $skip = @("$env:CI_SKIP".Split(' ', [StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { '--skip'; $_ })
           $results = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'test-results')
-          # Single-threaded (Batch 0b): device's vendor_stdio tests redirect the process stdout (fd 1
-          # and STD_OUTPUT_HANDLE) while they run, which swallowed the libtest lines of tests running
-          # beside them (runs 38073013499, 38073816490); the attribution needs every line.
+          # Single-threaded (Batch 0b): a vendor library's load in device's vendor_stdio tests points
+          # STD_OUTPUT_HANDLE at the vendor sink for a moment, which would swallow the libtest lines
+          # written then (as the per-call redirect before FOREIGN-WRITE did, runs 38073013499 and
+          # 38073816490), and those tests share the process's one vendor gate, whose waits end at
+          # 3 s; the attribution needs every line.
           cargo test --locked --no-fail-fast @selection -- --test-threads=1 @skip 2>&1 |
             ForEach-Object { '{0:HH:mm:ss.fff} {1}' -f (Get-Date), $_ } |
             Tee-Object -FilePath (Join-Path $results "$env:GITHUB_JOB.log")

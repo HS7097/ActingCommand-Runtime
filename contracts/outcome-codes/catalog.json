@@ -7500,7 +7500,7 @@
           "description": "#503 (since 0.12.110): a paired open's MuMuManager version read did not end within its bound (the instance's adb command timeout). #503 NEMU-VER (since 0.12.123): not read again; manager_version_problem timeout and attempts with it."
         },
         "vendor_stdio_busy": {
-          "description": "#503 (since 0.12.110): while a paired open's worker loaded the vendor library, connected or probed the display's resolution, another vendor library call of the process held the stdio redirect past its bound (vendor_stdio_redirect_busy), such as another instance's capture or open."
+          "description": "#503 (since 0.12.110): while a paired open's worker loaded the vendor library, connected or probed the display's resolution, another vendor library call or load of the process held the vendor gate past its bound (vendor_stdio_redirect_busy), such as another instance's capture or open."
         },
         "probe_failed": {
           "description": "#503 (since 0.12.110): a paired open's worker answered a failure of its vendor library load, its display lookup or its resolution probe (a failed connection is connection_failed)."

@@ -1094,12 +1094,12 @@ tests = [
 ]
 incident = ["RB-2"]
 
-# WD-MT D (0.12.28; Workflow #421 INV-1119 §4 row D; brief rd-1029/brief-wd-mt.md; register §1.204 WDMT-2, WDMT-3; contracts/runtime-watchdog.md, "Logs held open"): through a recording fake system the daemon's start clears the inherit flag of its stdout, then its stderr, and writes nothing when both were cleared or are absent; a refused call is host_stdio_inheritance_failed (warning) with each refusal a caused_by foreign_os_error naming its operation (process_stdout_inheritance_clear, process_stderr_inheritance_clear), the other handle still cleared; on Windows a vendor stdio session's saved duplicates of stdout and stderr are not inheritable (their Dup step's after flags)
+# WD-MT D (0.12.28; Workflow #421 INV-1119 §4 row D; brief rd-1029/brief-wd-mt.md; register §1.204 WDMT-2, WDMT-3; contracts/runtime-watchdog.md, "Logs held open"): through a recording fake system the daemon's start clears the inherit flag of its stdout, then its stderr, and writes nothing when both were cleared or are absent; a refused call is host_stdio_inheritance_failed (warning) with each refusal a caused_by foreign_os_error naming its operation (process_stdout_inheritance_clear, process_stderr_inheritance_clear), the other handle still cleared; on Windows the vendor sink's write handle, the one a vendor library's load puts into both standard slots, is not inheritable (its flags when it opened; FOREIGN-WRITE, which retired the vendor stdio session's saved duplicates)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::standard_handles::tests::wd_mt_the_start_clears_the_inherit_flag_of_its_stdout_and_stderr",
-    "actingcommand-device::lib::vendor_stdio::tests::wd_mt_the_saved_standard_duplicates_are_not_inheritable",
+    "actingcommand-device::lib::vendor_stdio::tests::wd_mt_the_vendor_sink_handle_is_not_inheritable",
 ]
 incident = ["#421 INV-1119"]
 

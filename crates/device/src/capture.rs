@@ -5,7 +5,10 @@ use crate::mumu::{
     mumu_root_from_path, nemu_configured_adb_class, resolve_mumu_backend_paths,
     resolve_mumu_backend_paths_for_running_target,
 };
-use crate::vendor_stdio::{VendorStdioCapture, VendorStdioSession};
+use crate::vendor_stdio::{
+    VENDOR_STDIO_TEXT_LIMIT, VendorCallText, VendorLibrary, VendorStdioCapture, VendorStdioSession,
+    vendor_library,
+};
 use crate::{
     CaptureOpenCause, DeviceCloseAuthority, DeviceError, DeviceErrorCategory,
     DeviceErrorDiagnosticMessage, DeviceErrorSensitivity, DeviceLocation,
@@ -23,7 +26,6 @@ use image::{
     ColorType, ImageEncoder,
     codecs::png::{CompressionType, FilterType, PngEncoder},
 };
-use libloading::Library;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -2458,7 +2460,12 @@ impl NemuIpcWorker {
                     error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed)
                 })
             {
-                std::mem::forget(state);
+                // FOREIGN-WRITE (FW7): kept, never dropped; a vendor call a panic interrupted
+                // ends first, so the gate opens for every other instance.
+                match state {
+                    Ok(state) => state.retain_unconfirmed(),
+                    Err(error) => std::mem::forget(error),
+                }
             }
             result
         });
@@ -2731,15 +2738,15 @@ impl Drop for NemuIpcWorker {
         }
     }
 }
-/// Workflow #191 H: the most vendor stdio text a Nemu worker holds between two frames.
-const VENDOR_STDIO_TEXT_LIMIT: usize = 64 * 1024;
 /// Workflow #191 H: the most vendor stdio snapshots a Nemu worker holds between two frames.
 const VENDOR_STDIO_CAPTURE_LIMIT: usize = 256;
 
 /// Workflow #191 H: the vendor stdio text a Nemu worker captured since its last frame. The
-/// session is resident, so the text is bounded: the oldest snapshots are dropped first (a single
-/// oversized snapshot keeps its tail) and every drop is written into the text itself, as a
-/// leading `…[N bytes dropped]` line per stream.
+/// session is resident, so the text is bounded: at most `VENDOR_STDIO_TEXT_LIMIT` bytes, the
+/// oldest snapshots dropped first (a single oversized snapshot keeps its tail), and every drop is
+/// written into the text itself, as a leading `…[N bytes dropped]` line per stream. FOREIGN-WRITE
+/// (FW4): a call's own text arrives already bounded the same way, its dropped bytes counted in
+/// that line too.
 #[derive(Default)]
 struct VendorStdioLog {
     captures: Vec<VendorStdioCapture>,
@@ -2748,16 +2755,19 @@ struct VendorStdioLog {
 }
 
 impl VendorStdioLog {
-    fn push(&mut self, capture: VendorStdioCapture) {
-        if capture.is_empty() {
+    fn push(&mut self, text: VendorCallText) {
+        let VendorCallText { capture, dropped } = text;
+        if capture.is_empty() && dropped == 0 {
             return;
         }
-        self.text_bytes = self
-            .text_bytes
-            .saturating_add(capture.stdout.len().saturating_add(capture.stderr.len()));
-        self.captures.push(capture);
         let first = usize::from(self.dropped != [0, 0]);
-        let mut dropped = [0usize; 2];
+        let mut dropped = [usize::try_from(dropped).unwrap_or(usize::MAX), 0usize];
+        if !capture.is_empty() {
+            self.text_bytes = self
+                .text_bytes
+                .saturating_add(capture.stdout.len().saturating_add(capture.stderr.len()));
+            self.captures.push(capture);
+        }
         while self.captures.len() - first > 1
             && (self.text_bytes > VENDOR_STDIO_TEXT_LIMIT
                 || self.captures.len() - first > VENDOR_STDIO_CAPTURE_LIMIT)
@@ -2819,7 +2829,8 @@ impl VendorStdioLog {
 }
 
 struct NemuIpcWorkerState {
-    library: Option<Library>,
+    /// FOREIGN-WRITE (FW1): the library the process keeps loaded for its path.
+    library: Option<&'static VendorLibrary>,
     stdio_session: Option<VendorStdioSession>,
     nemu_folder: Vec<u16>,
     instance_id: i32,
@@ -2855,17 +2866,18 @@ impl NemuIpcWorkerState {
             // #402 HS-5a: the configured display is the connection's main display.
             input: input.map(|input| input.with_main_display(display_id)),
         };
-        let acquired = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            state.stdio_session = Some(VendorStdioSession::start()?);
-            state.library = Some(unsafe { Library::new(&dll_path) }.map_err(|error| {
-                DeviceError::fatal(format!(
-                    "Nemu IPC unavailable: failed to load {}: {error}",
-                    dll_path.display()
-                ))
-            })?);
-            state.record_vendor_stdio_snapshot()
-        }))
-        .unwrap_or_else(|_| Err(DeviceError::fatal("Nemu IPC initialization panicked")));
+        let acquired =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> DeviceResult<()> {
+                // FOREIGN-WRITE (FW1, FW2): the library the process loaded for this path, or
+                // loaded now while both standard slots hold the vendor sink; it stays loaded.
+                // Its load's text is this worker's.
+                let (library, loaded) = vendor_library(&dll_path)?;
+                state.library = Some(library);
+                state.stdio_session = Some(VendorStdioSession::start(Some(library))?);
+                state.record_vendor_stdio(loaded);
+                Ok(())
+            }))
+            .unwrap_or_else(|_| Err(DeviceError::fatal("Nemu IPC initialization panicked")));
         match acquired {
             Ok(()) => Ok(state),
             Err(primary) => {
@@ -2886,12 +2898,23 @@ impl NemuIpcWorkerState {
                     Err(cleanup) => primary.merge_resource_cleanup(cleanup),
                 };
                 if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) {
-                    std::mem::forget(state);
+                    state.retain_unconfirmed();
                 }
                 Err(error)
             }
         }
     }
+
+    /// The state of a worker whose resources stay unconfirmed: kept, never dropped. FOREIGN-WRITE
+    /// (FW7): a vendor call it began ends first, so the process-wide gate opens for every other
+    /// instance; no vendor call of this thread is in progress here.
+    fn retain_unconfirmed(mut self) {
+        if let Some(stdio) = self.stdio_session.as_mut() {
+            stdio.abandon_call();
+        }
+        std::mem::forget(self);
+    }
+
     fn connect(&mut self) -> DeviceResult<()> {
         if self.connect_id > 0 {
             return Ok(());
@@ -2920,13 +2943,13 @@ impl NemuIpcWorkerState {
         Ok(())
     }
 
-    fn record_vendor_stdio(&mut self, capture: VendorStdioCapture) {
-        self.vendor_stdio.push(capture);
+    fn record_vendor_stdio(&mut self, text: VendorCallText) {
+        self.vendor_stdio.push(text);
     }
 
-    /// Workflow #191 H: redirects the vendor stdio for the one native call that follows; that
-    /// call's `record_vendor_stdio_snapshot` restores it. The stdio session starts redirected
-    /// (the library load is the first call), so a redirected session resumes nothing.
+    /// FOREIGN-WRITE (FW4): begins the one native call that follows: takes the process-wide
+    /// vendor gate and notes where the vendor sink ends; that call's
+    /// `record_vendor_stdio_snapshot` ends it. The standard streams are not touched (FW3).
     fn resume_vendor_stdio(&mut self) -> DeviceResult<()> {
         self.stdio_session
             .as_mut()
@@ -2934,9 +2957,10 @@ impl NemuIpcWorkerState {
             .resume()
     }
 
-    /// Reads the vendor output of the native call that just returned, then (Workflow #191 H)
-    /// restores the process standard streams and releases the process stdio lock until the
-    /// next native call. The restore runs even when the read failed.
+    /// FOREIGN-WRITE (FW4, FW5): reads the vendor output of the native call that just returned,
+    /// what the sink grew by during it, then ends the call: the sink is cut back past its bound
+    /// and the gate opens until the next native call. The end runs even when the read failed.
+    /// Fix round 1 (X1): a cut back that fails is never this call's failure.
     fn record_vendor_stdio_snapshot(&mut self) -> DeviceResult<()> {
         let stdio = self
             .stdio_session
@@ -2945,8 +2969,8 @@ impl NemuIpcWorkerState {
         let captured = stdio.snapshot();
         let suspended = stdio.suspend();
         match captured {
-            Ok(capture) => {
-                self.record_vendor_stdio(capture);
+            Ok(text) => {
+                self.record_vendor_stdio(text);
                 suspended
             }
             Err(primary) => Err(match suspended {
@@ -2962,9 +2986,8 @@ impl NemuIpcWorkerState {
     {
         let library = self
             .library
-            .as_ref()
             .ok_or_else(|| DeviceError::fatal("Nemu IPC library is closed"))?;
-        let symbol = unsafe { library.get::<T>(name) }.map_err(|err| {
+        let symbol = unsafe { library.library().get::<T>(name) }.map_err(|err| {
             let error = DeviceError::fatal(format!(
                 "Nemu IPC DLL is missing symbol {}: {err}",
                 String::from_utf8_lossy(name).trim_end_matches('\0')
@@ -3261,7 +3284,8 @@ impl NemuIpcWorkerState {
 
     /// The close by `closer`, its disconnect resolved by `resolve` (the library's
     /// `nemu_disconnect`; a test's in-process callback): the owned connection, the vendor stdio
-    /// session, then the library.
+    /// session, then the worker's reference to the library, which stays loaded for the process
+    /// (FOREIGN-WRITE, FW1).
     fn close_with(
         &mut self,
         closer: NemuCloser,
@@ -3288,26 +3312,7 @@ impl NemuIpcWorkerState {
             }
         }
         self.stdio_session.take();
-        if let Some(library) = self.library.take()
-            && let Err(error) = library.close().map_err(|error| {
-                DeviceError::fatal(format!("failed to unload Nemu IPC library: {error}"))
-                    .with_resource_close_cause(
-                        DeviceResourceKind::Library,
-                        DeviceResourceClosePhase::LibraryUnload,
-                        "nemu_ipc",
-                        None,
-                        Some(self.instance_id),
-                        DeviceResourceQuiescence::Unconfirmed,
-                        1,
-                    )
-            })
-        {
-            return Err(match failure {
-                Some(primary) => primary.merge_resource_cleanup(error),
-                None => error,
-            }
-            .with_stdio_observations(&stdio_observations));
-        }
+        self.library.take();
         failure.map_or(
             Ok(DeviceResourceCloseOutcome::confirmed(resource_count)
                 .with_stdio_observations(&stdio_observations)),
@@ -4277,13 +4282,18 @@ mod tests {
                 let mut errors = Vec::<(&str, DeviceError)>::new();
                 let mut worker_state = None;
                 let execution = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // FOREIGN-WRITE (FW1): an existing OS library, loaded through the vendor
+                    // library holder (the slots holding the sink) and kept loaded, not an SDK;
+                    // the worker's close lets go of it and unloads nothing.
+                    let library = vendor_library(Path::new("kernel32.dll"))
+                        .expect("OS library")
+                        .0;
                     worker_state = Some(NemuIpcWorkerState {
                         input: None,
-                        // An existing OS library reference exercises real local unload, not an SDK.
-                        library: Some(unsafe { Library::new("kernel32.dll") }.expect("OS library")),
+                        library: Some(library),
                         stdio_session: Some({
                             phase = "worker_stdio_start";
-                            VendorStdioSession::start()
+                            VendorStdioSession::start(Some(library))
                                 .inspect_err(|error| errors.push((phase, error.clone())))
                                 .expect("owned stdio")
                         }),
@@ -4683,6 +4693,84 @@ mod tests {
                 std::panic::resume_unwind(original)
             }
         }
+    }
+
+    /// FOREIGN-WRITE fix round 1 (X6, FW7): a worker kept after an unconfirmed failure
+    /// (`retain_unconfirmed`) while its vendor call is in progress ends that call first, so the
+    /// process-wide gate is open: another instance's call begins, within its bounded wait, and
+    /// is not refused `vendor_stdio_redirect_busy`.
+    #[cfg(windows)]
+    #[test]
+    fn foreign_write_x6_a_kept_worker_with_a_call_in_progress_leaves_the_gate_open() {
+        let mut state = NemuIpcWorkerState {
+            input: None,
+            library: None,
+            stdio_session: Some(
+                VendorStdioSession::start(None).expect("the kept worker's session"),
+            ),
+            nemu_folder: Vec::new(),
+            instance_id: 1,
+            display_id: 0,
+            connect_id: 0,
+            raw_buffer: Vec::new(),
+            frame_width: 0,
+            frame_height: 0,
+            vendor_stdio: VendorStdioLog::default(),
+        };
+        state
+            .resume_vendor_stdio()
+            .expect("the kept worker's call begins");
+        assert!(
+            state
+                .stdio_session
+                .as_ref()
+                .is_some_and(VendorStdioSession::in_call),
+            "the kept worker's call holds the gate"
+        );
+        state.retain_unconfirmed();
+        let mut other = VendorStdioSession::start(None).expect("another instance's session");
+        other
+            .resume()
+            .expect("another instance's call begins after the worker was kept");
+        assert!(other.in_call(), "another instance's call holds the gate");
+        other.suspend().expect("another instance's call ends");
+        other.finish().expect("another instance's session closes");
+    }
+
+    /// FOREIGN-WRITE T3 (FW4): a call's text arrives bounded, the bytes the bound left out counted;
+    /// the worker's log adds them to its leading `…[N bytes dropped]` line, as it does the bytes it
+    /// drops itself, and a call that wrote nothing adds nothing.
+    #[test]
+    fn foreign_write_t3_the_log_counts_a_calls_dropped_bytes_in_its_marker() {
+        let text = |stdout: &str, dropped: u64| VendorCallText {
+            capture: VendorStdioCapture {
+                stdout: stdout.to_owned(),
+                stderr: String::new(),
+            },
+            dropped,
+        };
+        let line = |stdout: &str| VendorStdioCapture {
+            stdout: stdout.to_owned(),
+            stderr: String::new(),
+        };
+        let mut log = VendorStdioLog::default();
+        log.push(VendorCallText::default());
+        assert!(
+            log.take().is_empty(),
+            "a call that wrote nothing adds nothing"
+        );
+        log.push(text("first call\n", 0));
+        log.push(text("second call's tail\n", 40));
+        log.push(text("third call's tail\n", 2));
+        assert_eq!(
+            log.take(),
+            vec![
+                line("…[42 bytes dropped]\n"),
+                line("first call\n"),
+                line("second call's tail\n"),
+                line("third call's tail\n"),
+            ]
+        );
     }
 
     #[test]

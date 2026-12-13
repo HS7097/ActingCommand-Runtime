@@ -3163,6 +3163,9 @@ impl RuntimeHost {
             // #411 A67-R: a preparation whose frame store opened on the floor is in the daemon's
             // log and the ledger before the start goes on.
             shared.record_frame_store_floor_entries()?;
+            // FOREIGN-WRITE fix round 1: the vendor output's warnings so far (the start's own sink
+            // that did not open, a preparation's), likewise.
+            shared.record_vendor_output_warnings()?;
             // #422 QR-1: a ledger without its reader pool is said as a warning.
             shared.report_ledger_reader_pool_fallback();
             shared.check_install_preparation()?;
@@ -9139,6 +9142,12 @@ fn lease_sweep_loop(shared: Arc<HostShared>) -> RuntimeHostResult<()> {
         // #411 A67-R: a capture frame store's budget that entered the floor since the last tick
         // (at an open or a frame's refresh) is recorded once.
         if let Err(error) = shared.record_frame_store_floor_entries() {
+            shared.fatal.mark(error.clone().into_fatal())?;
+            return Err(error);
+        }
+        // FOREIGN-WRITE fix round 1: the vendor output's warnings the device layer gave since the
+        // last tick are recorded once each.
+        if let Err(error) = shared.record_vendor_output_warnings() {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);
         }

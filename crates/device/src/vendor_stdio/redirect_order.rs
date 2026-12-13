@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #411 A36a: the order in which the vendor stdio redirect points the process standard
-//! targets at its capture files and back, and where its restore takes each Win32 standard handle
-//! from. The native session (`imp::RedirectGuard`) runs exactly these orders.
-//!
-//! A standard descriptor's install (`_dup2(capture, FD)`) closes the handle the descriptor owned.
-//! At process start that handle is also the value of the Win32 standard-handle slot, so from the
-//! install on that number is free and any file opened anywhere in the process may get it. The
-//! restore therefore never writes back a saved number that a standard descriptor owned: it
-//! restores both descriptors first, then points each Win32 slot at the handle its restored
-//! descriptor owns now, a new handle to the same original object.
+//! FOREIGN-WRITE (FW2, FW3): the order in which a vendor library's load points the process's two
+//! Win32 standard slots at the vendor sink and back, the only time the process changes its
+//! standard streams. The native load (`load.rs`) reads both slots, points both at the sink, loads
+//! the library and gives each slot back the value it held, each time in [`LOAD_SLOTS`] order; FD1
+//! and FD2 are never touched. The in-memory process of test T1 (`gate_411_a36a.rs`) runs the same
+//! order.
 
-/// One of the two redirected standard streams.
+/// One of the two standard streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StdStream {
     Stdout,
@@ -19,7 +15,7 @@ pub(crate) enum StdStream {
 }
 
 impl StdStream {
-    /// The stream's position in the session's per-stream arrays.
+    /// The stream's position in the per-stream arrays of a load.
     pub(crate) const fn index(self) -> usize {
         match self {
             Self::Stdout => 0,
@@ -27,7 +23,7 @@ impl StdStream {
         }
     }
 
-    /// The stream's CRT standard descriptor.
+    /// The stream's CRT standard descriptor, which a load observes and never changes.
     pub(crate) const fn fd(self) -> i32 {
         match self {
             Self::Stdout => 1,
@@ -36,71 +32,5 @@ impl StdStream {
     }
 }
 
-/// What one redirect step changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StdTarget {
-    /// The CRT standard descriptor. Install: `_dup2(capture, FD)`. Restore: retire the capture
-    /// duplicate, then `_dup2(saved, FD)`.
-    Descriptor(StdStream),
-    /// The Win32 standard-handle slot. Install: `SetStdHandle` to the capture descriptor's own
-    /// handle. Restore: `SetStdHandle` from the slot's [`TableSource`].
-    Table(StdStream),
-}
-
-/// The install order: both descriptors, then both Win32 slots.
-pub(crate) const INSTALL_ORDER: [StdTarget; 4] = [
-    StdTarget::Descriptor(StdStream::Stdout),
-    StdTarget::Descriptor(StdStream::Stderr),
-    StdTarget::Table(StdStream::Stdout),
-    StdTarget::Table(StdStream::Stderr),
-];
-
-/// The restore order: both descriptors first, so that each Win32 slot can then take the handle
-/// its restored descriptor owns.
-pub(crate) const RESTORE_ORDER: [StdTarget; 4] = [
-    StdTarget::Descriptor(StdStream::Stdout),
-    StdTarget::Descriptor(StdStream::Stderr),
-    StdTarget::Table(StdStream::Stdout),
-    StdTarget::Table(StdStream::Stderr),
-];
-
-/// Where the restore takes a Win32 standard handle from; decided once at acquisition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TableSource {
-    /// The slot held the handle this standard descriptor owned. The install closes that number,
-    /// so the restore takes the handle the descriptor owns after its own restore.
-    Descriptor(StdStream),
-    /// The slot held a value no standard descriptor owned. The redirect never closes it, and the
-    /// restore writes it back.
-    Unowned(isize),
-}
-
-/// The restore source of `stream`'s Win32 slot, from the values read at acquisition: the slot's
-/// value and the handles FD1 and FD2 owned then. The stream's own descriptor wins when both
-/// descriptors owned the slot's handle.
-pub(crate) fn table_source(
-    stream: StdStream,
-    slot: isize,
-    stdout_owned: isize,
-    stderr_owned: isize,
-) -> TableSource {
-    // NULL, INVALID_HANDLE_VALUE and the CRT's no-console value name no open handle.
-    let owns_slot = |owned: isize| owned == slot && !matches!(owned, -2..=0);
-    let (own, other) = match stream {
-        StdStream::Stdout => (
-            (StdStream::Stdout, stdout_owned),
-            (StdStream::Stderr, stderr_owned),
-        ),
-        StdStream::Stderr => (
-            (StdStream::Stderr, stderr_owned),
-            (StdStream::Stdout, stdout_owned),
-        ),
-    };
-    if owns_slot(own.1) {
-        TableSource::Descriptor(own.0)
-    } else if owns_slot(other.1) {
-        TableSource::Descriptor(other.0)
-    } else {
-        TableSource::Unowned(slot)
-    }
-}
+/// The order in which a load reads, points and gives back the two Win32 standard slots.
+pub(crate) const LOAD_SLOTS: [StdStream; 2] = [StdStream::Stdout, StdStream::Stderr];

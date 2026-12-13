@@ -1105,11 +1105,11 @@ impl NemuTouchPort for NemuIpcWorkerState {
     }
 
     fn key_calls(&self) -> bool {
-        self.library.as_ref().is_some_and(|library| {
+        self.library.is_some_and(|library| {
             // Looks the two calls up by name; neither is called here.
             [NEMU_KEY_DOWN, NEMU_KEY_UP]
                 .into_iter()
-                .all(|name| unsafe { library.get::<KeyEvent>(name) }.is_ok())
+                .all(|name| unsafe { library.library().get::<KeyEvent>(name) }.is_ok())
         })
     }
 

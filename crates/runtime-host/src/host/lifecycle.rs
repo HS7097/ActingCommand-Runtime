@@ -68,9 +68,11 @@ impl HostShared {
                     actingcommand_contract::StdioPathRemoval::Residual(_)
                 )
             });
+            // FOREIGN-WRITE (FW6): a close that found the vendor sink's handle moved is a warning.
+            let sink_moved = observation.facts.sink_moved();
             let event = self
                 .append_event_under_fact_gate(
-                    if residual {
+                    if residual || sink_moved {
                         EventSeverity::Warning
                     } else {
                         EventSeverity::Info
@@ -97,6 +99,40 @@ impl HostShared {
         drop(gate);
         for (_, event) in persisted {
             self.observe_pipeline_event(&event)?;
+        }
+        Ok(())
+    }
+
+    /// FOREIGN-WRITE fix round 1 (`contracts/nemu-owned-resource-close.md`, "Vendor output"):
+    /// each warning the device layer gave about the vendor output since the last call
+    /// (`actingcommand_device::take_vendor_output_warnings`: a cut back of the vendor sink
+    /// refused, a vendor library's file changed at its path, the daemon's sink opened in the
+    /// system's temporary directory, a sink a session's close found moved), first to the daemon's
+    /// log, then as one Warning `runtime.failed` with system links whose outcome is the warning,
+    /// as the frame stores' floor warnings are. Called at the start and at each tick of the sweep.
+    pub(super) fn record_vendor_output_warnings(&self) -> RuntimeHostResult<()> {
+        for warning in actingcommand_device::take_vendor_output_warnings() {
+            self.fatal.report_warning(&warning);
+            self.append_event_raw(
+                // The envelope derives the record's severity from the warning's category.
+                EventSeverity::Warning,
+                EventSource::Runtime,
+                OriginModule::Runtime,
+                EventActor::Runtime,
+                self.events.system_links()?,
+                RuntimePayloadDraft::failed(
+                    DiagnosticCode::RuntimeDiagnostic,
+                    EffectDisposition::NotPerformed,
+                    warning,
+                    DiagnosticDetailDraft::new(
+                        "vendor_output",
+                        HostLocation::RecordVendorOutputWarnings,
+                        "nemu_ipc",
+                        HostLocation::RecordVendorOutputWarnings.as_str(),
+                    ),
+                    AuditInput::new(),
+                ),
+            )?;
         }
         Ok(())
     }
