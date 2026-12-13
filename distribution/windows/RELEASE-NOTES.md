@@ -9,6 +9,22 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.160
+
+本版是 v0.12.159 之后的 1 张 PR：工具的保留只等、不再把运行停在半路 #2160。
+接口：`runtime-client` [12, 23] → [12, 24]（词、成员、请求都没变；变的是 `quiet_or_lift` 的行为和 `drain_timeout_ms` 收的范围）；别的不变（`actingd-config` [5, 48]、`ledger` [3, 13]、`package` [3, 46]）。
+新的码和词：没有新码；`scheduling_pause_drain_incomplete` 的值里多一个必填的 `count`（还在跑的运行数）；词表 `install_caveat` 去掉了 `runs_not_continued`，暂停步的证据里去掉了 `runs_stopped_at_checkpoint`，交还记录每行去掉了 `runs`。没有新配置键。
+**使用中的安装会碰到的**：
+- **放置、升级、回退、`down`、添加或移除实例、配置替换、开始录制，不再把在跑的运行停在半路。**
+  - 以前：这些操作挂的保留等到排空时间（`install.stop.drain_timeout_ms`，默认 5 分钟；录制固定 5 分钟）还有运行在跑，就让它在内核的下一个检查点停下（`contained_task_paused`）。检查点和游戏走到哪无关，停下以后不续跑、没有收尾，游戏可能被留在一场战斗或一个对话框当中，后面的任务从主页进去会撞上。
+  - 现在：保留只等。到排空时间加 30 秒宽限还有运行在跑，这次保留失败、被撤掉，**什么都没改**，那一趟运行接着跑完。操作的回答是 `runtime_stop_failed`，原因 `scheduling_pause_drain_incomplete`（`count` 是还在跑的趟数），`hold.kept: false`；`record start` 的消息带同一个码。等那一趟跑完再做一次就行；要马上用设备，先用人的暂停。
+  - 人的暂停（监控台、`actingctl pause`、Lab 的 `pause`）没有变：到排空时间照旧让运行在下一个检查点停下。
+  - 暂停步只有一段时间：被拒的暂停只在这一步剩下的时间里再发一次，排空用剩下的时间；排空到点失败的不再发。所以一次操作最多等「排空时间加宽限」，不随实例数变长。
+- **`install.stop.drain_timeout_ms` 的意思是「保留最多等多久，等不到就放弃」。** Runtime 收的 `drain_timeout_ms` 上限从 600000 放到 3600000，和这个键的上限一致（以前配到 600000 以上，配置检查通过、之后每次保留都被拒）。要配到 600000 以上，根上的 Runtime 得是这一版或更新；更早的 Runtime 照旧拒绝。默认值没变。`actingctl pause` 和 Lab 的 `pause` 也能要到 3600000；MCP 的 `ac_pause` 仍是 600 秒。
+- **回答里不再有 `runs_not_continued` 这条提示**：工具的保留不切运行，它没有来源了。旧的安装日志照旧读得出。
+- **新工具对着旧 Runtime 时**（只在升级或回退的那一下可能碰到）：旧 Runtime 到点仍会让运行停下，而新工具不再报那条提示。
+- 不变的：人的暂停的每一条路；手动停一趟运行；欠的重跑怎么排；放置的等闲（`install.hot.idle_wait_ms`）。
+
 ## v0.12.159
 
 本版是 v0.12.158 之后的 1 张 PR：模拟器厂商库的调试输出不再写进 Runtime 自己的文件 #2158。
