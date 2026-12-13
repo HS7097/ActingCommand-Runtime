@@ -9,6 +9,23 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.159
+
+本版是 v0.12.158 之后的 1 张 PR：模拟器厂商库的调试输出不再写进 Runtime 自己的文件 #2158。
+接口：都不变（`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 23]、`package` [3, 46]）。
+新的码和词：四个警告码 `vendor_output_cut_refused`、`vendor_library_changed`、`vendor_output_sink_in_temp`、`vendor_output_sink_moved`；状态根里多一个文件 `vendor-output.log`；daemon 启动时多一行 `actingd vendor_output …`；`lab vendor-stdio-selftest` 的回答去掉了 `stderr_captured`。没有新配置键，没有新的账本事件类型。
+**使用中的安装会碰到的**：
+- **零星的 `artifact_hash_mismatch`（位置 `seal_artifact_stream`）的根因修掉了。**
+  - 以前：MuMu 的进程间通信库是在 Runtime 的「厂商输出重定向」里面装载的，它把装载那一刻标准输出槽位里的句柄记了下来。会话结束时 Runtime 关掉了这个句柄，库却因为别的实例还在用而没有卸载；之后它的调试文字就写进一个已经关掉的句柄号，而 Windows 会把同一个号发给后来新开的文件。于是这些文字有时进了守护日志，有时进了某一趟运行正在写的诊断流（封存时校验对不上，这一趟失败、对不上的文件留进隔离位置），也可能进别的新开的文件或管道。账本和状态库的写连接在启动时就打开，不受影响。
+  - 现在：这个库在进程里只装一次、不再卸载。装的那一下，两个标准槽位指向一个专用文件 `vendor-output.log`（在状态根里，只追加，句柄到进程结束都不关；每次启动清空，超过 1 MiB 截回）。此后 Runtime 不再在每次厂商调用前后改标准输出。每次调用打的字照旧记进这次调用的诊断，按偏移从这个文件读，每次上限 64 KiB。
+  - 跟着变的：
+    - 取画面、点击、拖动的每一次厂商调用不再做一整轮重定向。
+    - 走进程共用的 C 运行库打字的库，字会进守护日志。
+    - **升级模拟器的前后要各重启一次 Runtime。** 库常驻以后，模拟器在原路径升级，Runtime 用的还是升级前装的那一份，直到重启。取用时发现库文件和装载时不一样，记一条警告 `vendor_library_changed`（守护日志和账本各一条，同一个文件状态只报一次），实例照常工作。
+    - 专用文件截回失败（别的程序正开着它）只记警告 `vendor_output_cut_refused`，不算这次调用失败，下一次调用结束再试。专用文件在状态根里开不了时退到系统临时目录（警告 `vendor_output_sink_in_temp`，进程结束时删掉）。会话结束时核出装库时那个句柄已经不是这个文件，记警告 `vendor_output_sink_moved`。这四条都不让调用、装库、打开、关闭失败。
+    - 以前一个会话恢复标准输出失败以后，所有 MuMu 实例的厂商调用会一直报 `vendor_stdio_redirect_busy`，直到重启；现在没有「恢复」这一步了。一次永不返回的厂商调用仍然会占着闸门，这一点没变。
+  - 不变的：厂商调用本身（参数、次序、超时）；封存时的校验，和把对不上的暂存文件留进隔离位置；账本里旧版本写下的 `vendor_stdio` 记录照旧读得出。
+
 ## v0.12.158
 
 本版是 v0.12.157 之后的 2 张 PR：客户端可以读一个实例的资源池读数 #2156；空闲停机不再算进「实例不可用了多久」 #2155。
