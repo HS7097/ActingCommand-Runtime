@@ -1790,8 +1790,9 @@ times out is repeated without repeating any input, `scheduling.recognition.sampl
 times (default 2; slice SR-1) plus the pacing curve's extra retries of the step's stage (Workflow
 #385 P-k). `contained_task_paused` is in the default list since 0.12.28, by Alice's decision 92
 of 2026-10-29: a scheduled run that an operator's scheduling pause (`ac_pause`, `actingctl
-pause`) or a deploy's drain cut off at its drain timeout ([scheduling-pause.md](scheduling-pause.md))
-ends by a condition: it adds to no streak, its counts are given back (with the default
+pause`) cut off at its drain timeout ([scheduling-pause.md](scheduling-pause.md)) ends by a
+condition (before HOLD-WAIT a deploy's or a placement's drain cut runs off too; a tool's hold now
+stops none, it waits for the run's end or gives up): it adds to no streak, its counts are given back (with the default
 `refund_counts`) and its rerun is owed after the resume. A sensitive task's paused run stays an
 ordinary failure, as every sensitive task's failure does (below).
 `contained_task_application_update_required` is in the default list since 0.12.30 (UPD-1, design

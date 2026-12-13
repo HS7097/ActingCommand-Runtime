@@ -376,10 +376,16 @@ fn gate_a_contained_task_receipt_wait_covers_its_deadline() {
 
 #[test]
 fn gate_a_pause_waits_its_drain_plus_30_s_grace_plus_io() {
-    // scheduling-pause.md: the drain timeout (1 000..=600 000 ms) plus the 30 000 ms checkpoint
-    // grace plus the IO timeout.
+    // scheduling-pause.md: the drain timeout plus the 30 000 ms checkpoint grace plus the IO
+    // timeout. HOLD-WAIT T5 (`runtime-client` 24): the drain's bounds are those of
+    // `install.stop.drain_timeout_ms`, 1 000..=3 600 000 ms, and the wait follows the drain to its
+    // upper bound with no shorter bound of the client's own.
     let io = Duration::from_millis(100);
-    for drain_timeout_ms in [1_000_u64, 600_000] {
+    for drain_timeout_ms in [
+        actingcommand_contract::MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+        600_000,
+        actingcommand_contract::MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+    ] {
         assert_eq!(
             pause_scheduling_response_timeout(drain_timeout_ms, io),
             Ok(Duration::from_millis(drain_timeout_ms + 30_000) + io),

@@ -977,7 +977,9 @@ naming this file.
   `scheduling_already_paused`; `ac_resume` lifts the pause in every stage. A shutdown before
   `released` answers `scheduling_pause_kept_at_shutdown`: the pause is restored at the next start. A
   tool's hold (a rescue row's, a recording's) is `quiet_or_lift`: quiet within its time, or it fails
-  and is lifted.
+  and is lifted. Since HOLD-WAIT it asks no running task to stop: a task still running at the end of
+  its time fails it (`scheduling_pause_drain_incomplete`, `count` the runs) and goes on, and the
+  row changed nothing; run it again once the task has ended, or pause the instance first.
 
 ## 9 Deploy and rollback
 

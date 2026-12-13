@@ -440,7 +440,10 @@ fn pg2c_l2_a_persons_pause_meeting_a_host_package_past_its_checkpoint_stands_and
 }
 
 // L2, `quiet_or_lift`: the same with a tool's hold: `scheduling_pause_drain_incomplete`, lifted, as
-// before 0.12.72; the ladder then climbs on and ends.
+// before 0.12.72; the ladder then climbs on and ends. HOLD-WAIT (the coordinator's check 4): a host
+// package held before its next checkpoint still fails the hold and lifts it, nothing waited for
+// past the grace; the hold now asks the run nothing (it ends as its own captures end it, the ladder
+// then climbing on as before), and the failure carries `count`, the one run still in flight.
 #[test]
 fn pg2c_l2_a_tools_hold_meeting_a_host_package_past_its_checkpoint_fails_and_is_lifted() {
     let climb = climb_with_a_held_rung_run(|config| {
@@ -457,6 +460,16 @@ fn pg2c_l2_a_tools_hold_meeting_a_host_package_past_its_checkpoint_fails_and_is_
         &failed,
         &request,
         "scheduling_pause_drain_incomplete",
+    );
+    assert_eq!(
+        climb
+            .host
+            .failure_outcome_for_test(request.request_id())
+            .expect("the refused requests")
+            .expect("the hold's failure")
+            .value("count"),
+        Some(&json!(1)),
+        "HOLD-WAIT: the one run still in flight"
     );
     assert_lifted(&climb.host, before, POLICY_INSTANCE_ALIAS);
     wait_for_ladder_end(&climb.host, POLICY_INSTANCE_ALIAS);

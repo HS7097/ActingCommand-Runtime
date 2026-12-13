@@ -1708,9 +1708,9 @@ impl ContainedRunControl {
         Ok(control)
     }
 
-    /// Workflow #191 ps1 (b): an instance pause whose drain timeout expired asks the run to
-    /// stop at its next checkpoint. Returns whether this call set the reason; a run already
-    /// ending for another reason keeps that reason.
+    /// Workflow #191 ps1 (b): a person's instance pause whose drain timeout expired asks the run
+    /// to stop at its next checkpoint (HOLD-WAIT: a tool's hold never does). Returns whether this
+    /// call set the reason; a run already ending for another reason keeps that reason.
     pub(super) fn request_pause_cancel(&self) -> bool {
         self.cancellation_reason
             .compare_exchange(
@@ -1757,8 +1757,9 @@ fn pause_drain_fatal(code: impl Into<Code>) -> RequestFailure {
 }
 
 /// The two deadlines of one instance pause, fixed when it starts: runs still in flight at `drain`
-/// are asked to stop, and the pause fails if its drain or its device hand-back (Workflow #191 ps2)
-/// has not finished by `grace` (`drain` plus `SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS`).
+/// are asked to stop by a person's pause (HOLD-WAIT: never by a tool's hold), and the request
+/// answers by `grace` (`drain` plus `SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS`): a tool's hold whose
+/// drain or device hand-back (Workflow #191 ps2) has not finished by then fails.
 #[derive(Clone, Copy)]
 pub(super) struct SchedulingPauseDeadlines {
     pub(super) drain: Instant,
@@ -1785,8 +1786,10 @@ pub(super) enum PauseDrainEnd {
     Drained(SchedulingDrainSummary),
     /// The Runtime was asked to stop.
     Interrupted(SchedulingDrainSummary),
-    /// A run asked to stop had not reached its next checkpoint by the grace.
-    PastGrace(SchedulingDrainSummary),
+    /// Runs of the instance were still in flight at the grace, how many the second member says: a
+    /// run a person's pause asked to stop had not reached its next checkpoint, or (HOLD-WAIT) a run
+    /// a tool's hold waited for, asking it nothing, had not ended.
+    PastGrace(SchedulingDrainSummary, usize),
     /// A person's resume lifted the watched pause.
     Lifted(SchedulingDrainSummary),
 }
@@ -1804,15 +1807,18 @@ pub(super) fn pause_drain_interrupted() -> RequestFailure {
     )
 }
 
-/// Workflow #191 ps1: a tool's hold whose stopped runs have not reached their next checkpoint by
-/// the grace fails (`Failed`) and is lifted.
-pub(super) fn pause_drain_incomplete() -> RequestFailure {
+/// Workflow #191 ps1: a tool's hold whose drain has not ended by the grace fails (`Failed`) and is
+/// lifted. HOLD-WAIT (`contracts/scheduling-pause.md`, "Two modes"): the hold asks no run to stop,
+/// so its one cause is runs of the instance still in flight at the end of its caller's time;
+/// `count` is how many, and they go on as if no hold had been asked.
+pub(super) fn pause_drain_incomplete(runs_in_flight: usize) -> RequestFailure {
     RequestFailure::request(
         RuntimeHostError::request(
             HostCode::SchedulingPauseDrainIncomplete,
             HostLocation::DrainPausedInstance,
             RuntimeErrorCode::ContainedTaskBusy,
-        ),
+        )
+        .with_outcome_values(|outcome| outcome.count(runs_in_flight)),
         RuntimeReceiptState::Failed,
         None,
     )
@@ -13853,23 +13859,25 @@ impl HostShared {
         })
     }
 
-    /// Workflow #191 ps1 (b): waits until no contained run of `instance_id` is in flight. A
-    /// run still in flight at `stop_at` (the drain deadline) is asked to stop at its next
-    /// checkpoint (`contained_task_paused`); no lease is preempted or reclaimed. Runs asked to stop
-    /// that have not ended by `grace` end the drain short. Stage (c) (ps2) drains again with the
-    /// same deadlines when a run started after (b). #480 PG-2c: the drain answers how it ended
-    /// ([`PauseDrainEnd`]) and its caller decides by the pause's mode (a tool's hold fails,
-    /// `scheduling_pause_drain_interrupted` or `scheduling_pause_drain_incomplete`; a person's
-    /// pause is kept or stands); without `grace` (a standing pause's continuation) it waits until
-    /// the runs ended; with `watched`, the pause's alias and revision, it ends once a person's
-    /// resume lifted that pause. #480 PG-2e: with `noted`, the pause's alias and revision (stage
-    /// (b), either mode), every poll keeps what it read in the pause's way with the pause
-    /// (`note_pause_drain`: `contained_run` while a run of the instance is in flight, else
-    /// nothing), which the status answers.
+    /// Workflow #191 ps1 (b): waits until no contained run of `instance_id` is in flight. With
+    /// `stop_at` (a person's pause: the drain deadline, or now for a standing pause's
+    /// continuation), a run still in flight then is asked to stop at its next checkpoint
+    /// (`contained_task_paused`); without it (HOLD-WAIT: a tool's hold) no run is ever asked to
+    /// stop, and the drain only waits. No lease is preempted or reclaimed. Runs still in flight at
+    /// `grace` end the drain short ([`PauseDrainEnd::PastGrace`], with how many). Stage (c) (ps2)
+    /// drains again with the same deadlines when a run started after (b). #480 PG-2c: the drain
+    /// answers how it ended ([`PauseDrainEnd`]) and its caller decides by the pause's mode (a
+    /// tool's hold fails, `scheduling_pause_drain_interrupted` or
+    /// `scheduling_pause_drain_incomplete`; a person's pause is kept or stands); without `grace` (a
+    /// standing pause's continuation) it waits until the runs ended; with `watched`, the pause's
+    /// alias and revision, it ends once a person's resume lifted that pause. #480 PG-2e: with
+    /// `noted`, the pause's alias and revision (stage (b), either mode), every poll keeps what it
+    /// read in the pause's way with the pause (`note_pause_drain`: `contained_run` while a run of
+    /// the instance is in flight, else nothing), which the status answers.
     pub(super) fn drain_contained_runs_for_pause(
         &self,
         instance_id: InstanceId,
-        stop_at: Instant,
+        stop_at: Option<Instant>,
         grace: Option<Instant>,
         watched: Option<(&str, u64)>,
         noted: Option<(&str, u64)>,
@@ -13933,15 +13941,18 @@ impl HostShared {
                 return Ok(PauseDrainEnd::Drained(summary));
             }
             let now = Instant::now();
-            if now >= stop_at {
+            // HOLD-WAIT: only a person's pause asks a run to stop; a tool's hold passes no
+            // `stop_at` and waits. A person's `grace` never comes before its `stop_at`, so its runs
+            // are asked to stop at the poll that ends the drain past the grace, as before.
+            if stop_at.is_some_and(|stop_at| now >= stop_at) {
                 for (control, cancelled) in tracked.values_mut() {
                     if !*cancelled && control.request_pause_cancel() {
                         *cancelled = true;
                     }
                 }
-                if grace.is_some_and(|grace| now >= grace) {
-                    return Ok(PauseDrainEnd::PastGrace(summary));
-                }
+            }
+            if grace.is_some_and(|grace| now >= grace) {
+                return Ok(PauseDrainEnd::PastGrace(summary, tracked.len()));
             }
             thread::sleep(SCHEDULING_PAUSE_DRAIN_POLL_INTERVAL);
         }

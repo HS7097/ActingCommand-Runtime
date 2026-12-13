@@ -161,12 +161,14 @@ pub fn instance_pause_reason(
 
 /// #463 S1-7: `record start`'s pause of the instance `alias` on `client` for the recording's own
 /// reason `hold`, with the `pause` row's drain ([`LAB_PAUSE_DRAIN_TIMEOUT_MS`]): the answer waits
-/// as that pause waits (a run in flight drained, or stopped at its next checkpoint after the
-/// drain; the client waits for the receipt the drain, the pause's checkpoint grace and its IO
-/// timeout). The Runtime's result. #480 PG-2c: a tool's hold, so `quiet_or_lift`, set here and
-/// never a parameter: the instance quiet within that time, or the pause fails and is lifted (a
-/// shutdown too), so `scheduling_pause_kept_at_shutdown` never answers it. Fix round 1 (item 9):
-/// the result with its receipt's outcome, which the hold reads ([`answered_unquiet`]).
+/// for a run in flight to end (the client waits for the receipt the drain, the pause's checkpoint
+/// grace and its IO timeout, with no shorter bound of its own). The Runtime's result. #480 PG-2c: a
+/// tool's hold, so `quiet_or_lift`, set here and never a parameter: the instance quiet within that
+/// time, or the pause fails and is lifted (a shutdown too), so `scheduling_pause_kept_at_shutdown`
+/// never answers it. HOLD-WAIT: the hold asks no run to stop; a run still in flight at the end of
+/// that time fails it `scheduling_pause_drain_incomplete` (`count` the runs) and goes on, nothing
+/// held. Fix round 1 (item 9): the result with its receipt's outcome, which the hold reads
+/// ([`answered_unquiet`]).
 pub fn pause_for_recording(
     client: &RuntimeClient,
     alias: &str,

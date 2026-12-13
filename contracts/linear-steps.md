@@ -1263,7 +1263,11 @@ viewport anew; nothing of the scan before is kept. The task deadline ends the ru
 are offered in each step's waits as before. A failure in a round fails the run, and the policy's
 retry, the closing decision, the pause rules and the ladder apply by its code. A Runtime restart in
 a round interrupts the run as any; its settlement and the pools a run told `run_cap` leaves unknown
-until they are read are unchanged. The next run starts at round 1 on fresh frames.
+until they are read are unchanged. So does a person's scheduling pause once its drain timeout
+passed (`contained_task_paused`, [scheduling-pause.md](scheduling-pause.md), "Two modes"); a
+tool's hold (a placement's, a deploy's, a recording's) interrupts no round since HOLD-WAIT: it waits
+for the run to end and gives up, changing nothing, when the run outlasts its time. The next run
+starts at round 1 on fresh frames.
 
 **A known limit** (fix round 1). A run that fails publishes none of its readings, as any failed run
 today: a run without a dispatch (a direct run, a trial) that bought in some rounds and then failed
@@ -1387,8 +1391,9 @@ It then waits `settle_ms` (as a retry's interval is waited, the task's deadline 
 allowance of its own: frames of other pages and loading frames are waited through and the shared
 interrupt pages are handled as there. It goes on at `first`, whose guard judges the frame P passed
 on; P not passing within that time ends the run with `contained_task_page_unknown`, detail
-`page=<P>`. The settle is not cut short: a person's stop or a pause made during it takes effect at
-the run's next capture. A shared interrupt page's `max_per_run` counts per run and going again does
+`page=<P>`. The settle is not cut short: a person's stop, or a person's pause whose drain timeout
+passed, made during it takes effect at the run's next capture (a tool's hold stops no run). A
+shared interrupt page's `max_per_run` counts per run and going again does
 not reset it, so one that may show in every round needs a `max_per_run` of at least `at_most`. The
 rounds are `at_most` for every run, a policy dispatch's too: a loop's rounds in effect do not
 apply.

@@ -34,6 +34,10 @@ use std::time::Duration;
 /// placement and an instance's addition, and the global pause of the addition): a tool's hold,
 /// quiet or nothing within its drain and the grace (a pause that meets anything still in the way
 /// past them fails and is lifted, and a shutdown lifts it), set in code and never a parameter.
+/// HOLD-WAIT: such a hold asks no run to stop; a run still in flight past its drain and the grace
+/// fails it (`scheduling_pause_drain_incomplete`, `count` the runs) and goes on, so every operation
+/// that pauses with it ends refused at its pause step, before anything changed, its hold handed
+/// back. The pause of the instance an `instance add` added (`pause_added`) is sent with it too.
 pub(crate) const HOLD_PAUSE_MODE: SchedulingPauseMode = SchedulingPauseMode::QuietOrLift;
 
 /// #480 PG-2c fix round 1 (item 9): the result of a hold's pause, read with its receipt's outcome. A
@@ -325,7 +329,8 @@ fn resumed_of(answered: &RuntimeResult) -> Resumed {
 }
 
 /// The runs an instance pause drained: `finished` ended on their own, `cancelled` were asked to
-/// stop at their next checkpoint after the drain timeout.
+/// stop at their next checkpoint after the drain timeout (HOLD-WAIT: never by the hold's
+/// `quiet_or_lift` pause, so 0 from a Runtime that has it).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Drained {
     pub(crate) finished: u32,
@@ -351,10 +356,11 @@ pub(crate) trait RuntimeLink {
     fn config(&self, state_root: &Path) -> Result<ConfigSeen, Outcome>;
     /// The latest policy evaluation's plan, with its due tasks.
     fn plan(&self, state_root: &Path) -> Result<PlanSeen, Outcome>;
-    /// Pauses the instance `alias` with `reason`, its in-flight runs drained within
-    /// `drain_timeout_ms` (then asked to stop at their next checkpoint, never killed). #480 PG-2c
-    /// fix round 2: a pause answered before its instance was quiet is told apart
-    /// ([`PauseFailed::Stands`]).
+    /// Pauses the instance `alias` with `reason`, its in-flight runs waited for within
+    /// `drain_timeout_ms` and the Runtime's grace (HOLD-WAIT: never asked to stop; a run still in
+    /// flight then fails the pause, which the Runtime lifts). The client waits for the receipt the
+    /// drain, the grace and its IO timeout, with no shorter bound. #480 PG-2c fix round 2: a pause
+    /// answered before its instance was quiet is told apart ([`PauseFailed::Stands`]).
     fn pause(
         &self,
         state_root: &Path,

@@ -220,6 +220,9 @@ mod gate_480_pg2d;
 // own latest check found in its way, running no check; the continuation's records are decided
 // under the persist gate.
 mod gate_480_pg2e;
+// HOLD-WAIT (`runtime-client` 24): a tool's hold asks no run to stop; it waits for the run in flight
+// and, when the run outlasts its time, fails and is lifted while the run goes on.
+mod gate_hold_wait;
 // Workflow #429 R-3 (register §1.272): `start_emulator` set while the Runtime runs, on a
 // discovery-bound instance, and read in effect by every automatic emulator start.
 mod gate_r3;

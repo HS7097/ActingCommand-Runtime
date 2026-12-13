@@ -1138,7 +1138,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime's wire error code (receipt projection `code`): contained task paused. Workflow #429 R-7a: also the end of a run a player hold's drain stopped.",
+      "description": "The Runtime's wire error code (receipt projection `code`): contained task paused. A person's scheduling pause (pause_mode stand) asked the run to stop at its next checkpoint once its drain timeout passed; since HOLD-WAIT a tool's hold (quiet_or_lift) never does. Workflow #429 R-7a: also the end of a run a player hold's drain stopped.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

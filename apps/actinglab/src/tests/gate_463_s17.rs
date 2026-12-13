@@ -1492,16 +1492,26 @@ fn pg2a_a_failed_pause_that_left_no_pause_puts_the_header_back() {
     let _guard = env_lock();
     let place = Place::new();
     // A drain that did not finish within its time: the stage failed and lifted the gate it closed.
+    // HOLD-WAIT fix round 1 (X2): the failure carries its required `count`, the run still in
+    // flight, as the Runtime answers it since HOLD-WAIT.
     let runtime = ScriptedRuntime::start(&place.runtime(), |owner_epoch| {
         vec![
             ScriptedConnection::new()
                 .request(display_known(None))
                 .request(status(owner_epoch, vec![instance(INSTANCE, None)]))
                 .request(|request| {
-                    failed_in_a_stage(
+                    ScriptedAnswer::failed(
                         request,
-                        "scheduling_pause_drain_incomplete",
-                        RuntimeErrorCode::ContainedTaskBusy,
+                        RuntimeReceiptState::Failed,
+                        RuntimeErrorProjection::new(RuntimeErrorCode::ContainedTaskBusy, false)
+                            .receipt_outcome(
+                                Some(
+                                    Code::relayed("scheduling_pause_drain_incomplete")
+                                        .expect("a registered code"),
+                                ),
+                                None,
+                            )
+                            .count(1_u32),
                     )
                 })
                 .request(status(owner_epoch, vec![instance(INSTANCE, None)])),
@@ -1538,6 +1548,79 @@ fn pg2a_a_failed_pause_that_left_no_pause_puts_the_header_back() {
         operations(&record.connections[0]),
         wire(&[DISPLAY_READ, "status", "pause_scheduling", "status"])
     );
+}
+
+// HOLD-WAIT T6 (the coordinator's ruling HW1, HW4; contracts/lab-recording.md, "A recording holds
+// its instance"): the recording's hold (`quiet_or_lift`) meets a task still running at the end of
+// its time. The Runtime fails the pause as it fails such a hold since HOLD-WAIT
+// (`scheduling_pause_drain_incomplete` at `drain_paused_instance`, `ContainedTaskBusy`, `count` 1)
+// and lifts it, asking the task nothing (the host's `gate_hold_wait` pins that the run goes on and
+// ends as it would have), so the status read after it shows no pause: the start fails
+// `device_error`, its message saying that it paused nothing and started nothing and naming the
+// Runtime's code and the busy task, the earlier header put back byte for byte, no recording
+// directory, the same wire as any pause that failed in a stage.
+#[test]
+fn hold_wait_t6_a_recordings_hold_that_meets_a_running_task_starts_nothing_and_says_why() {
+    let _guard = env_lock();
+    let place = Place::new();
+    let runtime = ScriptedRuntime::start(&place.runtime(), |owner_epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(display_known(None))
+                .request(status(owner_epoch, vec![instance(INSTANCE, None)]))
+                .request(|request| {
+                    ScriptedAnswer::failed(
+                        request,
+                        RuntimeReceiptState::Failed,
+                        RuntimeErrorProjection::new(RuntimeErrorCode::ContainedTaskBusy, false)
+                            .receipt_outcome(
+                                Some(
+                                    Code::relayed("scheduling_pause_drain_incomplete")
+                                        .expect("a registered code"),
+                                ),
+                                actingcommand_contract::outcome::Location::relayed(
+                                    "drain_paused_instance",
+                                ),
+                            )
+                            .count(1_u32),
+                    )
+                })
+                .request(status(owner_epoch, vec![instance(INSTANCE, None)])),
+        ]
+    });
+    let earlier = place.write_header(&earlier_header("record_s17_earlier", "stopped", None));
+    let (code, failed) = place.start(RECORD_ID, &[]);
+    let record = runtime.finish();
+
+    assert_eq!(code, 1, "{failed}");
+    assert_eq!(failed["outcome"]["code"], "device_error", "{failed}");
+    let message = failed["message"].as_str().unwrap_or_default();
+    for said in [
+        "started nothing",
+        "scheduling_pause_drain_incomplete",
+        "contained_task_busy",
+    ] {
+        assert!(message.contains(said), "{said}: {failed}");
+    }
+    assert_eq!(failed["details"]["instance"], INSTANCE, "{failed}");
+    assert!(failed["details"].get("pause_found").is_none(), "{failed}");
+    assert_eq!(
+        fs::read(place.header_path()).expect("the earlier header"),
+        earlier,
+        "the earlier header put back as it was"
+    );
+    assert!(
+        !place.recording_dir(RECORD_ID).exists(),
+        "no recording directory"
+    );
+    assert!(record.unscripted.is_empty(), "a connection beyond the one");
+    assert_eq!(record.connections.len(), 1);
+    assert_eq!(
+        operations(&record.connections[0]),
+        wire(&[DISPLAY_READ, "status", "pause_scheduling", "status"])
+    );
+    let (_, _, drain) = pause_asked(&record.connections[0]);
+    assert_eq!(drain, 300_000, "the pause row's drain, as before");
 }
 
 #[test]

@@ -21,10 +21,10 @@
 
 use super::{
     CONNECTION_PREPARATION_CLAIM_WAIT_MS, CONNECTION_PREPARATION_WAIT_MS,
-    MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
-    RuntimeContractError, RuntimeContractResult, RuntimeControlPlaneStatus, RuntimeInstanceStatus,
-    SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS, SchedulingDrainSummary, SchedulingResumeSelfCheck,
-    StartupPackageWithheld, validate_instance_alias,
+    MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RuntimeContractError, RuntimeContractResult,
+    RuntimeControlPlaneStatus, RuntimeInstanceStatus, SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS,
+    SchedulingDrainSummary, SchedulingResumeSelfCheck, StartupPackageWithheld,
+    validate_instance_alias,
 };
 use crate::codes::RuntimeContractCode;
 use crate::outcome::CodeStr;
@@ -39,9 +39,11 @@ use std::time::Duration;
 /// shape.
 pub const PLAYER_HOLD_CLOSE_ALLOWANCE_MS: u64 = 30_000;
 
-/// Closed bounds of `AcquirePlayerHold.drain_timeout_ms`, those of an instance pause's drain.
+/// Closed bounds of `AcquirePlayerHold.drain_timeout_ms`, those of an instance pause's drain before
+/// HOLD-WAIT, which widened the pause's upper bound only (`runtime-client` 24): the player hold's
+/// stay as they were.
 pub const MIN_PLAYER_HOLD_DRAIN_TIMEOUT_MS: u64 = MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS;
-pub const MAX_PLAYER_HOLD_DRAIN_TIMEOUT_MS: u64 = MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS;
+pub const MAX_PLAYER_HOLD_DRAIN_TIMEOUT_MS: u64 = 600_000;
 
 /// The receipt-read deadline of an `AcquirePlayerHold` (R-7a §3.1): the drain timeout, the
 /// checkpoint grace and the close allowance, the receipt wait without its IO margin. `None` on

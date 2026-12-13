@@ -3229,6 +3229,63 @@ fn pg2c_pause_mode_is_stand_when_absent_and_a_closed_pair() {
     assert!(operation(Some("lift")).is_err(), "a word outside the pair");
 }
 
+/// HOLD-WAIT T5 (`runtime-client` 24; `contracts/scheduling-pause.md`, "Operations and origin
+/// gate"): the Runtime takes every drain the configuration key `install.stop.drain_timeout_ms`
+/// allows (`1_000..=3_600_000`), in either mode, and refuses one millisecond past either bound;
+/// the mode's two words are revision 12's, written as before, so a client of revision 12 to 23
+/// reads and writes them unchanged. The player hold keeps its own bound, `600_000`.
+#[test]
+fn hold_wait_t5_the_runtime_takes_every_drain_the_install_key_allows() {
+    assert_eq!(MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, 1_000);
+    assert_eq!(MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, 3_600_000);
+    assert_eq!(
+        super::player_hold::MAX_PLAYER_HOLD_DRAIN_TIMEOUT_MS,
+        600_000,
+        "the player hold's bound stays"
+    );
+    let operation = |drain_timeout_ms: u64, mode: &str| {
+        serde_json::from_value::<RuntimeOperation>(serde_json::json!({
+            "operation": "pause_scheduling",
+            "scope": {"kind": "instance", "instance_alias": "node.a"},
+            "pause_reason": "lab-place-1",
+            "drain_timeout_ms": drain_timeout_ms,
+            "pause_mode": mode,
+        }))
+        .expect("a pause decodes")
+    };
+    for mode in ["stand", "quiet_or_lift"] {
+        for taken in [
+            MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+            600_001,
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+        ] {
+            let pause = operation(taken, mode);
+            pause
+                .validate()
+                .unwrap_or_else(|error| panic!("{mode} {taken}: {error:?}"));
+            assert_eq!(
+                serde_json::to_value(&pause).expect("encodes")["pause_mode"],
+                serde_json::json!(mode),
+                "the word as revision 12 writes it"
+            );
+        }
+        for refused in [
+            MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS - 1,
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS + 1,
+        ] {
+            assert_eq!(
+                operation(refused, mode)
+                    .validate()
+                    .expect_err("out of bounds")
+                    .code()
+                    .as_str(),
+                "invalid_scheduling_pause_drain_timeout",
+                "{mode} {refused}"
+            );
+        }
+    }
+}
+
 /// #480 PG-2c (register §1.472; `runtime-client` 12): a reader of revision 12 reads the instance
 /// pause's `pause_mode` and `in_the_way` in a `Status` result; a pause without them has neither
 /// key (what a reader of revision 11 reads); a word outside `pause_obstacle` is refused at the
