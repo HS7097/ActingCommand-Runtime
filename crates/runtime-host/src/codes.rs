@@ -2790,6 +2790,8 @@ actingcommand_contract::outcome_locations! {
         RecordTrustedPolicyDispatches => "record_trusted_policy_dispatches",
         // Workflow #384 D2-S5.
         RecordFactRefreshTransitions => "record_fact_refresh_transitions",
+        // FOREIGN-WRITE fix round 1.
+        RecordVendorOutputWarnings => "record_vendor_output_warnings",
         RecoverApplicationLifecycle => "recover_application_lifecycle",
         RecoverContainedTask => "recover_contained_task",
         RecoverContainedTaskTerminal => "recover_contained_task_terminal",

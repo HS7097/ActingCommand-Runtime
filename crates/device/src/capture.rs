@@ -2960,6 +2960,7 @@ impl NemuIpcWorkerState {
     /// FOREIGN-WRITE (FW4, FW5): reads the vendor output of the native call that just returned,
     /// what the sink grew by during it, then ends the call: the sink is cut back past its bound
     /// and the gate opens until the next native call. The end runs even when the read failed.
+    /// Fix round 1 (X1): a cut back that fails is never this call's failure.
     fn record_vendor_stdio_snapshot(&mut self) -> DeviceResult<()> {
         let stdio = self
             .stdio_session
@@ -4692,6 +4693,48 @@ mod tests {
                 std::panic::resume_unwind(original)
             }
         }
+    }
+
+    /// FOREIGN-WRITE fix round 1 (X6, FW7): a worker kept after an unconfirmed failure
+    /// (`retain_unconfirmed`) while its vendor call is in progress ends that call first, so the
+    /// process-wide gate is open: another instance's call begins, within its bounded wait, and
+    /// is not refused `vendor_stdio_redirect_busy`.
+    #[cfg(windows)]
+    #[test]
+    fn foreign_write_x6_a_kept_worker_with_a_call_in_progress_leaves_the_gate_open() {
+        let mut state = NemuIpcWorkerState {
+            input: None,
+            library: None,
+            stdio_session: Some(
+                VendorStdioSession::start(None).expect("the kept worker's session"),
+            ),
+            nemu_folder: Vec::new(),
+            instance_id: 1,
+            display_id: 0,
+            connect_id: 0,
+            raw_buffer: Vec::new(),
+            frame_width: 0,
+            frame_height: 0,
+            vendor_stdio: VendorStdioLog::default(),
+        };
+        state
+            .resume_vendor_stdio()
+            .expect("the kept worker's call begins");
+        assert!(
+            state
+                .stdio_session
+                .as_ref()
+                .is_some_and(VendorStdioSession::in_call),
+            "the kept worker's call holds the gate"
+        );
+        state.retain_unconfirmed();
+        let mut other = VendorStdioSession::start(None).expect("another instance's session");
+        other
+            .resume()
+            .expect("another instance's call begins after the worker was kept");
+        assert!(other.in_call(), "another instance's call holds the gate");
+        other.suspend().expect("another instance's call ends");
+        other.finish().expect("another instance's session closes");
     }
 
     /// FOREIGN-WRITE T3 (FW4): a call's text arrives bounded, the bytes the bound left out counted;

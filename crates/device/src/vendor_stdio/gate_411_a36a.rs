@@ -16,6 +16,7 @@ use super::redirect_order::{LOAD_SLOTS, StdStream};
 #[cfg(windows)]
 use super::{VENDOR_STDIO_GATE_WAIT, VendorStdioSession, stdio_gate};
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 #[cfg(windows)]
 use std::sync::mpsc;
 #[cfg(windows)]
@@ -146,8 +147,8 @@ impl FakeProcess {
     fn reuse_closed_numbers(&mut self) -> usize {
         let mut taken = 0;
         for number in self.closed.clone() {
-            if !self.handles.contains_key(&number) {
-                self.handles.insert(number, OTHER_FILE);
+            if let Entry::Vacant(free) = self.handles.entry(number) {
+                free.insert(OTHER_FILE);
                 taken += 1;
             }
         }

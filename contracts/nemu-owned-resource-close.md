@@ -74,12 +74,17 @@ nothing else.
 - **The sink.** The daemon's start, under its owner lock and before any device opens, opens
   `vendor-output.log` in the state root, emptied (nothing reads it across restarts), with
   three handles that are never closed: an append-only one, not inheritable, owned by a CRT
-  descriptor; one that only reads, by offset; and one that cuts the file back. The start
+  descriptor; one that only reads, by offset; and one that cuts the file back. The reading and
+  the cutting handles are opened by the path after the append-only one; either on another file
+  (two known file identities that differ) is a sink that did not open. The start
   writes one stdout line, `actingd vendor_output stdout=<state> stderr=<state> sink=open`,
   `<state>` naming each standard handle (`file`, `pipe`, `char`, or `absent`, `invalid`,
-  `unknown`); a sink that does not open is `sink=unavailable (<reason>)`, and a library loaded
-  later opens one in the system's temporary directory, as a process other than the daemon
-  does.
+  `unknown`); a sink that does not open is `sink=unavailable (<reason>)` and the warning
+  `vendor_output_sink_in_temp`, and a library loaded later opens one in the system's temporary
+  directory, as a process other than the daemon does. That one is opened to be deleted when
+  the process's last handle to it closes, at the process's end. A process opens its sink once:
+  one that opened in neither place stays unavailable until the process restarts, and every
+  vendor library load fails meanwhile.
 - **The load.** The library is loaded once for its path in the process and never freed; every
   worker on that path uses the same one, and a new path (an updated emulator) loads its own.
   The load waits at the vendor gate, reads both Win32 standard slots, points both at the sink's
@@ -89,6 +94,14 @@ nothing else.
   FD1, FD2 and the process's logs are never changed or closed; a library that writes through
   the process's shared C runtime writes into the daemon's log. Another thread's own log line
   written during a load lands in the sink.
+- **An emulator updated in place.** The loaded library stays in use until the Runtime
+  restarts: an emulator updated at the same path keeps running against the copy loaded before,
+  and a library at a new path is loaded beside the old one, whose file stays in use. Restart
+  the Runtime before and after updating the emulator. Each worker that takes a loaded library
+  again compares the file at its path (file identity, length, last write time) with what the
+  load read right after it loaded; another state, an unreadable file included, is the warning
+  `vendor_library_changed`, once for each state of the file, and the worker goes on with the
+  loaded copy.
 - **A call's text.** The vendor gate (Workflow #411 A36a) lets one vendor call or one load in
   at a time, across all threads and sessions; a call or load waits at most 3 s, and a longer
   wait fails with `vendor_stdio_redirect_busy` and begins nothing. A call's text is what the
@@ -99,11 +112,27 @@ nothing else.
   library writes between two calls is in the file and belongs to no call.
 - **The bound.** When a call or a load ends with the sink longer than 1 MiB, the sink is cut
   back to empty, inside the gate, so no vendor call is in progress; the append-only handle's
-  next text lands at the new end.
+  next text lands at the new end. The bound is soft: a cut that fails (the length unread, or
+  the system refusing the cut while another process maps the file or a scanner holds it) is
+  not the call's or the load's failure, which ends as it would without the cut; the next end
+  of a call or a load tries again. The refusals are counted and given as the warning
+  `vendor_output_cut_refused` (`count`, the refusals since the last one, and `os_error`), at
+  most one in 10 minutes.
 - **No gate kept.** The gate is held only by a call in progress or a load in progress. A
   worker whose state is kept after an unconfirmed failure ends its call first; a panic in a
   call fails that instance's worker only. A vendor call that never returns keeps the gate, and
   the other instances' calls fail with `vendor_stdio_redirect_busy` meanwhile.
+- **The warnings.** `vendor_output_cut_refused`, `vendor_library_changed`,
+  `vendor_output_sink_in_temp` and `vendor_output_sink_moved` (below) wait in the process; the
+  host takes them at its start and at each tick of its sweep and writes each as its daemon
+  lines and a Warning `runtime.failed` record (`stage` `record_vendor_output_warnings`). A
+  process without a host (the Lab) keeps the first 64 and gives them nowhere. None of them
+  fails a call, a load, an open or a close.
+- **The self-test.** `lab vendor-stdio-selftest` opens a sink of its own in the system's
+  temporary directory, points both slots at it as a load does, writes one line through each
+  slot, gives the slots back and reads both lines back from the sink as `captured.stdout`
+  (`captured.stderr` stays empty); its answer's `stdout_captured` says whether they came back,
+  and it has no `stderr_captured`. The sink's file is deleted afterwards.
 
 The vendor text the Nemu worker captured is bounded: between two frames it keeps at
 most 64 KiB in at most 256 snapshots, dropping the oldest first (a single oversized
@@ -128,8 +157,10 @@ the load of its library, then the close's check.
   sink's own at its open for a session that loaded no library). The sink moved when the check
   failed, the handle no longer answers (its flags unknown), or its number or file identity
   differs from the load's; a close that found it moved is a Warning `vendor_stdio_close`
-  record. On a file system without file IDs both identities stay unknown and only a handle
-  that no longer answers is seen.
+  record, and the first such close of the process also gives the warning
+  `vendor_output_sink_moved` (see "The warnings"); the close does not fail for it. On a file
+  system without file IDs both identities stay unknown and only a handle that no longer answers
+  or a number that changed is seen.
 
 Each step carries its API, phase, roles, actual return and immediately captured CRT/Win32
 error. Handle flags come from GetHandleInformation; file identity is the volume serial and

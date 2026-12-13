@@ -236,8 +236,9 @@ pub(crate) static OWN_WITHOUT_ROW: [OwnCommand; 36] = [
     OwnCommand {
         words: "lab vendor-stdio-selftest",
         usage: "lab vendor-stdio-selftest",
-        sentence: "Internal self-test: redirects this process's stdout and stderr as around a \
-                   vendor library call, writes two lines and answers whether each was captured.",
+        sentence: "Internal self-test: points this process's standard handles at a sink of its \
+                   own as a vendor library's load does, writes two lines and answers whether \
+                   they came back.",
     },
     OwnCommand {
         words: "package dry-run",

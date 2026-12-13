@@ -13,6 +13,10 @@
 //!   the window's arithmetic on every system).
 //! - T4 (Windows): a sink past its bound is cut back to empty when a call ends, never while one
 //!   is in progress, and the next call's text arrives whole.
+//! - Fix round 1, X6 (Windows): a load that fails and a load that panics give both standard
+//!   slots their values back; a sink opened over a file a run before left starts empty; a call
+//!   whose end's cut back is refused (X1) ends well with its text, the refusal is a warning, and
+//!   the next call's end cuts the sink back.
 //!
 //! The tests write into the sink as the vendor library's runtime does: through the handle a load
 //! puts into the slots. Other tests of the process share the sink and the gate; every exact
@@ -21,10 +25,12 @@
 
 #[cfg(windows)]
 use super::{
-    VENDOR_SINK_BOUND, VendorCallText, VendorStdioCapture, VendorStdioSession, imp, stdio_gate,
-    vendor_library,
+    VENDOR_SINK_BOUND, VendorCallText, VendorStdioCapture, VendorStdioSession, imp, load,
+    stdio_gate, take_vendor_output_warnings, vendor_library,
 };
 use super::{VENDOR_STDIO_TEXT_LIMIT, call_window};
+#[cfg(windows)]
+use crate::codes::VendorOutputCode;
 #[cfg(windows)]
 use crate::{StdioApi, StdioFact, StdioPhase};
 #[cfg(windows)]
@@ -39,6 +45,10 @@ const GATE_WAIT: Duration = Duration::from_secs(10);
 /// `vendor_library` runs the load.
 #[cfg(windows)]
 const T2_LIBRARY: &str = "version.dll";
+
+/// X6's library that is not there: its load fails.
+#[cfg(windows)]
+const MISSING_LIBRARY: &str = "actingcommand-no-such-vendor-library.dll";
 
 /// The process's standard streams, read while no load can point the slots elsewhere.
 #[cfg(windows)]
@@ -249,5 +259,120 @@ fn foreign_write_t4_a_sink_past_its_bound_is_cut_back_after_a_call_and_the_next_
     );
     assert_eq!(session.snapshot().expect("its text"), written(next));
     session.suspend().expect("the next call ends");
+    session.finish().expect("the session closes");
+}
+
+/// X6's panicking load: a library's load that panics while the slots hold the sink.
+#[cfg(windows)]
+fn panicking_load() -> u8 {
+    panic!("a vendor library's load panics")
+}
+
+/// X6 (fix round 1): a library that does not load, and a load that panics, give both standard
+/// slots their values back: the slots, FD1 and FD2 are the same before and after each, and the
+/// failed library is not kept.
+#[cfg(windows)]
+#[test]
+fn foreign_write_x6_a_failed_or_panicking_load_gives_both_slots_their_values_back() {
+    let before = standard_streams();
+    let missing = std::path::Path::new(MISSING_LIBRARY);
+    let refused = vendor_library(missing)
+        .map(drop)
+        .expect_err("a library that is not there does not load");
+    assert!(refused.message().contains("failed to load"), "{refused:?}");
+    assert_eq!(
+        standard_streams(),
+        before,
+        "the slots, FD1 and FD2 after a failed load"
+    );
+    assert!(
+        super::loaded_library(missing).is_none(),
+        "a library that did not load is not kept"
+    );
+
+    let writer = imp::process_sink()
+        .expect("the process's vendor sink")
+        .writer();
+    let (panicked, after) = {
+        // A load runs inside the gate (`load::with_sink_in_slots`).
+        let _gate = stdio_gate().enter(GATE_WAIT).expect("the gate is free");
+        let caught =
+            std::panic::catch_unwind(move || load::with_sink_in_slots(writer, panicking_load));
+        (caught.is_err(), imp::standard_streams())
+    };
+    assert!(panicked, "the load panicked");
+    assert_eq!(
+        after, before,
+        "the slots, FD1 and FD2 after a panicking load"
+    );
+}
+
+/// X6 (fix round 1): the daemon's sink opened over a file a run before left (`daemon_sink`, as
+/// the start opens `vendor-output.log` in the state root) starts empty: the file and the sink
+/// are empty, and the first text written into it is all it holds.
+#[cfg(windows)]
+#[test]
+fn foreign_write_x6_a_sink_opened_over_a_file_a_run_before_left_starts_empty() {
+    let path = std::env::temp_dir().join(format!(
+        "actingcommand-vendor-output-x6-{}.log",
+        std::process::id()
+    ));
+    std::fs::write(&path, b"what a run before wrote\n").expect("the file a run before left");
+    let sink = imp::daemon_sink(&path).expect("the sink opens over the file");
+    assert_eq!(sink.length().expect("the sink's length"), 0, "the sink");
+    assert_eq!(
+        std::fs::metadata(&path).expect("the file").len(),
+        0,
+        "the file on disk"
+    );
+    let first = "the first line of this run\n";
+    imp::write_as_vendor(&sink, first.as_bytes()).expect("the library writes");
+    assert_eq!(sink.call_text(0).expect("the sink's text"), written(first));
+    // The sink's reading handles close here; its write handle stays open (FW2).
+    drop(sink);
+    std::fs::remove_file(path).expect("the test's file is removed");
+}
+
+/// X1, X6 (fix round 1): a call that wrote past the bound and whose end's cut back is refused, as
+/// while another process maps the file, gets its text and ends well; the refusal is the warning
+/// `vendor_output_cut_refused`; the next call's text arrives whole, and its end cuts the sink back
+/// (read inside the call after it, as T4 reads it).
+#[cfg(windows)]
+#[test]
+fn foreign_write_x1_a_refused_cut_fails_no_call_and_the_next_call_cuts_again() {
+    let sink = imp::process_sink().expect("the process's vendor sink");
+    let mut session = VendorStdioSession::start(None).expect("a session");
+    session.resume().expect("the call begins");
+    let past = vec![b'r'; VENDOR_SINK_BOUND as usize + 1];
+    imp::write_as_vendor(sink, &past).expect("the library writes past the bound");
+    let text = session.snapshot().expect("the call's text");
+    assert_eq!(text.capture.stdout, "r".repeat(VENDOR_STDIO_TEXT_LIMIT));
+    imp::REFUSE_NEXT_CUT.set(true);
+    session
+        .suspend()
+        .expect("the call ends although its cut back was refused");
+    assert!(
+        !imp::REFUSE_NEXT_CUT.get(),
+        "the call's end tried to cut the sink back"
+    );
+    assert!(
+        take_vendor_output_warnings()
+            .iter()
+            .any(|warning| warning.is(VendorOutputCode::VendorOutputCutRefused)),
+        "the refused cut is a warning"
+    );
+
+    session.resume().expect("the next call begins");
+    let next = "the next call, after the refused cut\n";
+    imp::write_as_vendor(sink, next.as_bytes()).expect("the library writes");
+    assert_eq!(session.snapshot().expect("its text"), written(next));
+    session.suspend().expect("the next call ends");
+
+    session.resume().expect("the call after it begins");
+    assert!(
+        sink.length().expect("the sink's length") < VENDOR_SINK_BOUND,
+        "the next call's end cut the sink back"
+    );
+    session.suspend().expect("the call after it ends");
     session.finish().expect("the session closes");
 }

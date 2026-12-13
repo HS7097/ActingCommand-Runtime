@@ -232,10 +232,19 @@ pub(super) fn owned_handle(
         return value;
     }
     value.flags = StdioFact::Known(flags);
+    value.file_identity = file_identity(handle as *mut c_void);
+    value
+}
+
+/// The volume serial and 128-bit file ID of the file `handle`, a handle the process holds,
+/// refers to (`GetFileInformationByHandleEx`, `FileIdInfo`); FOREIGN-WRITE fix round 1 also reads
+/// it for the vendor sink's reading and cutting handles (X7) and a vendor library's file (X3).
+pub(super) fn file_identity(handle: *mut c_void) -> StdioFact<StdioFileIdentity> {
+    let _error_state = NativeErrorState::save();
     let mut info = FileIdInfo::default();
-    value.file_identity = if unsafe {
+    if unsafe {
         GetFileInformationByHandleEx(
-            handle as *mut c_void,
+            handle,
             18,
             (&mut info as *mut FileIdInfo).cast(),
             std::mem::size_of::<FileIdInfo>() as u32,
@@ -248,8 +257,7 @@ pub(super) fn owned_handle(
             volume_serial: info.volume_serial,
             file_id: info.file_id,
         })
-    };
-    value
+    }
 }
 
 /// Read only the fixed Win32 table slot. Metadata is copied from a simultaneous

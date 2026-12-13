@@ -19,8 +19,16 @@
 //! - FW5: past its bound (1 MiB) the sink is cut back to empty when a call ends, inside the gate.
 //! - FW6: a session's close checks that the handle its library's load put into the slots is still
 //!   the sink (its file identity), in the session's facts.
+//! - Fix round 1 (the coordinator's ruling of 2026-12-13, X1 to X8): a cut back that fails fails
+//!   no call and no load, and is tried again when the next call ends (X1); a library taken again
+//!   whose file at its path is no longer the one it loaded is a warning, once per state of the
+//!   file (X3); the sink in the system's temporary directory is deleted when the process ends
+//!   (X4); a close that finds the sink moved is a warning too (X5); the sink's three handles must
+//!   be one file (X7). The warnings wait in the process until the host takes them
+//!   ([`take_vendor_output_warnings`]) and writes each as its daemon lines and a Warning record.
 
 use crate::{DeviceError, DeviceResourceCloseOutcome, DeviceResult};
+use actingcommand_contract::outcome::Outcome;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -109,8 +117,9 @@ impl std::fmt::Display for VendorOutputStart {
 /// FW2, FW5, FW6: the daemon's start, under its owner lock and before any device opens. It reads
 /// whether the process's two standard handles are valid and opens the vendor sink, the file
 /// `vendor-output.log` in `state_root`, emptied: nothing reads it across restarts. A sink this
-/// cannot open is the answer's reason; a library loaded later then opens one in the system's
-/// temporary directory, as a process other than the daemon does.
+/// cannot open is the answer's reason and (X4) the warning `vendor_output_sink_in_temp`; a library
+/// loaded later then opens one in the system's temporary directory, as a process other than the
+/// daemon does.
 pub fn open_vendor_output_sink(state_root: &Path) -> VendorOutputStart {
     #[cfg(windows)]
     {
@@ -150,6 +159,50 @@ fn write_vendor_stdio_diagnostic_noise() -> DeviceResult<()> {
     imp::write_win32_handle(imp::STD_ERROR_HANDLE, b"nemu dll init stderr diagnostic\n")
 }
 
+/// Fix round 1: the warnings about the vendor output the process gave and the host has not taken
+/// yet, at most [`MAX_UNTAKEN_VENDOR_OUTPUT_WARNINGS`] (a process without a host, the Lab, keeps
+/// the first ones and gives them nowhere).
+static VENDOR_OUTPUT_WARNINGS: Mutex<Vec<Outcome>> = Mutex::new(Vec::new());
+
+#[cfg(windows)]
+const MAX_UNTAKEN_VENDOR_OUTPUT_WARNINGS: usize = 64;
+
+/// Fix round 1: keeps `warning` until the host takes it. Nothing fails for it.
+#[cfg(windows)]
+fn warn(warning: Outcome) {
+    let mut untaken = VENDOR_OUTPUT_WARNINGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if untaken.len() < MAX_UNTAKEN_VENDOR_OUTPUT_WARNINGS {
+        untaken.push(warning);
+    }
+}
+
+/// Fix round 1 (`contracts/nemu-owned-resource-close.md`, "Vendor output"): the warnings about
+/// the vendor output given since the last call, in order: `vendor_output_cut_refused` (X1),
+/// `vendor_library_changed` (X3), `vendor_output_sink_in_temp` (X4), `vendor_output_sink_moved`
+/// (X5). The host takes them at its start and at each tick of its sweep and writes each as its
+/// daemon lines and a Warning `runtime.failed` record.
+pub fn take_vendor_output_warnings() -> Vec<Outcome> {
+    std::mem::take(
+        &mut *VENDOR_OUTPUT_WARNINGS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+    )
+}
+
+/// X5: the first close of the process that found the sink moved gives the warning
+/// `vendor_output_sink_moved`; a later close finds the same state and gives none.
+#[cfg(windows)]
+fn warn_sink_moved() {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        warn(Outcome::new(
+            crate::codes::VendorOutputCode::VendorOutputSinkMoved,
+        ));
+    }
+}
+
 /// FW1: a vendor library, loaded once for its path in the process and never freed, so no worker's
 /// close unloads it and a C runtime it carries keeps the handles it copied at its load.
 pub(crate) struct VendorLibrary {
@@ -158,6 +211,12 @@ pub(crate) struct VendorLibrary {
     /// FW6: what its load did to the two Win32 standard slots.
     #[cfg(windows)]
     slots: load::SlotRecord,
+    /// X3: the file at `path` as the load read it, and the last other state of it a take warned
+    /// about.
+    #[cfg(windows)]
+    file: imp::LibraryFile,
+    #[cfg(windows)]
+    warned_file: Mutex<Option<imp::LibraryFile>>,
 }
 
 impl VendorLibrary {
@@ -170,13 +229,42 @@ impl VendorLibrary {
 /// new path (the emulator was updated) loads its own.
 static LIBRARIES: Mutex<Vec<&'static VendorLibrary>> = Mutex::new(Vec::new());
 
+/// The library the process loaded for `path`, taken again: on Windows (X3) its file is checked
+/// first.
 fn loaded_library(path: &Path) -> Option<&'static VendorLibrary> {
-    LIBRARIES
+    let library = LIBRARIES
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
         .copied()
-        .find(|library| library.path == path)
+        .find(|library| library.path == path)?;
+    #[cfg(windows)]
+    check_library_file(library);
+    Some(library)
+}
+
+/// X3: the library stays loaded until the process ends, so an emulator updated in place keeps
+/// using the copy loaded before. Each take compares the file at the library's path (its file
+/// identity, length and last write time) with what the load read: another state is the warning
+/// `vendor_library_changed`, once for each state; the take goes on with the loaded copy.
+#[cfg(windows)]
+fn check_library_file(library: &VendorLibrary) {
+    let now = imp::LibraryFile::at(&library.path);
+    if now == library.file {
+        return;
+    }
+    let mut warned = library
+        .warned_file
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if warned.as_ref() == Some(&now) {
+        return;
+    }
+    *warned = Some(now);
+    drop(warned);
+    warn(Outcome::new(
+        crate::codes::VendorOutputCode::VendorLibraryChanged,
+    ));
 }
 
 /// FW1: keeps `library` until the process ends.
@@ -294,15 +382,16 @@ impl VendorStdioSession {
     }
 
     /// Ends the call in progress: the sink is cut back to empty past its bound (FW5), then the
-    /// gate opens, also when the cut failed. No call in progress: nothing.
+    /// gate opens. X1: a cut that fails is not this call's failure; the call ends as it would
+    /// without the cut, and the next call's end tries again. No call in progress: nothing.
     pub(crate) fn suspend(&mut self) -> DeviceResult<()> {
         self.open()?;
         let Some(call) = self.call.take() else {
             return Ok(());
         };
-        let cut = self.sink.cut_back_past_bound();
+        self.sink.cut_back_past_bound();
         drop(call);
-        cut
+        Ok(())
     }
 
     /// FW7: ends a call in progress without reading it, so the gate opens; for a worker whose
@@ -314,7 +403,8 @@ impl VendorStdioSession {
     /// The session's close, once (repeated closes answer the first's result): a call still in
     /// progress ends, so the gate opens, and the facts are what its library's load did to the
     /// slots, then the check of FW6: the handle that load put into the slots, as it is now,
-    /// beside the load's record of it.
+    /// beside the load's record of it. X5: a check that found the sink moved is also the warning
+    /// `vendor_output_sink_moved`; the close does not fail for it.
     pub(crate) fn finish(&mut self) -> DeviceResult<DeviceResourceCloseOutcome> {
         if let Some(result) = &self.close_result {
             return result.clone();
@@ -328,7 +418,9 @@ impl VendorStdioSession {
             }
             loaded = library.slots.sink();
         }
-        self.sink.check(loaded, &mut facts);
+        if self.sink.check(loaded, &mut facts) {
+            warn_sink_moved();
+        }
         let result =
             Ok(DeviceResourceCloseOutcome::confirmed(1)
                 .with_vendor_stdio(std::sync::Arc::new(facts)));
@@ -480,19 +572,23 @@ mod imp {
     use super::{
         VENDOR_SINK_BOUND, VENDOR_STDIO_GATE_WAIT, VENDOR_STDIO_TEXT_LIMIT, VendorCallText,
         VendorLibrary, VendorOutputStart, VendorStdioCapture, call_window, keep_library, load,
-        load_refused, loaded_library, native_facts, stdio_gate,
+        load_refused, loaded_library, native_facts, stdio_gate, warn,
     };
+    use crate::codes::VendorOutputCode;
     use crate::{
-        DeviceError, DeviceResult, StdioApi, StdioPhase, StdioReference, StdioReferenceFact,
-        VendorStdioFacts,
+        DeviceError, DeviceResult, StdioApi, StdioFact, StdioFileIdentity, StdioPhase,
+        StdioReference, StdioReferenceFact, VendorStdioFacts,
     };
+    use actingcommand_contract::outcome::Outcome;
     use std::ffi::c_void;
     use std::fs::{File, OpenOptions};
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::fs::FileExt;
+    use std::os::windows::fs::{FileExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
     use std::path::{Path, PathBuf};
-    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Mutex, OnceLock, PoisonError};
+    use std::time::{Duration, Instant, SystemTime};
 
     pub(super) const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     pub(super) const STD_ERROR_HANDLE: u32 = -12i32 as u32;
@@ -503,8 +599,30 @@ mod imp {
     const FILE_APPEND_DATA: u32 = 0x0004;
     const FILE_READ_ATTRIBUTES: u32 = 0x0080;
     const SYNCHRONIZE: u32 = 0x0010_0000;
+    /// X4: the right a handle opened to be deleted at its close needs, and that flag.
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    /// Reading, writing and deleting shared (`FILE_SHARE_READ | FILE_SHARE_WRITE |
+    /// FILE_SHARE_DELETE`).
+    const SHARE_ALL: u32 = 0x0007;
     /// FW5: the sink's file in the daemon's state root.
     const SINK_FILE: &str = "vendor-output.log";
+    /// X1: a refused cut back gives its warning at most this often; the refusals between two
+    /// warnings are counted in the next.
+    const CUT_REFUSAL_WARNING_EVERY: Duration = Duration::from_secs(10 * 60);
+    /// X1, X6: what a cut back answers while another process maps the file
+    /// (`ERROR_USER_MAPPED_FILE`), as a test's refused cut answers.
+    #[cfg(test)]
+    const ERROR_USER_MAPPED_FILE: i32 = 1224;
+
+    #[cfg(test)]
+    thread_local! {
+        /// X1, X6: the next cut back this thread makes is refused, as while another process
+        /// maps the file.
+        pub(super) static REFUSE_NEXT_CUT: std::cell::Cell<bool> = const {
+            std::cell::Cell::new(false)
+        };
+    }
 
     #[link(name = "ucrt")]
     unsafe extern "C" {
@@ -538,10 +656,21 @@ mod imp {
         opened: StdioReferenceFact,
         reader: File,
         cutter: File,
+        /// X1: the cuts back that failed.
+        refusals: Mutex<CutRefusals>,
+    }
+
+    /// X1: the cuts back that failed since the last warning, and when that warning was given.
+    #[derive(Default)]
+    struct CutRefusals {
+        unwarned: u64,
+        warned_at: Option<Instant>,
     }
 
     impl VendorSink {
-        fn open(path: &Path) -> std::io::Result<Self> {
+        /// Opens the sink at `path`, emptied (`CREATE_ALWAYS`); X4: with `delete_on_close`, the
+        /// file goes when the process's last handle to it closes, at the process's end.
+        fn open(path: &Path, delete_on_close: bool) -> std::io::Result<Self> {
             use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
             use windows_sys::Win32::Storage::FileSystem::{
                 CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE,
@@ -552,16 +681,21 @@ mod imp {
                 .encode_wide()
                 .chain(std::iter::once(0))
                 .collect::<Vec<_>>();
+            let (delete, delete_flag) = if delete_on_close {
+                (DELETE, FILE_FLAG_DELETE_ON_CLOSE)
+            } else {
+                (0, 0)
+            };
             // Null security attributes: the handle is not inheritable. Reading, writing and
             // deleting stay shared, so the reader and the cutter can open the file too.
             let handle = unsafe {
                 CreateFileW(
                     wide.as_ptr(),
-                    FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                    FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | delete,
                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                     std::ptr::null(),
                     CREATE_ALWAYS,
-                    FILE_ATTRIBUTE_NORMAL,
+                    FILE_ATTRIBUTE_NORMAL | delete_flag,
                     std::ptr::null_mut(),
                 )
             };
@@ -578,12 +712,30 @@ mod imp {
                     "the C runtime refused the vendor sink's handle"
                 }));
             }
-            let others = OpenOptions::new().read(true).open(path).and_then(|reader| {
-                OpenOptions::new()
-                    .write(true)
-                    .open(path)
-                    .map(|cutter| (reader, cutter))
-            });
+            let opened = native_facts::owned_fd(writer, StdioReference::CaptureStdout);
+            let others = OpenOptions::new()
+                .read(true)
+                .open(path)
+                .and_then(|reader| {
+                    // Reading too, so its file identity can be read (X7).
+                    OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(path)
+                        .map(|cutter| (reader, cutter))
+                })
+                .and_then(|(reader, cutter)| {
+                    // X7: the reader and the cutter were opened by the path after the writer;
+                    // either on another file is a sink that did not open.
+                    if another_file(&opened.file_identity, reader.as_raw_handle())
+                        || another_file(&opened.file_identity, cutter.as_raw_handle())
+                    {
+                        return Err(std::io::Error::other(
+                            "the vendor sink's reading or cutting handle is another file",
+                        ));
+                    }
+                    Ok((reader, cutter))
+                });
             let (reader, cutter) = match others {
                 Ok(others) => others,
                 Err(error) => {
@@ -597,10 +749,11 @@ mod imp {
                 }
             };
             Ok(Self {
-                opened: native_facts::owned_fd(writer, StdioReference::CaptureStdout),
+                opened,
                 writer,
                 reader,
                 cutter,
+                refusals: Mutex::default(),
             })
         }
 
@@ -661,25 +814,67 @@ mod imp {
 
         /// FW5: past its bound the sink is cut back to empty. Called inside the gate once a call
         /// or a load ended, so no vendor call is in progress; the append-only writer's next text
-        /// lands at the new end.
-        pub(super) fn cut_back_past_bound(&self) -> DeviceResult<()> {
-            if self.length()? <= VENDOR_SINK_BOUND {
-                return Ok(());
+        /// lands at the new end. X1: the bound is soft. A cut that fails (its length unread, or
+        /// the cut refused while another process maps the file or a scanner holds it) fails
+        /// nothing and answers nothing: it is counted, given as the warning
+        /// `vendor_output_cut_refused` at most once per [`CUT_REFUSAL_WARNING_EVERY`] with the
+        /// refusals since the last, and the next end of a call or a load tries again.
+        pub(super) fn cut_back_past_bound(&self) {
+            let cut = self.reader.metadata().and_then(|metadata| {
+                if metadata.len() <= VENDOR_SINK_BOUND {
+                    Ok(())
+                } else {
+                    self.cut()
+                }
+            });
+            if let Err(error) = cut {
+                self.cut_refused(&error);
             }
-            self.cutter.set_len(0).map_err(|error| {
-                DeviceError::fatal(format!("failed to cut the vendor sink back: {error}"))
-            })
+        }
+
+        /// FW5: cuts the file back to empty.
+        fn cut(&self) -> std::io::Result<()> {
+            #[cfg(test)]
+            if REFUSE_NEXT_CUT.replace(false) {
+                return Err(std::io::Error::from_raw_os_error(ERROR_USER_MAPPED_FILE));
+            }
+            self.cutter.set_len(0)
+        }
+
+        /// X1: one cut that failed with `error`.
+        fn cut_refused(&self, error: &std::io::Error) {
+            let mut refusals = self.refusals.lock().unwrap_or_else(PoisonError::into_inner);
+            refusals.unwarned = refusals.unwarned.saturating_add(1);
+            let now = Instant::now();
+            if refusals
+                .warned_at
+                .is_some_and(|at| now.saturating_duration_since(at) < CUT_REFUSAL_WARNING_EVERY)
+            {
+                return;
+            }
+            let mut warning =
+                Outcome::new(VendorOutputCode::VendorOutputCutRefused).count(refusals.unwarned);
+            if let Some(code) = error.raw_os_error() {
+                warning = warning.os_error(code);
+            }
+            refusals.unwarned = 0;
+            refusals.warned_at = Some(now);
+            drop(refusals);
+            warn(warning);
         }
 
         /// FW6: the check at a session's close: the writer's handle as it is now (`after`: its
         /// handle, flags and file identity), beside the load's record of it (`related`; the
         /// sink's own at its open when the session loaded no library). A close step reading the
-        /// sink's descriptor (`get_osfhandle` of `capture_stdout`).
+        /// sink's descriptor (`get_osfhandle` of `capture_stdout`). X5: whether the sink moved,
+        /// read from the step as the record's reader reads it (`VendorStdioFacts::sink_moved` of
+        /// the contract): the check failed, the handle no longer answers, or its number or file
+        /// identity differs from the load's.
         pub(super) fn check(
             &self,
             loaded: Option<&StdioReferenceFact>,
             facts: &mut VendorStdioFacts,
-        ) {
+        ) -> bool {
             let handle = unsafe { _get_osfhandle(self.writer) };
             let error = (handle == -1).then(native_facts::crt_error);
             let mut step = native_facts::step(
@@ -690,20 +885,75 @@ mod imp {
                 handle as i64,
                 error.clone(),
             );
-            step.after = Some(native_facts::owned_handle(
+            let now = native_facts::owned_handle(
                 self.writer,
                 StdioReference::CaptureStdout,
                 handle,
                 error,
-            ));
-            step.related = Some(loaded.unwrap_or(&self.opened).clone());
+            );
+            let loaded = loaded.unwrap_or(&self.opened);
+            let moved = step.error.is_some()
+                || !matches!(now.flags, StdioFact::Known(_))
+                || now.handle != loaded.handle
+                || now.file_identity != loaded.file_identity;
+            step.after = Some(now);
+            step.related = Some(loaded.clone());
             facts.push(step);
+            moved
+        }
+    }
+
+    /// X7: whether `handle` is another file than the sink's writer (`sink`, its file identity).
+    /// Only two known identities that differ say so: a file system without file IDs tells
+    /// nothing, and nothing is refused for it.
+    fn another_file(sink: &StdioFact<StdioFileIdentity>, handle: *mut c_void) -> bool {
+        match (sink, native_facts::file_identity(handle)) {
+            (StdioFact::Known(sink), StdioFact::Known(other)) => *sink != other,
+            _ => false,
+        }
+    }
+
+    /// X3: the file at a vendor library's path, as a load or a later take reads it: its file
+    /// identity, length and last write time (`None` when the system gives none), or the OS error
+    /// of the read that failed.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) enum LibraryFile {
+        Read {
+            identity: StdioFact<StdioFileIdentity>,
+            length: u64,
+            written: Option<SystemTime>,
+        },
+        Unreadable {
+            os_error: Option<i32>,
+        },
+    }
+
+    impl LibraryFile {
+        /// The file at `path` now, opened only to read its attributes, every sharing allowed.
+        pub(super) fn at(path: &Path) -> Self {
+            let read = OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .share_mode(SHARE_ALL)
+                .open(path)
+                .and_then(|file| file.metadata().map(|metadata| (file, metadata)));
+            match read {
+                Ok((file, metadata)) => Self::Read {
+                    identity: native_facts::file_identity(file.as_raw_handle()),
+                    length: metadata.len(),
+                    written: metadata.modified().ok(),
+                },
+                Err(error) => Self::Unreadable {
+                    os_error: error.raw_os_error(),
+                },
+            }
         }
     }
 
     /// FW2: the process's sink: the daemon's, opened by its start in the state root, or (a
     /// process other than the daemon, or a daemon whose own did not open) one opened in the
-    /// system's temporary directory when it is first needed.
+    /// system's temporary directory when it is first needed, deleted when the process ends (X4).
+    /// Either is opened once: a sink that opened in neither place stays unavailable until the
+    /// process restarts, and every library load fails meanwhile.
     static SINK: OnceLock<Result<VendorSink, String>> = OnceLock::new();
 
     pub(super) fn process_sink() -> DeviceResult<&'static VendorSink> {
@@ -712,7 +962,7 @@ mod imp {
                 "actingcommand-vendor-output-{}.log",
                 std::process::id()
             ));
-            VendorSink::open(&path).map_err(|error| error.to_string())
+            VendorSink::open(&path, true).map_err(|error| error.to_string())
         })
         .as_ref()
         .map_err(|reason| DeviceError::fatal(format!("vendor output sink unavailable: {reason}")))
@@ -721,17 +971,33 @@ mod imp {
     pub(super) fn open_daemon_sink(state_root: &Path) -> VendorOutputStart {
         let stdout = standard_handle_state(STD_OUTPUT_HANDLE);
         let stderr = standard_handle_state(STD_ERROR_HANDLE);
-        let sink = match VendorSink::open(&state_root.join(SINK_FILE)) {
-            Ok(sink) => SINK
-                .set(Ok(sink))
-                .map_err(|_| "another vendor sink was open already".to_owned()),
-            Err(error) => Err(error.to_string()),
+        let (sink, os_error) = match daemon_sink(&state_root.join(SINK_FILE)) {
+            Ok(sink) => (
+                SINK.set(Ok(sink))
+                    .map_err(|_| "another vendor sink was open already".to_owned()),
+                None,
+            ),
+            Err(error) => (Err(error.to_string()), error.raw_os_error()),
         };
+        if sink.is_err() {
+            // X4: the start's line says why; the warning says it in the daemon's log too.
+            let mut warning = Outcome::new(VendorOutputCode::VendorOutputSinkInTemp);
+            if let Some(code) = os_error {
+                warning = warning.os_error(code);
+            }
+            warn(warning);
+        }
         VendorOutputStart {
             stdout,
             stderr,
             sink,
         }
+    }
+
+    /// FW5: the daemon's sink at `path`, emptied (a file a run before left starts empty), kept on
+    /// disk when the process ends.
+    pub(super) fn daemon_sink(path: &Path) -> std::io::Result<VendorSink> {
+        VendorSink::open(path, false)
     }
 
     /// FW6: one standard handle of the process, as the start's line names it.
@@ -755,7 +1021,9 @@ mod imp {
 
     /// FW1, FW2: loads the library at `path` inside the gate, both standard slots holding the
     /// sink, and keeps it, also when giving the slots back failed (that failure is the answer
-    /// then); with the text its load wrote into the sink.
+    /// then); with the text its load wrote into the sink. X3: the file at `path` is read right
+    /// after the load, what later takes compare with. X1: the cut back after the load fails no
+    /// load.
     pub(super) fn load_library(
         path: &Path,
     ) -> DeviceResult<(&'static VendorLibrary, VendorCallText)> {
@@ -774,6 +1042,8 @@ mod imp {
                     path: path.to_path_buf(),
                     library,
                     slots: loaded.record,
+                    file: LibraryFile::at(path),
+                    warned_file: Mutex::new(None),
                 });
                 given_back?;
                 library
@@ -788,7 +1058,7 @@ mod imp {
             }
         };
         let text = sink.call_text(start)?;
-        sink.cut_back_past_bound()?;
+        sink.cut_back_past_bound();
         Ok((library, text))
     }
 
@@ -800,7 +1070,7 @@ mod imp {
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
-        let sink = VendorSink::open(&path).map_err(|error| {
+        let sink = VendorSink::open(&path, false).map_err(|error| {
             DeviceError::fatal(format!(
                 "failed to open the vendor stdio selftest's sink {}: {error}",
                 path.display()

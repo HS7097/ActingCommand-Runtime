@@ -490,6 +490,33 @@ actingcommand_contract::outcome_codes! {
 }
 // Workflow #411 A36a (end).
 
+// FOREIGN-WRITE fix round 1: the vendor output's warnings (begin).
+actingcommand_contract::outcome_codes! {
+    /// FOREIGN-WRITE fix round 1 (the coordinator's ruling of 2026-12-13, X1, X3, X4, X5;
+    /// `contracts/nemu-owned-resource-close.md`, "Vendor output"): the warnings about the vendor
+    /// sink and the vendor library (`crate::vendor_stdio`). They wait in the process until the
+    /// host takes them, which writes each as its daemon lines and a Warning `runtime.failed`
+    /// record; nothing failed. Every entry is pending.
+    pub enum VendorOutputCode {
+        /// X1: a cut back of the vendor sink past its bound failed (value `count`, the refusals
+        /// since the last such warning, at most one per 10 minutes, and `os_error` when the
+        /// system gave one); no call or load failed, and the next end of one tries again.
+        VendorOutputCutRefused => "vendor_output_cut_refused": warning / none,
+        /// X3: a vendor library taken again for its path finds the file there no longer the one
+        /// it loaded (its file identity, length or last write time); the loaded copy stays in
+        /// use until the Runtime restarts. Once for each state of the file.
+        VendorLibraryChanged => "vendor_library_changed": warning / none,
+        /// X4: the daemon's start could not open its vendor sink in the state root (value
+        /// `os_error` when the system gave one); a library loaded later opens one in the
+        /// system's temporary directory.
+        VendorOutputSinkInTemp => "vendor_output_sink_in_temp": warning / none,
+        /// X5: a session's close found the handle a library's load put into the standard slots
+        /// no longer the vendor sink (FW6). Once per process.
+        VendorOutputSinkMoved => "vendor_output_sink_moved": warning / none,
+    }
+}
+// FOREIGN-WRITE fix round 1 (end).
+
 // Workflow #503 IOS-SHOT-RETRY: an iOS handset's refused picture request asked again (begin).
 actingcommand_contract::outcome_codes! {
     /// Workflow #503 IOS-SHOT-RETRY (`contracts/device-binding.md`, "An iOS handset", "The

@@ -6269,3 +6269,14 @@ tests = [
     "actingcommand-device::lib::vendor_stdio::tests::the_selftest_reads_both_lines_back_from_its_own_sink",
 ]
 incident = ["FOREIGN-WRITE"]
+
+# FOREIGN-WRITE fix round 1 (the coordinator's ruling of 12-13, X1 and X6; contracts/nemu-owned-resource-close.md, "Vendor output"), Windows: a worker kept after an unconfirmed failure (retain_unconfirmed) while its vendor call is in progress ends that call, so another instance's call begins at the process-wide gate; a library that does not load and a load that panics give both standard slots their values back (the slots, FD1 and FD2 the same before and after each) and the failed library is not kept; the daemon's sink opened over a file a run before left starts empty, the file on disk too, and holds only the first line written into it; a call past the sink's bound whose end's cut back is refused (as while another process maps the file) gets its text and ends well, the refusal is the warning vendor_output_cut_refused, the next call's text arrives whole and its end cuts the sink back.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::tests::foreign_write_x6_a_kept_worker_with_a_call_in_progress_leaves_the_gate_open",
+    "actingcommand-device::lib::vendor_stdio::gate_foreign_write::foreign_write_x6_a_failed_or_panicking_load_gives_both_slots_their_values_back",
+    "actingcommand-device::lib::vendor_stdio::gate_foreign_write::foreign_write_x6_a_sink_opened_over_a_file_a_run_before_left_starts_empty",
+    "actingcommand-device::lib::vendor_stdio::gate_foreign_write::foreign_write_x1_a_refused_cut_fails_no_call_and_the_next_call_cuts_again",
+]
+incident = ["FOREIGN-WRITE"]
