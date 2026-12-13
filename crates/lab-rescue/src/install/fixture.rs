@@ -1143,8 +1143,13 @@ pub(super) struct FakeRuntime {
     /// HOLD-WAIT: by alias, the runs still in flight on the instance at the end of a tool's hold's
     /// time (none by default): every pause of that instance fails as the Runtime fails such a hold
     /// (`scheduling_pause_drain_incomplete`, `count` these runs), the Runtime having lifted it, so
-    /// the instance shows no pause after it; the runs go on, which nothing here models.
+    /// the instance shows no pause after it; the runs go on, which nothing here models. Fix round 1
+    /// (X1): such a pause answers when the Runtime does, at the end of the drain it asked for and
+    /// the grace (`SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS`), the fake clock moved on by both.
     pub(super) incomplete_pause: RefCell<BTreeMap<String, u32>>,
+    /// HOLD-WAIT fix round 1 (X1): every instance pause asked, in order: its alias, the fake time it
+    /// was asked at and the drain it asked for.
+    pub(super) pause_drains: RefCell<Vec<(String, u64, u64)>>,
     /// The Runtime goes away right after it answered readiness (its process died).
     pub(super) dies_after_ready: Cell<bool>,
     /// The `StartReport` read fails (not as an older build's: the connection failed).
@@ -1307,6 +1312,7 @@ impl FakeRuntime {
             refuse_pause: RefCell::new(Vec::new()),
             unquiet_pause: RefCell::new(Vec::new()),
             incomplete_pause: RefCell::new(BTreeMap::new()),
+            pause_drains: RefCell::new(Vec::new()),
             dies_after_ready: Cell::new(false),
             report_fails: Cell::new(false),
             calls: RefCell::new(Vec::new()),
@@ -1693,8 +1699,11 @@ impl RuntimeLink for FakeRuntime {
         _state_root: &Path,
         alias: &str,
         reason: &SchedulingPauseReason,
-        _drain_timeout_ms: u64,
+        drain_timeout_ms: u64,
     ) -> Result<Drained, PauseFailed> {
+        self.pause_drains
+            .borrow_mut()
+            .push((alias.to_owned(), self.clock.get(), drain_timeout_ms));
         if !self.running.get() {
             return Err(PauseFailed::Failed(refused()));
         }
@@ -1721,6 +1730,12 @@ impl RuntimeLink for FakeRuntime {
             self.calls
                 .borrow_mut()
                 .push(format!("pause {alias} {reason} incomplete"));
+            // Fix round 1 (X1): the Runtime answers at the end of the drain and the grace.
+            self.clock.set(
+                self.clock.get()
+                    + drain_timeout_ms
+                    + actingcommand_contract::SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS,
+            );
             return Err(PauseFailed::Failed(drain_incomplete(in_flight)));
         }
         // #480 PG-2c fix round 2 (item 2): answered before the instance was quiet; it stands.
@@ -1750,15 +1765,20 @@ impl RuntimeLink for FakeRuntime {
         drain_timeout_ms: u64,
     ) -> Vec<(String, Result<Drained, PauseFailed>)> {
         self.batches.borrow_mut().push(aliases.to_vec());
-        aliases
-            .iter()
-            .map(|alias| {
-                (
-                    alias.clone(),
-                    self.pause(state_root, alias, reason, drain_timeout_ms),
-                )
-            })
-            .collect()
+        // HOLD-WAIT fix round 1 (X1): the pauses asked at once run side by side, as the machine's
+        // Runtime runs them: each is asked at the batch's start, and the batch answers when the
+        // last of them did (the fake clock at the latest end, not at the sum of them).
+        let start = self.clock.get();
+        let mut end = start;
+        let mut answers = Vec::new();
+        for alias in aliases {
+            self.clock.set(start);
+            let answer = self.pause(state_root, alias, reason, drain_timeout_ms);
+            end = end.max(self.clock.get());
+            answers.push((alias.clone(), answer));
+        }
+        self.clock.set(end);
+        answers
     }
 
     fn resume(

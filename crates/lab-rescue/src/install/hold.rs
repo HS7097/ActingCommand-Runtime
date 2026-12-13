@@ -13,7 +13,10 @@
 //! `scheduling_pause_drain_incomplete`, the run going on), and how each drain ended is
 //! recorded. A pause the Runtime refuses while the instance has queued requests or a lease (an
 //! operator's request waiting) is tried again once after they cleared, within
-//! `install.stop.busy_wait_ms` (review S2 M4). The status must then show the hold on every
+//! `install.stop.busy_wait_ms` (review S2 M4); HOLD-WAIT fix round 1: and within the step's one
+//! span of time, the drain from its start, which every refused pause shares (the pause sent again
+//! asks only for what is left of it, and none is sent with less than the least drain left). The
+//! status must then show the hold on every
 //! instance it took and, on every other instance, the pause S0 had or none (its owner lifted it
 //! meanwhile: review S2 L5). Another party's pause is kept, and allowed only when
 //! `--known-pause` names it; a global pause refuses. The close is `request-shutdown` and its
@@ -44,8 +47,8 @@ use super::runtime::{
     ConfigSeen, Drained, PauseFailed, PauseSeen, PlanSeen, Resumed, RuntimeLink, RuntimeSeen,
 };
 use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
-use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
+use actingcommand_contract::{MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, SchedulingPauseReason};
 use actingcommand_runtime_config::IdleAction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -480,7 +483,14 @@ pub(crate) struct PauseRefused {
 /// The pause step: every instance of the intent not yet paused with the hold's reason is paused,
 /// all at once, and drained, how each drain ended recorded (`drained`, the earlier record kept
 /// when the step runs again); a pause refused while its instance had a queued request is tried
-/// again once after its queue cleared within `busy_wait_ms`; #480 PG-2c fix round 2: a pause
+/// again once after its queue cleared within `busy_wait_ms`. HOLD-WAIT fix round 1 (the
+/// coordinator's X1): the step has one span of time, the intent's drain from its start, shared by
+/// every refused pause: the wait for a queue and the drain of the pause sent again get only what is
+/// left of it, and with less than the least drain the Runtime takes left the pause is not sent
+/// again, the step ending with its first refusal; the branch reads the time alone, never a code
+/// (contracts/runtime-outcomes.md, "Deciding from an outcome"), so a pause whose drain ran to its
+/// end is never sent again and the step waits at most the drain and the Runtime's grace, whatever
+/// the number of instances. #480 PG-2c fix round 2: a pause
 /// answered before its instance was quiet (`scheduling_hold_not_quiet`) stands and is never sent
 /// again, the step failing at once with it. Then the status must show the hold
 /// on every instance of the intent, and on every other instance the pause S0 had or none; a
@@ -526,6 +536,9 @@ fn pause_all(
     keep_global: bool,
 ) -> Result<Option<RuntimeSeen>, Outcome> {
     let runtime = host.runtime();
+    // HOLD-WAIT fix round 1 (X1): the end of the step's one span of time. The first pauses ask
+    // for the whole drain; every pause sent again shares what is left of it.
+    let step_end_ms = host.now_unix_ms().saturating_add(intent.drain_timeout_ms);
     let Some(seen) = runtime
         .status(state_root)
         .map_err(|cause| stop_failed(operation, cause))?
@@ -580,8 +593,16 @@ fn pause_all(
     }
     for (alias, cause) in refused {
         // A queued operator request makes the Runtime refuse the pause (review S2 M4): wait for
-        // the queue to clear, then pause it again once (re-review S2 N2).
-        let (cleared, queued) = wait_not_busy(host, state_root, &alias, busy_wait_ms)
+        // the queue to clear, then pause it again once (re-review S2 N2). HOLD-WAIT fix round 1
+        // (X1): only within what is left of the step's time, read before the wait and again before
+        // the pause; less than the least drain left ends the step with the first refusal. A pause
+        // whose drain ran to its end has used that time (and so has every other refused pause of
+        // the first pauses, which answer together), one refused at once still has it.
+        let left_ms = step_end_ms.saturating_sub(host.now_unix_ms());
+        if left_ms < MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS {
+            return Err(refused_by(&alias, cause));
+        }
+        let (cleared, queued) = wait_not_busy(host, state_root, &alias, busy_wait_ms.min(left_ms))
             .map_err(|status| stop_failed(operation, status))?;
         if !cleared {
             let refusal = refused_by(&alias, cause);
@@ -591,8 +612,12 @@ fn pause_all(
                 refusal
             });
         }
+        let left_ms = step_end_ms.saturating_sub(host.now_unix_ms());
+        if left_ms < MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS {
+            return Err(refused_by(&alias, cause));
+        }
         let result = runtime
-            .pause(state_root, &alias, &intent.reason, intent.drain_timeout_ms)
+            .pause(state_root, &alias, &intent.reason, left_ms)
             .map_err(|again| refused_by(&alias, again.into_outcome()))?;
         drained.insert(alias, result);
     }

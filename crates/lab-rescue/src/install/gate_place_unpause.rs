@@ -723,12 +723,13 @@ fn pu_a_refusal_before_any_write_still_hands_the_hold_back() {
 // a refusal"): the root's `install.stop.drain_timeout_ms` is the key's upper bound, 3 600 000, and
 // the placement's pause step asks the Runtime for that drain as configured (its intent carries it:
 // no shorter bound of the module's own). A run on B outlasts the hold's time, so the Runtime fails
-// every pause of B `scheduling_pause_drain_incomplete` (`count` 1, the run still in flight) and
-// lifts it, asking the run nothing; the step sends B's pause once more once the status shows
-// nothing queued, as for every refused pause. The placement ends refused `runtime_stop_failed`
-// (`alias` B) caused by that failure: A's pause is handed back at once (`kept: false`), no pause is
-// left, no file of the game root is touched, nothing is unfinished, and the pause step's evidence
-// names no run stopped at a checkpoint.
+// the pause of B `scheduling_pause_drain_incomplete` (`count` 1, the run still in flight) at the
+// end of the drain and the grace, and lifts it, asking the run nothing. Fix round 1 (X1): that
+// pause used the step's whole time, so it is not sent again (before it, it was sent once more and
+// the drain waited twice): B is paused once, asking that drain. The placement ends refused
+// `runtime_stop_failed` (`alias` B) caused by that failure: A's pause is handed back at once
+// (`kept: false`), no pause is left, no file of the game root is touched, nothing is unfinished,
+// and the pause step's evidence names no run stopped at a checkpoint.
 #[test]
 fn hold_wait_t3_a_placement_whose_hold_meets_a_long_run_changes_nothing_and_says_why() {
     let temp = TempDir::new().expect("tempdir");
@@ -778,10 +779,23 @@ fn hold_wait_t3_a_placement_whose_hold_meets_a_long_run_changes_nothing_and_says
     assert_eq!(refused["hold"]["kept"], json!(false), "{refused}");
     assert_eq!(refused["hold"]["release"]["resumed"], json!(["neutral.a"]));
     let asked = calls_of(&host, "pause neutral.b ");
-    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked.len(), 1, "B paused once: {asked:?}");
     assert!(
         asked.iter().all(|call| call.ends_with(" incomplete")),
         "{asked:?}"
+    );
+    let drains = host
+        .runtime
+        .pause_drains
+        .borrow()
+        .iter()
+        .filter(|(alias, _, _)| alias == "neutral.b")
+        .map(|(_, _, drain)| *drain)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        drains,
+        [actingcommand_contract::MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS],
+        "B's one pause asked the drain as configured"
     );
     assert_eq!(calls_of(&host, "resume "), ["resume neutral.a"]);
     assert_eq!(host.runtime.pause_of("neutral.a"), None);

@@ -51,7 +51,9 @@
 // - N3: a refused hold journals how the drains of the instances that paused ended (HOLD-WAIT: it
 //   reports no runs cut, the drains stopping none; the test renamed for it).
 // HOLD-WAIT (the coordinator's ruling HW1, HW4, T3) adds `hold_wait_t3_*`: a composite whose hold
-// meets a run that outlasts its time ends refused at its pause step with nothing changed.
+// meets a run that outlasts its time ends refused at its pause step with nothing changed; its fix
+// round 1 (X1) pins that such a pause is sent once, and adds `hold_wait_x1_*`: a pause sent again
+// asks only for what is left of the step's one span of time, and none is sent once it is used up.
 // Register §1.242 (INST-UNDO-EDGE, 0.12.36) adds `inst_undo_edge_*`: `install undo` of a composite
 // whose start spawned meets the interface edges and the gate a rollback to the previous build
 // would, and a composite's success names `next.undo` only when the edges would pass.
@@ -1871,17 +1873,23 @@ fn inst2_n3_a_refused_hold_journals_how_its_drains_ended() {
 
 // HOLD-WAIT T3 (the coordinator's ruling HW1, HW4; contracts/install-cli.md, "Formal stop, start
 // and the hold"): the composite update with `--stop` (the one the rescue module's `deploy` runs)
-// holds node.a and node.b; a run on node.b outlasts the hold's time, so the Runtime fails each pause
-// of node.b `scheduling_pause_drain_incomplete` (`count` 2, the runs still in flight) and lifts
-// it, asking the runs nothing. The pause step sends node.b's pause once more once the status shows
-// nothing queued, as for every refused pause, and ends refused `runtime_stop_failed` (`alias`
-// node.b) caused by that failure; node.a's pause is handed back, no pause is left, nothing is
-// closed, and no file of the live build has changed.
+// holds node.a and node.b; a run on node.b outlasts the hold's time, so the Runtime fails the pause
+// of node.b `scheduling_pause_drain_incomplete` (`count` 2, the runs still in flight) at the end of
+// the drain and the grace, and lifts it, asking the runs nothing. Fix round 1 (X1): that pause used
+// the step's whole time, so it is not sent again (before it, it was sent once more and the drain
+// waited twice): node.b is paused once, with the whole drain, and the step ends refused
+// `runtime_stop_failed` (`alias` node.b) caused by that failure; node.a's pause is handed back, no
+// pause is left, nothing is closed, and no file of the live build has changed.
 #[test]
 fn hold_wait_t3_a_composite_whose_hold_meets_a_long_run_changes_nothing_and_says_why() {
     let temp = TempDir::new().expect("tempdir");
     let host = FakeHost::new(&temp.path().join("work"));
-    let root = prepared(temp.path(), "long-run", &host, json!({}));
+    let root = prepared(
+        temp.path(),
+        "long-run",
+        &host,
+        json!({"install": {"stop": {"drain_timeout_ms": X1_DRAIN_MS}}}),
+    );
     host.runtime.boot(&["node.a", "node.b"]);
     host.runtime
         .incomplete_pause
@@ -1907,9 +1915,23 @@ fn hold_wait_t3_a_composite_whose_hold_meets_a_long_run_changes_nothing_and_says
         [
             "pause node.a deploy-hw",
             "pause node.b deploy-hw incomplete",
-            "pause node.b deploy-hw incomplete",
             "resume node.a",
         ]
+    );
+    let asked = host
+        .runtime
+        .pause_drains
+        .borrow()
+        .iter()
+        .map(|(alias, _, drain)| (alias.clone(), *drain))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        asked,
+        [
+            ("node.a".to_owned(), X1_DRAIN_MS),
+            ("node.b".to_owned(), X1_DRAIN_MS)
+        ],
+        "node.b paused once, with the whole drain"
     );
     assert_eq!(
         host.runtime.pause_of("node.a"),
@@ -1927,6 +1949,137 @@ fn hold_wait_t3_a_composite_whose_hold_meets_a_long_run_changes_nothing_and_says
         journal["steps"][0]["evidence"]["drained"],
         json!([{"alias": "node.a", "finished": 0, "cancelled": 0}])
     );
+}
+
+/// HOLD-WAIT fix round 1 (X1): the `install.stop.drain_timeout_ms` of the tests that pin the pause
+/// step's one span of time.
+const X1_DRAIN_MS: u64 = 60_000;
+
+/// HOLD-WAIT fix round 1 (X1): how long an operator's request stays queued on node.b.
+const X1_QUEUED_MS: u64 = 3_000;
+
+// HOLD-WAIT fix round 1 (the coordinator's X1; contracts/install-cli.md, "Formal stop, start and
+// the hold"): the pause step has one span of time, `install.stop.drain_timeout_ms` from its start,
+// which every refused pause shares; the branch reads the time alone. Two stops of node.a and
+// node.b:
+// - node.b has an operator's request queued for 3 s, so the Runtime refuses its pause at once: the
+//   step waits for the queue to clear and sends node.b's pause once more (as F-7 and N2), asking
+//   only for the drain left of the step's time: less than the whole drain, ending no later than the
+//   drain from the step's first pauses, asked once the queue cleared; the stop is done;
+// - the same queued request on node.b while a run on node.a outlasts the hold's time (the fake
+//   Runtime answering node.a's pause at the end of the drain and the grace, both pauses asked side
+//   by side): the first pauses used the shared time up, so neither is sent again, though node.b's
+//   queue cleared long before; the stop ends refused `runtime_stop_failed` (`alias` node.a) caused
+//   by node.a's failure, with no pause left and nothing closed.
+#[test]
+fn hold_wait_x1_a_pause_sent_again_asks_only_what_is_left_of_the_steps_time() {
+    let temp = TempDir::new().expect("tempdir");
+    let config = json!({"install": {"stop": {"drain_timeout_ms": X1_DRAIN_MS}}});
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = prepared(temp.path(), "time-left", &host, config.clone());
+    host.runtime.boot(&["node.a", "node.b"]);
+    let until = host.now_unix_ms() + X1_QUEUED_MS;
+    host.runtime
+        .queued_until
+        .borrow_mut()
+        .insert("node.b".to_owned(), until);
+
+    let stopped = run(
+        &host,
+        &["stop", "--root", word(&root), "--hold", "deploy-x1"],
+    );
+    assert_done(&stopped, "install_stop");
+    assert_eq!(
+        calls(&host),
+        [
+            "pause node.a deploy-x1",
+            "pause node.b deploy-x1 refused",
+            "pause node.b deploy-x1",
+            "shutdown",
+        ]
+    );
+    let asked = host.runtime.pause_drains.borrow().clone();
+    let [
+        (first, first_at, first_drain),
+        (refused, refused_at, refused_drain),
+        (again, again_at, again_drain),
+    ] = &asked[..]
+    else {
+        panic!("the first pauses and node.b's once more: {asked:?}");
+    };
+    assert_eq!(
+        (first.as_str(), *first_drain),
+        ("node.a", X1_DRAIN_MS),
+        "{asked:?}"
+    );
+    assert_eq!(
+        (refused.as_str(), *refused_drain, *refused_at),
+        ("node.b", X1_DRAIN_MS, *first_at),
+        "asked at once, with the whole drain: {asked:?}"
+    );
+    assert_eq!(again, "node.b", "{asked:?}");
+    assert!(
+        *again_at >= until,
+        "asked once the queue cleared: {asked:?}"
+    );
+    assert!(
+        *again_drain < X1_DRAIN_MS,
+        "never the whole drain again: {asked:?}"
+    );
+    assert!(
+        *again_at + *again_drain <= *first_at + X1_DRAIN_MS,
+        "only what is left of the step's time: {asked:?}"
+    );
+    assert!(
+        *again_drain >= actingcommand_contract::MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+        "{asked:?}"
+    );
+    assert_eq!(
+        host.runtime.pause_of("node.b").as_deref(),
+        Some("deploy-x1")
+    );
+
+    // A run on node.a outlasts the hold's time: the shared time is used up.
+    let host = FakeHost::new(&temp.path().join("work-both"));
+    let root = prepared(temp.path(), "time-up", &host, config);
+    host.runtime.boot(&["node.a", "node.b"]);
+    host.runtime
+        .incomplete_pause
+        .borrow_mut()
+        .insert("node.a".to_owned(), 1);
+    let until = host.now_unix_ms() + X1_QUEUED_MS;
+    host.runtime
+        .queued_until
+        .borrow_mut()
+        .insert("node.b".to_owned(), until);
+
+    let refused = run(
+        &host,
+        &["stop", "--root", word(&root), "--hold", "deploy-x1"],
+    );
+    assert_refused(&refused, "install_stop", "runtime_stop_failed");
+    assert_eq!(text(&refused, "alias"), Some("node.a"), "{refused:?}");
+    assert!(
+        refused
+            .outcome
+            .causes()
+            .iter()
+            .any(|link| link.outcome().code().as_str() == "scheduling_pause_drain_incomplete"),
+        "node.a's failure as the cause: {refused:?}"
+    );
+    assert_eq!(
+        calls(&host),
+        [
+            "pause node.a deploy-x1 incomplete",
+            "pause node.b deploy-x1 refused",
+        ],
+        "neither pause sent again"
+    );
+    assert_eq!(host.runtime.pause_drains.borrow().len(), 2);
+    assert_eq!(host.runtime.pause_of("node.a"), None, "no pause left");
+    assert_eq!(host.runtime.pause_of("node.b"), None, "no pause left");
+    assert!(host.runtime.running.get(), "nothing closed");
+    assert_eq!(refused.members["hold"]["kept"], false, "{refused:?}");
 }
 
 // #421 S2-IF (v0.12.21; work order rd-1028/brief-s2-instr-fix.md). Production, 10-28 10:11: S2

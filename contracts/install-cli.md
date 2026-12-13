@@ -568,9 +568,16 @@ does not read the journals of kind `stop` or `start` or with `rollback` (review 
   instance it took and, on every other instance, the pause S0 had or none (its owner may lift it
   meanwhile); `runtime_stop_failed` with `count` and `aliases` otherwise. A hold refused here,
   before anything changed, journals the drains that ran (re-review S2 N3), resumes the instances
-  it paused (`hold.kept: false`) and still ends refused. A pause refused for any cause, a drain
-  that did not end among them, is sent once more after the status shows no queued request, as
-  above, so such an instance's drain may wait twice before the step ends. Tools pauses only with `--hold` and resumes only that reason; another party's pause is
+  it paused (`hold.kept: false`) and still ends refused. HOLD-WAIT fix round 1: the pause step has
+  one span of time, `install.stop.drain_timeout_ms` from its start, which every refused pause
+  shares. The first pauses ask for the whole drain; the wait for a refused pause's queue is cut at
+  the end of that span, and the pause sent again asks only for the drain left of it, never a
+  whole drain again; with less than `1_000` ms left (the least drain the Runtime takes) it is not
+  sent again and the step ends refused with that instance's first refusal. Which way the step goes
+  is read from the time alone, never from the refusal's code: a pause whose drain ran to its end
+  (and, since the first pauses answer together, every pause refused with it) has used the time
+  and is not sent again; one refused at once still has time and is. So the step waits at most the
+  drain and the Runtime's grace, whatever the number of instances, as the key says. Tools pauses only with `--hold` and resumes only that reason; another party's pause is
   kept and allowed only when named by `--known-pause` with exactly its reason; a global pause and
   an unnamed pause refuse (`guard_failed`, which no acknowledgment passes). A Runtime that does
   not answer refuses `runtime_not_running`.

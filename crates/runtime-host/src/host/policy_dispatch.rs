@@ -1405,6 +1405,11 @@ impl StagesBound {
     /// When a run still in flight is asked to stop at its next checkpoint by a pause of `mode`:
     /// a `stand` pause at its drain deadline (a continuation at once); HOLD-WAIT: a
     /// `quiet_or_lift` pause never (`None`), whatever its bound.
+    ///
+    /// HOLD-WAIT fix round 1 (X4): `None` here and no `grace` together would be a drain that
+    /// neither asks its runs to stop nor ends, but `Unbounded` is only ever the bound of a
+    /// standing pause's continuation, which only a `stand` pause has: a tool's hold (`quiet_or_lift`)
+    /// always runs under its caller's time (`Caller`, with its grace), so it never waits without end.
     fn stop_runs_at(self, mode: SchedulingPauseMode) -> Option<Instant> {
         if mode == SchedulingPauseMode::QuietOrLift {
             return None;

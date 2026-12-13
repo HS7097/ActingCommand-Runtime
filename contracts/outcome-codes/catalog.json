@@ -7374,7 +7374,7 @@
       },
       "tokens": {
         "contained_run": {
-          "description": "A contained run of the instance is still in flight (a client's, a policy dispatch's or a package the host started itself); past the drain it was asked to stop at its next checkpoint."
+          "description": "A contained run of the instance is still in flight (a client's, a policy dispatch's or a package the host started itself); past the drain a person's pause asked it to stop at its next checkpoint (HOLD-WAIT: a tool's hold asks it nothing and waits for its end)."
         },
         "policy_run": {
           "description": "A policy run the instance's worker still holds, from its hand-off to its settlement."

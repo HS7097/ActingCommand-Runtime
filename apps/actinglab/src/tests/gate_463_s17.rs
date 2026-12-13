@@ -1492,16 +1492,26 @@ fn pg2a_a_failed_pause_that_left_no_pause_puts_the_header_back() {
     let _guard = env_lock();
     let place = Place::new();
     // A drain that did not finish within its time: the stage failed and lifted the gate it closed.
+    // HOLD-WAIT fix round 1 (X2): the failure carries its required `count`, the run still in
+    // flight, as the Runtime answers it since HOLD-WAIT.
     let runtime = ScriptedRuntime::start(&place.runtime(), |owner_epoch| {
         vec![
             ScriptedConnection::new()
                 .request(display_known(None))
                 .request(status(owner_epoch, vec![instance(INSTANCE, None)]))
                 .request(|request| {
-                    failed_in_a_stage(
+                    ScriptedAnswer::failed(
                         request,
-                        "scheduling_pause_drain_incomplete",
-                        RuntimeErrorCode::ContainedTaskBusy,
+                        RuntimeReceiptState::Failed,
+                        RuntimeErrorProjection::new(RuntimeErrorCode::ContainedTaskBusy, false)
+                            .receipt_outcome(
+                                Some(
+                                    Code::relayed("scheduling_pause_drain_incomplete")
+                                        .expect("a registered code"),
+                                ),
+                                None,
+                            )
+                            .count(1_u32),
                     )
                 })
                 .request(status(owner_epoch, vec![instance(INSTANCE, None)])),
