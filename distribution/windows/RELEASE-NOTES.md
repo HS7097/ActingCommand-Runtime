@@ -9,6 +9,20 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.161
+
+本版是 v0.12.160 之后的 1 张 PR：成功的运行有声明的读数没解出来时要响；准入的公共任务检查拒绝时带原因 #2162。
+接口：都不变（`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 24]、`package` [3, 46]）。
+新的码和词：一个 info 码 `contained_task_resource_reading_recovered`；`contained_task_resource_reading_unresolved` 现在也会作为账本里的 Warning 记录出现，值里多一个 `reading_misses`（这一趟所有没解出来的读数，各带 `reading_id`、`fact_key`、`reading_problem`）；`program_problem` 词表加了十个词（准入的公共检查用）。没有新配置键。
+**使用中的安装会碰到的**：
+- **一趟运行成功了、它声明的读数却没解出来，账本和守护日志里现在各有一条。**
+  - 以前：读数标记没解出来，只在那一趟自己的诊断流里写一行警告，运行照常成功；账本里没有任何记录，成功的终局不带结果，诊断流还会被淘汰。靠这个读数的规则之后只表现为「没有进展、不再派」，看不出是读数没读出来。
+  - 现在：运行照旧成功（回执、终局、事实库都不变），宿主在终局之后写一条 Warning 级的 `runtime.failed`，码 `contained_task_resource_reading_unresolved`，挂这一趟运行的链接，列出这一趟所有没解出来的读数；守护日志里有一行 `WARN actingd: contained_task_resource_reading_unresolved …`。
+  - 只在状态变了时写：同一个实例、同一个包的同一个读数，上一趟读到了这一趟没读到，或者原因和上一趟不一样，才写；一直读不到不重复写。读回来的那一趟写一条 info 级的 `contained_task_resource_reading_recovered`。这份记忆只在内存里：Runtime 重启以后，还没读到的读数各再报一次。
+  - 适用于：读数标记、调整量的数量、声明了 `on_unresolved: warn` 的列表。默认的列表读不全照旧让运行失败（0.12.157 起）。失败或被取消的运行不写。
+  - 没有变的：标记没解出来不让运行失败；无进展守卫；Lab 的 `run show` 里的 `unresolved_readings`。
+- **准入拒绝说得清原因了。** 任务文件的公共检查（schema 版本、`task_id`、`game`、`server_scope`、坐标宽高、`error_pages`、timeout、`max_steps` 两处要一致等）以前只答 `contained_task_program_invalid`；现在带 `program_problem`（哪一种）、文件路径和成员的指针。
+
 ## v0.12.160
 
 本版是 v0.12.159 之后的 1 张 PR：工具的保留只等、不再把运行停在半路 #2160。
