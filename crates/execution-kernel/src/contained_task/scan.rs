@@ -972,6 +972,58 @@ impl ScanGeometry {
     }
 }
 
+/// SETTLE-PAIR: whether every point of `previous` (axis, cross) pairs with a point of `current`
+/// of its own, each pair within `tolerance` on both axes: a matching that covers `previous` in
+/// the graph of the pairs within the tolerance, found by augmenting paths (Kuhn). Each point in
+/// turn takes a point near it that is free, or one whose holder can move on to another; a point
+/// that finds none leaves no such pairing, so the search stops there. Never nearest first: the
+/// nearest point of one may be the only point near another.
+fn pair_one_to_one(previous: &[(i64, i64)], current: &[(i64, i64)], tolerance: i64) -> bool {
+    let near = previous
+        .iter()
+        .map(|before| {
+            current
+                .iter()
+                .enumerate()
+                .filter_map(|(index, after)| {
+                    ((before.0 - after.0).abs() <= tolerance
+                        && (before.1 - after.1).abs() <= tolerance)
+                        .then_some(index)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    // The point of `previous` each point of `current` is paired with so far.
+    let mut holders: Vec<Option<usize>> = vec![None; current.len()];
+    (0..previous.len()).all(|point| {
+        let mut visited = vec![false; current.len()];
+        augment(point, &near, &mut holders, &mut visited)
+    })
+}
+
+/// One augmenting path of [`pair_one_to_one`] from `point` of `previous`: a point of `current`
+/// near it, not yet visited on this search, that is free or whose holder finds another such point
+/// in turn; every pair along the path then shifts by one.
+fn augment(
+    point: usize,
+    near: &[Vec<usize>],
+    holders: &mut [Option<usize>],
+    visited: &mut [bool],
+) -> bool {
+    for &candidate in &near[point] {
+        if visited[candidate] {
+            continue;
+        }
+        visited[candidate] = true;
+        let holder = holders[candidate];
+        if holder.is_none_or(|other| augment(other, near, holders, visited)) {
+            holders[candidate] = Some(point);
+            return true;
+        }
+    }
+    false
+}
+
 /// One tracked instance of a viewport: inside the tracking area, in frame coordinates.
 #[derive(Debug, Clone, PartialEq)]
 struct TrackedInstance {
@@ -2578,24 +2630,22 @@ impl<'a> ScanSession<'a> {
 
     /// Whether two captures give the same core anchor set: the anchors whose instance lies
     /// inside the tracking area and the core pair one-to-one within the tolerance; anchors in the
-    /// margins are ignored.
+    /// margins are ignored. SETTLE-PAIR: both captures hold as many core anchors, and each anchor
+    /// of the earlier one has its own anchor of the later one within the tolerance on both axes,
+    /// in whatever order the two list them (two cards of one row a pixel apart may swap places
+    /// between captures); [`pair_one_to_one`] finds that pairing whole, never nearest first.
     fn same_core_anchors(&self, previous: &[CandidateRect], current: &[CandidateRect]) -> bool {
         let core = |rects: &[CandidateRect]| {
-            let mut kept = rects
+            rects
                 .iter()
                 .map(|rect| AxisRect::of(self.scan.axis, *rect))
                 .filter(|rect| rect.within(self.geometry.area) && self.geometry.in_core(rect.axis))
                 .map(|rect| (rect.axis, rect.cross))
-                .collect::<Vec<_>>();
-            kept.sort_unstable();
-            kept
+                .collect::<Vec<_>>()
         };
         let (previous, current) = (core(previous), core(current));
-        let tolerance = self.geometry.tolerance;
         previous.len() == current.len()
-            && previous.iter().zip(&current).all(|(before, after)| {
-                (before.0 - after.0).abs() <= tolerance && (before.1 - after.1).abs() <= tolerance
-            })
+            && pair_one_to_one(&previous, &current, self.geometry.tolerance)
     }
 
     /// The tracked instances of a viewport: those inside the tracking area, with their
@@ -3782,6 +3832,16 @@ impl ScanSession<'_> {
             ScanAxis::Horizontal => [rect.axis, rect.cross, rect.axis_extent, rect.cross_extent],
         };
         (back(self.geometry.area), back(self.geometry.band))
+    }
+
+    /// SETTLE-PAIR: whether two captures' instance rectangles give the same core anchor set, as
+    /// the settle judges them, for the gate tests.
+    pub(super) fn same_core_anchors_for_test(
+        &self,
+        previous: &[CandidateRect],
+        current: &[CandidateRect],
+    ) -> bool {
+        self.same_core_anchors(previous, current)
     }
 
     /// SEL-L4b's alignment of a return frame against the content map, for the gate tests.

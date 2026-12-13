@@ -1822,7 +1822,9 @@ its decision, for the Lab's self-test of a recorded scan select. It takes the st
 `scan` (a step that declares none: `contained_task_select_invalid`), the frames as `dry_run_scan`
 takes them, and the snapshot, instant and run parameters as `dry_run_select` takes them, with no
 shared table. Without a target consensus a capture takes one frame and a viewport settles once two
-captures agree, so a forward run of viewports v0 … vn is the frames v0, v0, v1, v1, …, vn, vn. The
+captures agree (their anchors in the core of `track.area` pair one to one, each pair within
+`position_tolerance_px` on both axes, in whatever order they lie), so a forward run of viewports
+v0 … vn is the frames v0, v0, v1, v1, …, vn, vn. The
 session runs as a run's does to its coverage checks, then `Decide` (section Select over a scan)
 decides as the step does: the evaluator's abort, or the members evaluated once, and the
 unknown-instance rules. The result holds the session's account as `dry_run_scan` gives it, the

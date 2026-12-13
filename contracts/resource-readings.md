@@ -1358,8 +1358,10 @@ the Lab's self-check of a recorded read step on saved frames). The kernel's
 viewports, of a page-graph or a `linear_steps` package alike, and answers what the step's run
 records. The frames are as a select's scan dry run takes them ([selection-graph.md](selection-graph.md),
 "Offline"): the step's dispatched frame, then every capture the scan takes, in order; without a
-target consensus a viewport settles once two captures agree, so a forward run of viewports v0 … vn
-is the frames v0, v0, v1, v1, …, vn, vn. The dispatched frame must be the step's page
+target consensus a viewport settles once two captures agree (their anchors in the core of the
+scan's `track.area` pair one to one, each pair within `position_tolerance_px` on both axes, in
+whatever order they lie), so a forward run of viewports v0 … vn is the frames v0, v0, v1, v1, …,
+vn, vn. The dispatched frame must be the step's page
 (`select_page_mismatch`, as for a select's dry run). The scan and its rows are the run's own (one
 function, which the step of either mode calls), within the scan's `max_ms` and with no wait between
 captures; nothing is recorded, published or pressed. The answer, `ListReadingDryRun`, holds the
