@@ -5608,3 +5608,11 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_read_loud::read_loud_a_list_that_only_warns_and_a_field_lists_member_need_revision_46",
 ]
 incident = ["READ-LOUD"]
+
+# MARK-LOUD ML8 (the coordinator's ruling of 12-13 and its test T5; contracts/package-reference.md, "Consumers"; no new code, the vocabulary program_problem gains ten words): the public checks of a task declaration against its schema and its control declaration refuse with contained_task_program_invalid naming their rule, the task declaration's path inside the package and the refused member, as Workflow #411 A39's refusals do; what is refused is as before. T5, on a synthetic neutral package (one trusted tap from home to done) admitted through PreparedContainedTask::load: max_steps 3 against the control's 2, and max_steps 3 where the control declares none, are max_steps_mismatch at /max_steps; timeout_ms 20000 against the control's 30000 is timeout_mismatch at /timeout_ms; each with path resources/operations/task/task.json; the same package with the two agreeing is admitted. The existing unit tests of the two checks (post_admission_ocr_tests' schema_0_7_task_timeout_exactly_matches_the_validated_control and schema_0_7_max_steps_exactly_matches_the_validated_control, retry_wiring_tests' independent_max_steps_stops_the_no_end_path_at_61_instead_of_default_100, and post_admission_ocr_tests' fields_v1_same_frame_pair_reaches_task_success_or_saved_failure, which admits its timeout) compare only the code or admit, and pass a task path as the checks now take one
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_mark_loud_ml8::ml8_t5_a_task_whose_steps_or_timeout_disagree_with_its_control_names_its_rule",
+]
+incident = ["MARK-LOUD"]

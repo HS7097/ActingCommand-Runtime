@@ -1041,4 +1041,9 @@ outcome_keys! {
     // (`package_template_variant_invalid`). ----
     template_variant: name,
     template_variant_problem: vocab(template_variant_problem),
+    // ---- MARK-LOUD (contracts/resource-readings.md "A reading the run left unresolved"): the
+    // readings a successful run's record names, each with its problem
+    // (`contained_task_resource_reading_unresolved`, `contained_task_resource_reading_recovered`).
+    // ----
+    reading_misses: records(reading_id, fact_key, reading_problem),
 }

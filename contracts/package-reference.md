@@ -834,7 +834,13 @@ preflight` and `ac_binding_draft`, which runs preflight, are unchanged. Workflow
 refusal of `package check`, and a `package preflight` refused at task preparation, also carry
 `details.outcome`, the admission's outcome with the values it names (a
 `contained_task_program_invalid` that names its rule: `program_problem`, the task declaration's
-`path` inside the package and `json_pointer`). Workflow #411 B34: the answer also lists
+`path` inside the package and `json_pointer`). MARK-LOUD ML8 (since 0.12.161): so do the checks of
+the task declaration against its schema and its control declaration: `timeout_mismatch` at
+`/timeout_ms` and `max_steps_mismatch` at `/max_steps` (declared before task schema 0.7, or not
+the control's own), `task_id_mismatch`, `game_mismatch`, `server_out_of_scope`,
+`coordinate_space_mismatch`, `error_page_blank`, `post_admission_ocr_invalid`,
+`entry_page_set_unsupported` and `schema_version_unknown`, each at its member; what is refused is
+as before. Workflow #411 B34: the answer also lists
 `warnings`, the outcome of each `package_check_click_box_single_point` warning, in declaration
 order (empty when there is none): an operation's click whose declared box is one point, a
 `point` click or a long press without a box (each a box of 1×1 at its point) or a `rect`,

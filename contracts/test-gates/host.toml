@@ -6289,3 +6289,14 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_hold_wait::hold_wait_t2_a_tools_hold_that_a_run_outlasts_fails_and_the_run_goes_on",
 ]
 incident = ["HOLD-WAIT"]
+
+# MARK-LOUD (the coordinator's rulings ML1 to ML4 and its tests T1 to T4; contracts/resource-readings.md, "A reading the run left unresolved"): a successful run that left a reading unresolved (a mark, an adjustment's amount, a list that declares on_unresolved warn) still completes, and once its task.completed is written, when the reading's state changed for its instance and package, the host writes one Warning runtime.failed contained_task_resource_reading_unresolved under the run's links (reading_id, fact_key and reading_problem of the first changed reading, reading_misses every unresolved one, instance_id, package_id) and hands it to the daemon's log; a run that reads such a reading again writes one info contained_task_resource_reading_recovered. On D2-S2's T10 fixture (the reading package, the fake device's 2x1 display, the reading numbers' provider, a reporter as the daemon's log): T1, three runs, the terminal mark below its floor, again, then read: one warning after the first terminal (low_confidence, k2 alone, no record of resource.k2), nothing for the second, one info record after the third with the problem of its last miss and resource.k2 published (35), the log holding the two in order; T2, low_confidence then a text that is no integer: a second warning, invalid_integer; T3, the first run failing at its Finalizing (RUN-SCOPE's open-step hook) with contained_task_finalizing_state_invalid writes nothing of its readings and leaves the host holding nothing, so the next run's same miss warns. T4 (gate_450_fl2's read_list package declaring on_unresolved warn): read whole, nothing; a run whose list gives no reading completes and has one warning after its terminal naming read_members, its key and list_position_unread; read whole again, one info record. The existing gates that pin a mark's miss completing its run (gate_384_d2s2's d2s2_t10_t12, gate_411_bt_b1's bt_b1_t3, gate_384_d2s3, READ-LOUD's T4) count no runtime.failed record and are unchanged; the provider of D2-S2's fixture gained the switch terminal_unparsed (off by default)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_384_d2s2::mark_loud_t1_a_miss_warns_once_and_a_reading_again_is_recorded",
+    "actingcommand-runtime-host::lib::tests::gate_384_d2s2::mark_loud_t2_the_same_miss_for_another_reason_warns_again",
+    "actingcommand-runtime-host::lib::tests::gate_384_d2s2::mark_loud_t3_a_failed_run_writes_nothing_of_its_readings",
+    "actingcommand-runtime-host::lib::tests::gate_450_fl2::mark_loud_t4_a_list_that_warns_and_gives_no_reading_writes_one_warning",
+]
+incident = ["MARK-LOUD"]

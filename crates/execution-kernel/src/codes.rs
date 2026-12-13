@@ -471,6 +471,33 @@ actingcommand_contract::outcome_vocabulary! {
         /// is named for them: no `loading.max_ms`, no wait page and no loading copy in the
         /// package.
         LoadingMaxMissing => "loading_max_missing",
+        // MARK-LOUD ML8 (since 0.12.161): the public checks of a task declaration against its
+        // schema and its package's control declaration (`TaskProgram::validate`); the refused
+        // member is in the task declaration.
+        /// The task declaration's `schema_version` is none this Runtime reads.
+        SchemaVersionUnknown => "schema_version_unknown",
+        /// `post_admission_ocr` is absent where the task's schema requires it (0.7, 0.8), declared
+        /// where its schema has none (0.3 to 0.6), or not of its schema's form.
+        PostAdmissionOcrInvalid => "post_admission_ocr_invalid",
+        /// `entry_page` names a set of pages in a task schema before 0.9.
+        EntryPageSetUnsupported => "entry_page_set_unsupported",
+        /// `task_id` is not the control declaration's `entry_task_id`.
+        TaskIdMismatch => "task_id_mismatch",
+        /// `game` is not the control declaration's `game`.
+        GameMismatch => "game_mismatch",
+        /// `server_scope` lists servers and not the control declaration's `server`.
+        ServerOutOfScope => "server_out_of_scope",
+        /// `coordinate_space` is not the control declaration's `resolution` (its width or its
+        /// height).
+        CoordinateSpaceMismatch => "coordinate_space_mismatch",
+        /// An entry of `error_pages` is empty or blank.
+        ErrorPageBlank => "error_page_blank",
+        /// `timeout_ms` is declared in a task schema before 0.7, or is not the control
+        /// declaration's `timeout_ms`.
+        TimeoutMismatch => "timeout_mismatch",
+        /// `max_steps` is declared in a task schema before 0.7, is outside 1..=1000, or is not
+        /// the control declaration's `max_steps`.
+        MaxStepsMismatch => "max_steps_mismatch",
     }
 }
 

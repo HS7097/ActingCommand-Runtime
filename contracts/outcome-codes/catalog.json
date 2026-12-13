@@ -3167,6 +3167,15 @@
     "template_variant_problem": {
       "type": "vocab:template_variant_problem",
       "description": "Which rule of template variants a package's variant image breaks, the one cause beside package_template_variant_invalid (Workflow #392 DA-V, contracts/package-reference.md \"Template variants\", since 0.12.138)."
+    },
+    "reading_misses": {
+      "type": "records",
+      "fields": {
+        "reading_id": "required",
+        "fact_key": "required",
+        "reading_problem": "required"
+      },
+      "description": "The readings a record of one successful run names, in the order the run first judged each: the reading's id (a mark's, an adjustment's, or a list's: a read_list step's operation id or a field list's id), its key and a problem. On contained_task_resource_reading_unresolved every reading the run left unresolved, with the problem it gave; on contained_task_resource_reading_recovered every reading the run read again, with the problem its last miss gave. No text read, no value (MARK-LOUD, contracts/resource-readings.md \"A reading the run left unresolved\", since 0.12.161)."
     }
   },
   "vocabularies": {
@@ -9716,6 +9725,36 @@
         },
         "loading_max_missing": {
           "description": "Workflow #407 LOAD-4 (since 0.12.38): an operation's confirmation has loading pages (expect_after.loading.add) and no limit is named for them: no expect_after.loading.max_ms, no wait page and no loading copy in the package, in a page graph and in a step plan; json_pointer /operations/<i>/expect_after/loading."
+        },
+        "schema_version_unknown": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's schema_version is none this Runtime reads; json_pointer /schema_version."
+        },
+        "post_admission_ocr_invalid": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's post_admission_ocr is absent where its schema requires it (0.7, 0.8), declared where its schema has none (0.3 to 0.6), or not of its schema's form (0.7 a comparison, 0.8 and 0.9 fields); json_pointer /post_admission_ocr."
+        },
+        "entry_page_set_unsupported": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's entry_page names a set of pages, which only task schema 0.9 takes; json_pointer /entry_page."
+        },
+        "task_id_mismatch": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's task_id is not the control declaration's entry_task_id; json_pointer /task_id."
+        },
+        "game_mismatch": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's game is not the control declaration's game; json_pointer /game."
+        },
+        "server_out_of_scope": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's server_scope lists servers and not the control declaration's server; json_pointer /server_scope."
+        },
+        "coordinate_space_mismatch": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's coordinate_space is not the control declaration's resolution; json_pointer /coordinate_space/width, or /coordinate_space/height when only the height differs."
+        },
+        "error_page_blank": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): an entry of the task declaration's error_pages is empty or blank; json_pointer /error_pages/<i>, the first such entry."
+        },
+        "timeout_mismatch": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's timeout_ms is declared in a task schema before 0.7, or is not the control declaration's timeout_ms (a task of 0.7 or later may leave it out); json_pointer /timeout_ms."
+        },
+        "max_steps_mismatch": {
+          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's max_steps is declared in a task schema before 0.7, is outside 1..=1000, or is not the control declaration's max_steps (a task of 0.7 or later may leave it out); json_pointer /max_steps."
         }
       }
     },

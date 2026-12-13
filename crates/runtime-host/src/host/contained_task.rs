@@ -2,6 +2,7 @@
 
 use super::facts::FactPublicationPurpose;
 use super::lease::HostClaim;
+use super::reading_misses::{ReadingKind, RunReadings};
 use super::resource_fence::UnconfirmedResources;
 use super::runtime_facts::{TASK_GAME_FACT_KEY, TASK_PAGE_FACT_KEY, TASK_SERVER_FACT_KEY};
 use super::*;
@@ -2225,6 +2226,10 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// kept (`list_bytes_exceeded`), until the kernel asks for it
     /// (`ContainedTaskRuntime::list_reading_unkept`); each `ListReading` record sets it anew.
     unkept_list: Option<ListReadingMiss>,
+    /// MARK-LOUD: what the run judged of each of its readings (a mark, an adjustment's amount, a
+    /// list), read or not, which a successful run's end compares with what the host holds of them
+    /// (`HostShared::record_run_readings`).
+    run_readings: RunReadings,
     /// Workflow #428 S168-LB1a: the admitted package's `resource_bundle_hash`, which a list's
     /// record names; a list is measured on that record when its step ends.
     list_bundle_hash: String,
@@ -7593,6 +7598,23 @@ impl RuntimeContainedTask<'_> {
                     .try_for_each(|miss| self.diagnostic_reading_miss(frame_id, miss));
                 self.diagnostic_frame = None;
                 recorded?;
+                // MARK-LOUD: what the run judged of each mark on this frame; a mark's second
+                // reading key is the same mark.
+                for reading in &readings {
+                    self.run_readings.read(
+                        ReadingKind::Mark,
+                        &reading.declaration.id,
+                        &reading.declaration.fact_key,
+                    );
+                }
+                for miss in &unresolved {
+                    self.run_readings.missed(
+                        ReadingKind::Mark,
+                        &miss.declaration.id,
+                        &miss.declaration.fact_key,
+                        miss.problem,
+                    );
+                }
                 if !readings.is_empty() {
                     self.taken_resource_readings.push(JoinedReadingFrame {
                         captured_at,
@@ -7669,6 +7691,25 @@ impl RuntimeContainedTask<'_> {
                 });
                 self.diagnostic_frame = None;
                 recorded?;
+                // MARK-LOUD: what the run judged of each amount on this confirmation; an
+                // adjustment that reads its new value from a mark reads no amount.
+                for adjustment in &adjustments {
+                    let declaration = &adjustment.declaration;
+                    match &adjustment.amount {
+                        Some(Ok(_)) => self.run_readings.read(
+                            ReadingKind::Adjustment,
+                            &declaration.id,
+                            &declaration.fact_key,
+                        ),
+                        Some(Err(problem)) => self.run_readings.missed(
+                            ReadingKind::Adjustment,
+                            &declaration.id,
+                            &declaration.fact_key,
+                            *problem,
+                        ),
+                        None => {}
+                    }
+                }
                 self.taken_adjustments.push(adjustments);
                 if self.joined_adjustment_confirmations == self.adjustment_confirmations.len() {
                     self.plan_resource_adjustments()?;
@@ -7752,11 +7793,24 @@ impl RuntimeContainedTask<'_> {
                             // Workflow #482 6b: a reading that must be read whole fails its run
                             // on this miss too, once the kernel asks.
                             self.unkept_list = Some(miss);
+                            // MARK-LOUD: the list was judged and gave no reading.
+                            self.run_readings.missed(
+                                ReadingKind::List,
+                                &joined.declaration.operation_id,
+                                &joined.declaration.fact_key,
+                                miss.problem,
+                            );
                             let recorded = self
                                 .diagnostic_list_miss(frame_id, miss.outcome(&joined.declaration));
                             self.diagnostic_frame = None;
                             return recorded;
                         }
+                        // MARK-LOUD: the list was read whole.
+                        self.run_readings.read(
+                            ReadingKind::List,
+                            &joined.declaration.operation_id,
+                            &joined.declaration.fact_key,
+                        );
                         self.taken_list_readings.push(joined);
                         Ok(())
                     }
@@ -7773,6 +7827,15 @@ impl RuntimeContainedTask<'_> {
                                 HostCode::ContainedTaskResourceReadingFrameMismatch,
                             ));
                         }
+                        // MARK-LOUD: the list was judged and gave no reading; a list that does
+                        // not declare `on_unresolved: warn` then fails its run, which writes
+                        // nothing of it.
+                        self.run_readings.missed(
+                            ReadingKind::List,
+                            &declaration.operation_id,
+                            &declaration.fact_key,
+                            miss.problem,
+                        );
                         // Workflow #503 LIST-A: the note of a list that passes over comes before
                         // its miss's warning, on the same frame.
                         if let Some(note) = declaration.passed_over_outcome() {
@@ -10644,6 +10707,7 @@ impl HostShared {
             list_end_frame: None,
             taken_list_readings: Vec::new(),
             unkept_list: None,
+            run_readings: RunReadings::default(),
             list_bundle_hash: resource_reading_bundle_hash(prepared.package_label()),
             entry_task_label: prepared.task_label().to_owned(),
             last_step_finished: None,
@@ -11098,6 +11162,8 @@ impl HostShared {
         let taken_resource_readings = std::mem::take(&mut runtime.taken_resource_readings);
         // Workflow #428 S168-4: the lists the run read whole.
         let taken_list_readings = std::mem::take(&mut runtime.taken_list_readings);
+        // MARK-LOUD: what the run judged of its readings, which only a success's end reads.
+        let run_readings = std::mem::take(&mut runtime.run_readings);
         // Workflow #384 D2-S3: the plan of the run's adjustments and their confirmation frames.
         let adjustment_plan = runtime.adjustment_plan.take();
         let confirmation_frames = runtime
@@ -11951,6 +12017,32 @@ impl HostShared {
             }
             give_back(token.clone(), refused, TerminalStepEnd::FailedRun)
         })?;
+        // MARK-LOUD (the coordinator's ruling of 12-13; `contracts/resource-readings.md`, "A
+        // reading the run left unresolved"): the success terminal is committed, its facts
+        // published; a reading the run left unresolved whose state changed is the run's one Warning
+        // `runtime.failed`, a reading read again the run's one info record, each under the run's
+        // links and in the daemon's log, after the terminal and before the lease ends. The run's
+        // receipt, terminal and facts stay as they are. A record the ledger refused stops the
+        // Runtime, as every refused record does, and the run answers that refusal with its
+        // terminal, as a lease end that fails after a terminal does.
+        if outcome.outcome == TaskOutcome::Success
+            && let Err(mut refused) = self.record_run_readings(
+                instance_alias,
+                prepared.package_label(),
+                control.request_id,
+                &run_readings,
+                &end_links,
+            )
+        {
+            refused.terminal = Some(terminal(&task_terminal));
+            return Err(self.cleanup_composite_failure_with_run_links(
+                request,
+                token,
+                connection_id,
+                run_links,
+                refused,
+            ));
+        }
         let completed = OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: Some(terminal(&task_terminal)),
