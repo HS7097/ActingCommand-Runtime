@@ -36,6 +36,7 @@
 
 use super::gate_308_l4b::{ALIAS, CardNames, HEIGHT, WIDTH, member, single_frame_select_package};
 use super::gate_373_nav6::b43_recorded_failure;
+use super::gate_384_d2s2::{completed_terminal, reading_records};
 use super::gate_387_d1c::ladder_manifest;
 use super::gate_read_loud::Scheduled;
 use super::instance_workers::{phases, wait_for_ladder_end};
@@ -2879,6 +2880,84 @@ fn read_loud_t4_a_list_that_warns_completes_writes_its_row_and_publishes_nothing
     assert_kept(&host, OTHER_KEY, &read_before);
     assert_eq!(publications(&host, LIST_KEY).len(), 1);
     assert_eq!(publications(&host, OTHER_KEY).len(), 1);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+// MARK-LOUD test T4 (the coordinator's ruling ML3; `contracts/resource-readings.md`, "A reading the
+// run left unresolved"): a `read_list` step that declares `on_unresolved: warn` reads its list
+// whole, which writes no record of its readings. A run whose list then gives no reading completes
+// as READ-LOUD's T4 pins, and after its `task.completed` has exactly one record of its readings, a
+// Warning `runtime.failed` `contained_task_resource_reading_unresolved` naming the list
+// (`read_members`, its key, `list_position_unread`, `reading_misses` with it alone, the instance
+// and the package). A run that reads the list whole again has exactly one, an info
+// `runtime.failed` `contained_task_resource_reading_recovered` naming it with that problem.
+#[test]
+fn mark_loud_t4_a_list_that_warns_and_gives_no_reading_writes_one_warning() {
+    let root = TempDir::new().expect("tempdir");
+    let read_list = write_package(
+        &root,
+        "read-warn.zip",
+        read_list_package_with(OTHER_KEY, Some("warn")),
+    );
+    let device = Device::new();
+    let host = start(&root, &device);
+    device.shows(vec![cards(0..6), Screen::Detail]);
+    let whole = run(&host, &read_list);
+    completed(&host, &whole.receipt);
+    let records = reading_records(&host, whole.correlation_id);
+    assert!(records.is_empty(), "{records:?}");
+
+    let mut unread = (0..6).map(patch).collect::<Vec<_>>();
+    unread[2] = UNREADABLE;
+    device.shows(vec![Screen::Cards(unread), Screen::Detail]);
+    let miss = run(&host, &read_list);
+    completed(&host, &miss.receipt);
+    assert!(ended_on_success(&miss.receipt), "{:?}", miss.receipt);
+    let records = reading_records(&host, miss.correlation_id);
+    let [(sequence, severity, outcome)] = records.as_slice() else {
+        panic!("one record of the run's readings: {records:?}");
+    };
+    assert_eq!(*severity, EventSeverity::Warning);
+    assert_eq!(outcome.code().as_str(), UNRESOLVED);
+    assert!(
+        *sequence > completed_terminal(&host, miss.correlation_id),
+        "the warning follows the terminal"
+    );
+    let named = json!({
+        "reading_id": READ_ID, "fact_key": OTHER_KEY, "reading_problem": "list_position_unread"
+    });
+    for (key, value) in named.as_object().expect("the named list") {
+        assert_eq!(outcome.value(key), Some(value), "{key}: {outcome:?}");
+    }
+    assert_eq!(
+        outcome.value("reading_misses"),
+        Some(&json!([named.clone()])),
+        "{outcome:?}"
+    );
+    assert_eq!(outcome.value("instance_id"), Some(&json!(ALIAS)));
+    assert_eq!(
+        outcome.value("package_id"),
+        Some(&json!("neutral.list.task"))
+    );
+
+    device.shows(vec![cards(0..6), Screen::Detail]);
+    let again = run(&host, &read_list);
+    completed(&host, &again.receipt);
+    let records = reading_records(&host, again.correlation_id);
+    let [(_, severity, outcome)] = records.as_slice() else {
+        panic!("one record of the run's readings: {records:?}");
+    };
+    assert_eq!(*severity, EventSeverity::Info);
+    assert_eq!(
+        outcome.code().as_str(),
+        "contained_task_resource_reading_recovered"
+    );
+    assert_eq!(
+        outcome.value("reading_misses"),
+        Some(&json!([named])),
+        "{outcome:?}"
+    );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
 }

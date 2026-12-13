@@ -26003,6 +26003,32 @@
       "description": "Workflow #503 FACT-R (contracts/instance-fact-store.md, \"Expiry reclamations\"): one scope of the instance fact store was at its bound (limit_count: 224 for an instance, 16 for a server or a game) when a publication brought keys it did not hold, and the publication's plan reclaims count of its facts that had been expired for more than seven days to make room for them. The scope is named by exactly one value: instance_id (the instance's alias), server or game (the scope's id). One Warning runtime.failed record under the system links; the facts the plan takes are the ones expired longest, and never a fact without an expiry, one expired less than seven days, one of the publication's own keys, a key a condition of the active catalog reads (the fact of a trigger or a feedback stop) or a key whose writer reads an expired record back (session.pack.schedule, session.remedy.choices, session.resource_targets, session.goal_records).",
       "common_causes": "Keys that are written no more and stay stored until something replaces them: a package unloaded or no longer bound, a reading or a list a package's new version renamed or retired, a priority offset or a lock that outlived what it named.",
       "handling": "Nothing to do. The facts removed are those whose fact.invalidated record names this one as its trigger, each at the fact's expiry; a later reading of a removed key is a new key and needs room again. When the publication's fact.published is not in the ledger after them, a stop or a failure came between: the other facts stay, and the next publication that needs the room plans again. If the record recurs for the same scope, the scope is too small for what its packages write: read its keys (ac_facts) against the capacity ledger of contracts/instance-fact-store.md. The margin of seven days is a contract constant, not a setting."
+    },
+    "contained_task_resource_reading_recovered": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "reading_id": "required",
+        "fact_key": "required",
+        "reading_problem": "required",
+        "reading_misses": "required",
+        "instance_id": "required",
+        "package_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.161",
+      "description": "MARK-LOUD (contracts/resource-readings.md, \"A reading the run left unresolved\"): the result: a successful run of a package read again, on its instance, a reading (a mark, an adjustment's amount, or a list that declares on_unresolved warn) that the last successful run that judged it there left unresolved, which that run's Warning contained_task_resource_reading_unresolved told; the operation: the host's comparison of the run's readings after its terminal. One info runtime.failed record of the run, under the run's links, after its terminal and before its lease ends, also handed to the daemon's log: reading_id, fact_key and reading_problem of the first such reading (the problem its last miss gave), reading_misses every such reading, instance_id the instance's alias, package_id the package, request_id the run's request. The run's reading was published as any reading; nothing else of the run changes. The host keeps what it holds unresolved in memory only: after a start it holds nothing, so no run's first reading of a key writes this record.",
+      "common_causes": "The screen showed the value again (a dialog, an animation or a slow provider had hidden it), or the package's target or confidence floor was fixed.",
+      "handling": "Nothing to do. The earlier warning of the same reading_id, instance and package says what the misses were."
     }
   },
   "locations": {

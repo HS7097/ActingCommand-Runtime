@@ -298,9 +298,11 @@ the frames it reaches their pages on:
   otherwise the miss is `no_agreement`. Its reading is the handed-off frame's countdown.
 - **A mark's miss never fails the run.** Each mark that gave no reading is the warning
   `contained_task_resource_reading_unresolved` (`reading_id`, `fact_key`, `reading_problem`;
-  [Host](#host) writes it), the run settles as it would without the mark, and an earlier fact of
-  the key stays until its own expiry. READ-LOUD (`package` revision 46): this holds for a mark
-  only; a list that gives no reading fails its run unless it declares `on_unresolved: warn`
+  [Host](#host) writes it, in the run's diagnostic stream and, MARK-LOUD, in the ledger and the
+  daemon's log when it is new for the mark: "A reading the run left unresolved" there), the run
+  settles as it would without the mark, and an earlier fact of the key stays until its own
+  expiry. READ-LOUD (`package` revision 46): this holds for a mark only; a list that gives no
+  reading fails its run unless it declares `on_unresolved: warn`
   (section "A list that must be read whole" below). A run that fails or is cancelled joins nothing and
   publishes nothing. Workflow #506 S5: a text that a declared word stands for, and a frame on
   which a declared check passed, are no miss: each gives its number, a published integer as any
@@ -369,6 +371,45 @@ gave no reading is written at once as one task diagnostic row of kind `error`
 (`TaskDiagnosticErrorData::Recognition`, phase `post_admission`, the mark's `target_id`) whose
 `outcome` is the warning `contained_task_resource_reading_unresolved`, on its frame; a mark's
 evaluation is recorded on its frame too.
+
+**A reading the run left unresolved** (MARK-LOUD, since Runtime 0.12.161; the coordinator's ruling
+of 12-13). The diagnostic row above is written by every run and goes when its stream is evicted; a
+successful run also says it in the ledger and in the daemon's log, when something changed:
+
+- The host notes each reading the run judged: a mark on each frame it was read on, an adjustment's
+  amount on its confirmation ("Adjustments" below), a list (a `read_list` step's, by its
+  operation's id, or a field list's, by its id) where it was read. A reading judged more than once
+  in a run counts as read when any judgement read it, else as unresolved with the
+  `reading_problem` of its last miss. A reading the run did not judge (its page not reached, its
+  key not requested) is not noted.
+- Per instance, package and reading, the host keeps in memory the readings that the last
+  successful run that judged them left unresolved, each with its problem; a start keeps none.
+  After the success terminal is committed (`TerminalCommitted`, `success`) and before the run's
+  lease ends, the run's readings are compared with it and the memory takes them:
+  - a reading the run left unresolved that the host did not hold so (the last run read it, or the
+    Runtime has not held it unresolved since its start), or held with another `reading_problem`:
+    the run's one Warning `runtime.failed` record `contained_task_resource_reading_unresolved`,
+    under the run's links: `reading_id`, `fact_key` and `reading_problem` of the first such
+    reading, `reading_misses` (each `reading_id`, `fact_key` and `reading_problem`) every reading
+    the run left unresolved, `instance_id` (the instance's alias), `package_id`, `request_id` and
+    `operation` `run_contained_task`;
+  - a reading the run read that the host held unresolved: the run's one info `runtime.failed`
+    record `contained_task_resource_reading_recovered`, with the same values of those readings,
+    each `reading_problem` the problem its last miss gave;
+  - both, the warning first, when both happened; neither when the run leaves the same readings
+    unresolved with the same problems and reads none the host held unresolved.
+
+  Each record is also handed to the daemon's log, as its developer line (`WARN actingd: …`, or
+  `INFO actingd: …` for the info) and its `OUTCOME actingd:` line. After a restart every reading
+  still unresolved writes the warning once more.
+- A list that does not declare `on_unresolved: warn` fails its run at its miss ("A list that must
+  be read whole" below), so only a mark, an adjustment's amount and a list that warns reach a
+  success unresolved. A run that fails or is cancelled notes nothing and writes neither record, as
+  it publishes nothing.
+- Nothing else changes: the run still succeeds, its receipt, its terminal and the facts it
+  publishes are as above, the diagnostic row is written as before, and the Lab's
+  `unresolved_readings` still reads the stream. A record the ledger refuses stops the Runtime, as
+  every refused record does.
 
 **Run kinds.** A manual `task-run` and a policy dispatch both write. A startup package or a
 stuck-recovery return-home package that declares readings is refused after admission, before
@@ -446,7 +487,11 @@ observations of the frames they were read on, and the rejection is reported on i
 `task.completed` or `task.failed`.
 
 - Success: the frames' recognitions, `Finalizing` (`success`), `fact.published` once per
-  reading that held, `capture.summary_committed`, `TerminalCommitted` (`success`).
+  reading that held, `capture.summary_committed`, `TerminalCommitted` (`success`). MARK-LOUD:
+  then, when the run changed what the host holds unresolved ("A reading the run left unresolved"
+  above), its Warning `runtime.failed` (`contained_task_resource_reading_unresolved`) and its
+  info `runtime.failed` (`contained_task_resource_reading_recovered`), each only when due, before
+  the run's lease ends.
 - Refused in stage 2: `Finalizing` (`success`), the readings published before the refusal,
   `capture.summary_committed`, `TerminalCommitted` (`failure`). This is the same sequence as for
   a refused settlement projection.
@@ -488,9 +533,10 @@ The detail `<id>:fact_observation_invalid` also names a reading that a fact reco
 
 A refused run is a failed run for the policy (`failure_streak`). None of these codes triggers
 stuck recovery. `contained_task_resource_reading_unresolved` is no failure code since Workflow
-#384 D2-S2: a mark that gives no reading is a warning (task diagnostic row above) and the run
-settles as it would without it; it adds nothing to `failure_streak`. A list that gives no reading
-writes the same warning and then, unless it declares `on_unresolved: warn`, fails its run with
+#384 D2-S2: a mark that gives no reading is a warning (task diagnostic row above; MARK-LOUD, also
+the run's Warning `runtime.failed` after its terminal when it is new, which is no failure either)
+and the run settles as it would without it; it adds nothing to `failure_streak`. A list that
+gives no reading writes the same warning and then, unless it declares `on_unresolved: warn`, fails its run with
 `contained_task_list_reading_unresolved` (READ-LOUD; "A list that must be read whole" below).
 That code is none of the codes above, and unlike them it can start stuck recovery: its class is
 `pack_logic_mismatch`, so with the shipped triggers a scheduled run's failure on a physical
@@ -606,7 +652,8 @@ at least the OCR target's `minimum_confidence`.
     new value and the adjustment writes nothing. Without one, the key's record is dropped and
     the adjustment is `fact_adjustment_skipped` (`after_read_missing`).
   - With `amount`, in this order: an amount that gave no reading is
-    `contained_task_resource_reading_unresolved` (warning; `reading_id` is the adjustment's id)
+    `contained_task_resource_reading_unresolved` (warning; `reading_id` is the adjustment's id;
+    MARK-LOUD, a reading left unresolved as a mark's miss is, [Host](#host))
     and `fact_adjustment_skipped` (`amount_unresolved`), and the key's record is dropped; a
     reading of the key on the confirmation frame or later, or a current record observed after
     the confirmation or published after its step, is `newer_observation`; no current integer
@@ -1043,8 +1090,10 @@ gives no reading, of a `read_list` step or of a field list ("Lists from fields" 
 its misses (`list_position_unread`, `list_duplicate_key`, `list_rows_exceeded`, `list_start_unseen`,
 `list_end_unseen`, `list_bytes_exceeded`), fails its run so, whether it declares `fail` or nothing:
 a run that settled as a success without the list's reading said a failure was a success, and the
-warning reached only the run's diagnostic stream. Only a list that declares
-`"on_unresolved": "warn"` warns and goes on, as every list did before. A field list fails at its own
+warning then reached only the run's diagnostic stream. Only a list that declares
+`"on_unresolved": "warn"` warns and goes on, as every list did before; since MARK-LOUD its miss is
+also a reading left unresolved, told in the ledger and the daemon's log when it is new
+([Host](#host), "A reading the run left unresolved"). A field list fails at its own
 frames: the same code and values, no `stage`, and the warning's `frame_indices` (none for
 `list_bytes_exceeded`); its run ends on the frame the list was decided on, or at its successful end
 for `list_end_unseen`. Nothing else changes: the warning row is written first, the list is written

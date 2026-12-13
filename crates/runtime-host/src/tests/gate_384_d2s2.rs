@@ -13,12 +13,16 @@ use super::*;
 const READING_ALIAS: &str = "neutral.instance";
 const READING_PACKAGE_ID: &str = "neutral.reading.task";
 const UNRESOLVED: &str = "contained_task_resource_reading_unresolved";
+// MARK-LOUD: the host's record of a reading a run read again.
+const RECOVERED: &str = "contained_task_resource_reading_recovered";
 
 // Reads 120 on the home page and 35 on the terminal page, at confidence 0.99, or 0.5 on the
-// terminal page while `terminal_low` is set.
+// terminal page while `terminal_low` is set. MARK-LOUD: while `terminal_unparsed` is set, the
+// terminal page reads `x`, no integer.
 #[derive(Debug, Default)]
 struct ReadingNumbers {
     terminal_low: AtomicBool,
+    terminal_unparsed: AtomicBool,
 }
 
 impl VisionProvider for ReadingNumbers {
@@ -60,7 +64,15 @@ impl VisionProvider for ReadingNumbers {
             OcrProviderTextBlock,
         };
         let terminal = request.frame.rgb8_pixels.get(..3) == Some([0_u8, 0, 255].as_slice());
-        let text = String::from(if terminal { "35" } else { "120" });
+        let text = String::from(
+            if terminal && self.terminal_unparsed.load(Ordering::Acquire) {
+                "x"
+            } else if terminal {
+                "35"
+            } else {
+                "120"
+            },
+        );
         let confidence = if terminal && self.terminal_low.load(Ordering::Acquire) {
             0.5
         } else {
@@ -571,4 +583,314 @@ fn d2s2_t34_a_realistic_fact_no_reader_marks_is_a_warning() {
         );
     }
     assert!(missing_fact_readers(catalog, &marked(&["resource.primary"])).is_empty());
+}
+
+// ---- MARK-LOUD (the coordinator's ruling of 12-13; `contracts/resource-readings.md`, "A reading
+// the run left unresolved"): a successful run that left a reading unresolved says so in the ledger
+// and the daemon's log when the reading's state changed, after its terminal, and still succeeds.
+
+// The daemon's log, as actingd's reporter writes it: the outcomes the host hands it.
+#[derive(Default)]
+struct DaemonLines(std::sync::Mutex<Vec<actingcommand_contract::outcome::Outcome>>);
+
+impl RuntimeDaemonReporter for DaemonLines {
+    fn fatal_latched(&self, _outcome: &actingcommand_contract::outcome::Outcome) {}
+
+    fn step_skipped(&self, _outcome: &actingcommand_contract::outcome::Outcome) {}
+
+    fn warning_recorded(&self, outcome: &actingcommand_contract::outcome::Outcome) {
+        self.0.lock().expect("daemon log").push(outcome.clone());
+    }
+}
+
+impl DaemonLines {
+    // The codes of the outcomes handed to the log that tell a reading left unresolved or read
+    // again, in order.
+    fn readings(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .expect("daemon log")
+            .iter()
+            .map(|outcome| outcome.code().as_str().to_owned())
+            .filter(|code| code == UNRESOLVED || code == RECOVERED)
+            .collect()
+    }
+}
+
+// A host on T10's fixture (the fake device observing a display of the package's 2x1 resolution, and
+// the reading numbers' provider), its daemon's log `log`.
+fn reading_host(
+    root: &TempDir,
+    log: &Arc<DaemonLines>,
+) -> (RuntimeHost, Arc<FakeState>, Arc<ReadingNumbers>) {
+    let state = Arc::new(FakeState::default());
+    state.physical_task_geometry.store(true, Ordering::Release);
+    *state
+        .physical_task_extent
+        .lock()
+        .expect("fake physical task extent") = Some((2, 1));
+    let provider = Arc::new(ReadingNumbers::default());
+    let host = RuntimeHost::start(
+        config(root).with_daemon_reporter(log.clone()),
+        Arc::new(
+            FakeProvider::one(READING_ALIAS, instance_id(), Arc::clone(&state))
+                .with_vision_provider(provider.clone()),
+        ),
+    )
+    .expect("runtime host");
+    (host, state, provider)
+}
+
+// The `run`-th run of the device (from 1), which starts on the home page and reaches the terminal
+// page after its one input, its receipt Completed; its correlation.
+fn completed_reading_run(
+    host: &RuntimeHost,
+    state: &FakeState,
+    package: &Path,
+    run: usize,
+) -> CorrelationId {
+    state
+        .transition_capture_after_inputs
+        .store(run, Ordering::Release);
+    let (receipt, correlation_id) = run_reading_package(host, package);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "run {run}'s outcome: {:?}; the Runtime's fatal error: {:?}",
+        receipt.outcome(),
+        host.fatal_error()
+    );
+    correlation_id
+}
+
+// The `runtime.failed` records of the run `correlation_id` that tell a reading left unresolved or
+// read again, in ledger order: each one's sequence, severity and outcome.
+pub(super) fn reading_records(
+    host: &RuntimeHost,
+    correlation_id: CorrelationId,
+) -> Vec<(u64, EventSeverity, actingcommand_contract::outcome::Outcome)> {
+    let mut events = host
+        .query_persisted_events_for_test(EventQuery {
+            correlation_id: Some(correlation_id),
+            event_type: Some(EventType::RuntimeFailed),
+            ..EventQuery::default()
+        })
+        .expect("the run's runtime.failed records");
+    events.sort_by_key(PersistedEvent::sequence);
+    events
+        .iter()
+        .filter_map(|event| match event.payload() {
+            EventPayload::Runtime(actingcommand_contract::RuntimePayload::Failed(record))
+                if [UNRESOLVED, RECOVERED].contains(&record.outcome().code().as_str()) =>
+            {
+                Some((event.sequence(), event.severity(), record.outcome().clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// The sequence of the run `correlation_id`'s one `task.completed`.
+pub(super) fn completed_terminal(host: &RuntimeHost, correlation_id: CorrelationId) -> u64 {
+    let terminals = host
+        .query_persisted_events_for_test(EventQuery {
+            correlation_id: Some(correlation_id),
+            event_type: Some(EventType::TaskCompleted),
+            ..EventQuery::default()
+        })
+        .expect("the run's terminal");
+    let [terminal] = terminals.as_slice() else {
+        panic!("one task.completed, {} found", terminals.len());
+    };
+    terminal.sequence()
+}
+
+// The instance's record of `key`, when it has one.
+fn reading_record_of(host: &RuntimeHost, key: &str) -> Option<FactRecord> {
+    host.instance_fact_snapshot(InstanceFactContext {
+        instance_id: READING_ALIAS.to_owned(),
+        server_id: "test".to_owned(),
+        game_id: "neutral".to_owned(),
+    })
+    .expect("instance facts")
+    .records
+    .into_iter()
+    .find(|record| record.key == key)
+}
+
+// `outcome` names the terminal page's mark `k2` with `problem`, first and alone, on the reading
+// package's instance.
+fn assert_names_k2(outcome: &actingcommand_contract::outcome::Outcome, problem: &str) {
+    let named = serde_json::json!({
+        "reading_id": "k2", "fact_key": "resource.k2", "reading_problem": problem
+    });
+    for (key, value) in named.as_object().expect("the named reading") {
+        assert_eq!(outcome.value(key), Some(value), "{key}: {outcome:?}");
+    }
+    assert_eq!(
+        outcome.value("reading_misses"),
+        Some(&serde_json::json!([named])),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.value("instance_id"),
+        Some(&serde_json::json!(READING_ALIAS))
+    );
+    assert_eq!(
+        outcome.value("package_id"),
+        Some(&serde_json::json!(READING_PACKAGE_ID))
+    );
+}
+
+// MARK-LOUD T1 (rulings ML1 and ML2), on T10's fixture, three runs of the reading package on one
+// host. The first run's terminal mark reads below its floor: the run completes, and after its
+// `task.completed` it has exactly one record of its readings, a Warning `runtime.failed`
+// `contained_task_resource_reading_unresolved` naming `k2` (`low_confidence`, its key,
+// `reading_misses` with it alone, the instance and the package), which also reaches the daemon's
+// log; the home page's `k1`, read, is named nowhere, and `resource.k2` has no record. The second run
+// misses `k2` again for the same reason: it completes with no such record, and nothing more reaches
+// the log. The third run reads `k2`: it completes, publishes `resource.k2` (35), and after its
+// terminal has exactly one info `runtime.failed` `contained_task_resource_reading_recovered`
+// naming `k2` with the problem of its last miss, which also reaches the log.
+#[test]
+fn mark_loud_t1_a_miss_warns_once_and_a_reading_again_is_recorded() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("reading.zip");
+    fs::write(&package, reading_package(false, true)).expect("write reading package");
+    let log = Arc::new(DaemonLines::default());
+    let (host, state, provider) = reading_host(&root, &log);
+
+    provider.terminal_low.store(true, Ordering::Release);
+    let first = completed_reading_run(&host, &state, &package, 1);
+    let records = reading_records(&host, first);
+    let [(sequence, severity, outcome)] = records.as_slice() else {
+        panic!("one record of the first run's readings: {records:?}");
+    };
+    assert_eq!(*severity, EventSeverity::Warning);
+    assert_eq!(outcome.code().as_str(), UNRESOLVED);
+    assert!(
+        *sequence > completed_terminal(&host, first),
+        "the warning follows the terminal"
+    );
+    assert_names_k2(outcome, "low_confidence");
+    assert_eq!(log.readings(), [UNRESOLVED]);
+    assert_eq!(reading_record_of(&host, "resource.k2"), None);
+
+    let second = completed_reading_run(&host, &state, &package, 2);
+    let records = reading_records(&host, second);
+    assert!(
+        records.is_empty(),
+        "the same miss writes nothing: {records:?}"
+    );
+    assert_eq!(log.readings(), [UNRESOLVED]);
+    assert_eq!(reading_record_of(&host, "resource.k2"), None);
+
+    provider.terminal_low.store(false, Ordering::Release);
+    let third = completed_reading_run(&host, &state, &package, 3);
+    let records = reading_records(&host, third);
+    let [(sequence, severity, outcome)] = records.as_slice() else {
+        panic!("one record of the third run's readings: {records:?}");
+    };
+    assert_eq!(*severity, EventSeverity::Info);
+    assert_eq!(outcome.code().as_str(), RECOVERED);
+    assert!(
+        *sequence > completed_terminal(&host, third),
+        "the record follows the terminal"
+    );
+    assert_names_k2(outcome, "low_confidence");
+    assert_eq!(log.readings(), [UNRESOLVED, RECOVERED]);
+    let k2 = reading_record_of(&host, "resource.k2").expect("the third run publishes k2");
+    assert_eq!(
+        k2.content,
+        FactContent::Inline {
+            value: ContractFactValue::Integer(35)
+        }
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+// MARK-LOUD T2 (ruling ML2): after a first run whose terminal mark reads below its floor (its one
+// warning, `low_confidence`), a second run whose terminal page reads no integer misses the same
+// mark for another reason: it completes and has its own Warning
+// `contained_task_resource_reading_unresolved` after its terminal, naming `k2` with
+// `invalid_integer`; the daemon's log has both warnings.
+#[test]
+fn mark_loud_t2_the_same_miss_for_another_reason_warns_again() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("reading.zip");
+    fs::write(&package, reading_package(false, true)).expect("write reading package");
+    let log = Arc::new(DaemonLines::default());
+    let (host, state, provider) = reading_host(&root, &log);
+
+    provider.terminal_low.store(true, Ordering::Release);
+    let first = completed_reading_run(&host, &state, &package, 1);
+    let records = reading_records(&host, first);
+    let [(_, _, outcome)] = records.as_slice() else {
+        panic!("one record of the first run's readings: {records:?}");
+    };
+    assert_names_k2(outcome, "low_confidence");
+
+    provider.terminal_low.store(false, Ordering::Release);
+    provider.terminal_unparsed.store(true, Ordering::Release);
+    let second = completed_reading_run(&host, &state, &package, 2);
+    let records = reading_records(&host, second);
+    let [(sequence, severity, outcome)] = records.as_slice() else {
+        panic!("one record of the second run's readings: {records:?}");
+    };
+    assert_eq!(*severity, EventSeverity::Warning);
+    assert_eq!(outcome.code().as_str(), UNRESOLVED);
+    assert!(
+        *sequence > completed_terminal(&host, second),
+        "the warning follows the terminal"
+    );
+    assert_names_k2(outcome, "invalid_integer");
+    assert_eq!(log.readings(), [UNRESOLVED, UNRESOLVED]);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+// MARK-LOUD T3 (ruling ML4): a run whose terminal mark reads below its floor and which then fails at
+// its `Finalizing` (one of its steps still open there, RUN-SCOPE's hook) ends failed with
+// `contained_task_finalizing_state_invalid` and writes no record of its readings, nor hands one to
+// the daemon's log; the host keeps nothing of them: the next run, completing with the same miss,
+// has its Warning `contained_task_resource_reading_unresolved`. No existing gate pinned a failed
+// run of a mark (the field lists' is gate_450_fl2's
+// `field_list_failed_or_cancelled_run_publishes_nothing`).
+#[test]
+fn mark_loud_t3_a_failed_run_writes_nothing_of_its_readings() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("reading.zip");
+    fs::write(&package, reading_package(false, true)).expect("write reading package");
+    let log = Arc::new(DaemonLines::default());
+    let (host, state, provider) = reading_host(&root, &log);
+
+    provider.terminal_low.store(true, Ordering::Release);
+    host.open_step_at_finalizing_for_test()
+        .expect("the finalizing finds a step open");
+    state
+        .transition_capture_after_inputs
+        .store(1, Ordering::Release);
+    let (failed, failed_correlation) = run_reading_package(&host, &package);
+    assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+    assert_eq!(
+        failed.outcome().code().as_str(),
+        "contained_task_finalizing_state_invalid",
+        "{failed:?}"
+    );
+    let records = reading_records(&host, failed_correlation);
+    assert!(records.is_empty(), "a failed run writes none: {records:?}");
+    assert!(log.readings().is_empty());
+
+    let next = completed_reading_run(&host, &state, &package, 2);
+    let records = reading_records(&host, next);
+    let [(_, severity, outcome)] = records.as_slice() else {
+        panic!("one record of the next run's readings: {records:?}");
+    };
+    assert_eq!(*severity, EventSeverity::Warning);
+    assert_eq!(outcome.code().as_str(), UNRESOLVED);
+    assert_names_k2(outcome, "low_confidence");
+    assert_eq!(log.readings(), [UNRESOLVED]);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
 }

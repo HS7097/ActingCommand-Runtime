@@ -2126,6 +2126,18 @@ actingcommand_contract::outcome_codes! {
         /// cause).
         SchedulingPauseLiftedNotQuiet => "scheduling_pause_lifted_not_quiet": warning / none,
         // ---- #480 PG-2d: end
+        // ---- MARK-LOUD (`contracts/resource-readings.md`, "A reading the run left
+        // unresolved"): begin
+        /// Info (since 0.12.161). A successful run of a package read again, on its instance, a
+        /// reading (a mark, an adjustment's amount, a list that declares `on_unresolved: warn`)
+        /// that the last successful run that judged it there left unresolved: one record per run,
+        /// after its terminal, under the run's links, handed to the daemon's log (keys
+        /// `reading_id`, `fact_key` and `reading_problem` of the first such reading, the problem
+        /// its last miss gave; `reading_misses` every such reading; `instance_id`, `package_id`,
+        /// `request_id`). The warning `contained_task_resource_reading_unresolved` that the host
+        /// writes on its side is the kernel's code.
+        ContainedTaskResourceReadingRecovered => "contained_task_resource_reading_recovered": info / none,
+        // ---- MARK-LOUD: end
     }
 }
 

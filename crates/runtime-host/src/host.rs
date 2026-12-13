@@ -288,6 +288,9 @@ pub(crate) mod pool_view;
 mod ppocr_diagnostic;
 mod prerequisite;
 mod read_events;
+// MARK-LOUD: a reading a successful run left unresolved, in the ledger and the daemon's log when
+// its state changed (memory only).
+mod reading_misses;
 // Workflow #455 RR3: the needs computed from each instance's stored records before an evaluation
 // and at an admission, under the fact write gate.
 mod record_needs;
@@ -2567,6 +2570,7 @@ impl RuntimeHost {
             entry_blocks: Mutex::new(entry_blocks::EntryBlocks::default()),
             person_waits: Mutex::new(BTreeMap::new()),
             failure_pairs: Mutex::new(crate::failure_pacing::FailurePairs::default()),
+            reading_misses: Mutex::new(reading_misses::ReadingMisses::default()),
             session_deaths: Mutex::new(BTreeSet::new()),
             device_links: Mutex::new(device_link::DeviceLinks::default()),
             device_states: Mutex::new(device_state::DeviceStates::default()),
@@ -8333,6 +8337,11 @@ struct HostShared {
     // scheduled runs that succeeded on each instance (memory only; a restart starts with none). A
     // leaf lock.
     failure_pairs: Mutex<crate::failure_pacing::FailurePairs>,
+    // MARK-LOUD (`contracts/resource-readings.md`, "A reading the run left unresolved"): per
+    // instance and package, the readings the last successful run that judged them did not read,
+    // with the problem each gave (memory only; a restart starts with none). A leaf lock: nothing
+    // else is taken while it is held, and no record is appended under it.
+    reading_misses: Mutex<reading_misses::ReadingMisses>,
     // ISO-2b (#419 R1): the instances whose device session died at a capture and has not
     // finished a capture since (memory only; `HostShared::session_died_again`). A leaf lock.
     session_deaths: Mutex<BTreeSet<InstanceId>>,
