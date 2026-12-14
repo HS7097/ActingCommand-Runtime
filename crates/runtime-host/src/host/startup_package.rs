@@ -332,11 +332,13 @@ impl HostShared {
 
     /// H-6: cancels the instance's queued startup claims, leaving what `host.idle_state` keeps to
     /// the caller: a new claim of the same package follows (`hand_off_startup_package`,
-    /// `enqueue_startup_claim`).
+    /// `enqueue_startup_claim`). RESUME-DEFER fix round 1 (the review's S4): only the claims that
+    /// serve the instance itself; on a device group of several the startup claims of the device's
+    /// other members stay in their places.
     fn cancel_startup_claims(&self, instance_id: InstanceId) -> Result<(), RequestFailure> {
         let connection_id = startup_claim_connection()?;
         let queued = lock(&self.scheduler, HostLocation::ReadQueuedStartupClaims)?
-            .queued_of_kind(instance_id, ClaimKind::StartupPackage);
+            .member_queued_of_kind(instance_id, ClaimKind::StartupPackage);
         for request_id in queued {
             self.cancel_host_claim(instance_id, request_id, connection_id)
                 .map_err(RequestFailure::poison_without_terminal)?;

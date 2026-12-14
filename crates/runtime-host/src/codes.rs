@@ -2161,8 +2161,10 @@ actingcommand_contract::outcome_codes! {
         /// which a claim of the Runtime's own makes once the device is free, before the member's
         /// startup package and dispatch. The cause of the resume's success code and one
         /// `device_state_observed` record under the pause's links (keys `holder_kind` the other
-        /// member's holder, `timeout_ms` the claim's wait); its self-check has both sides
-        /// `ok: false`, no values and no `failure_code`. Nothing failed.
+        /// member's holder, `timeout_ms` the claim's wait, fix round 1 `request_id` the resume's
+        /// request); its self-check has both sides `ok: false`, no values and no `failure_code`.
+        /// Nothing failed. The member's status shows nothing of the waiting reconnect: this record
+        /// does.
         SchedulingResumeReconnectDeferred => "scheduling_resume_reconnect_deferred": info / none,
         // ---- RESUME-DEFER: end
     }
@@ -3159,7 +3161,8 @@ actingcommand_contract::outcome_locations! {
         // RESUME-DEFER: a member's resume whose reconnect claim another member's holder kept from
         // it (the read of that holder and the resume's hold until its lift is done), the queueing
         // of the reconnect on a claim of the Runtime's own, its run on the device's worker, and
-        // the routine gate's read of whether one waits.
+        // the routine gate's read of whether one waits (fix round 1: and an instance pause's read
+        // of the ones it cancels).
         ResumeDeferReconnect => "resume_defer_reconnect",
         QueueDeferredResumeReconnect => "queue_deferred_resume_reconnect",
         RunDeferredResumeReconnect => "run_deferred_resume_reconnect",

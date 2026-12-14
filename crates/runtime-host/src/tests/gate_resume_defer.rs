@@ -25,6 +25,14 @@
 //! Each refused or deferred resume waits the product's own claim wait,
 //! `CONNECTION_PREPARATION_CLAIM_WAIT_MS`; every other wait returns as soon as what it waits for is
 //! seen, and `GATE_WAIT` only bounds a broken run. Neutral names only.
+//!
+//! Fix round 1 (T7 to T10, the review of the slice): the production shape, A, B and a third member
+//! D one device group (C still alone), with the startup packages each test names. The holder of the
+//! device is then a person's lease of A (a client's `AcquireLease`): it holds the device as a run of
+//! A holds it between two steps, with no device step in flight, so the device's admission guard
+//! stays free. A's resume's reconnect, T1 to T6's holder, holds that guard through its held open,
+//! and every pause's hand-back waits for the guard whatever is queued, so a hold of B could not be
+//! quiet behind it with or without this fix.
 
 use super::gate_480_pg2b::pause_stage;
 use super::instance_workers::{all_events, phases, wait_until};
@@ -37,18 +45,22 @@ use actingcommand_contract::{
     StartupPackageDisposition,
 };
 use actingcommand_device::DeviceResourceQuiescence;
-use actingcommand_scheduler::ClaimKind;
+use actingcommand_scheduler::{ClaimGate, ClaimKind};
 use serde_json::json;
 
 const A: &str = POLICY_INSTANCE_ALIAS;
 const B: &str = POLICY_INSTANCE_ALIAS_B;
 /// An instance alone on its own device, beside the group.
 const C: &str = "fixture-instance-c";
+/// The third member of the device group of fix round 1's fixture ([`Group::start_three`]).
+const D: &str = "fixture-instance-d";
 const GROUP: &str = "device.one";
 /// Bounds a broken run's wait only; nothing sleeps.
 const GATE_WAIT: Duration = Duration::from_secs(120);
 /// The holder kind the answers name while A's resume's reconnect holds the device.
 const A_RECONNECT: &str = "resume_reconnect";
+/// The holder kind the answers name while a person's lease of A holds the device.
+const A_PERSON: &str = "client_lease";
 
 // ---- The fixture.
 
@@ -71,41 +83,78 @@ struct Occupant {
     request: RuntimeRequest,
 }
 
+/// A person's lease of a member ([`Group::person_lease`]) and the connection it was asked on.
+struct PersonLease {
+    token: LeaseToken,
+    connection: ConnectionId,
+}
+
 impl Group {
+    /// T1 to T6's fixture: A and B one device group, C alone, a startup package on B only.
     fn start() -> Self {
+        Self::start_with(&[A, B], &[B])
+    }
+
+    /// Fix round 1's fixture, the production shape: A, B and D one device group of three, C alone,
+    /// with the startup packages of `startup`.
+    fn start_three(startup: &[&'static str]) -> Self {
+        Self::start_with(&[A, B, D], startup)
+    }
+
+    /// A host whose instances `group` are the device group `GROUP` and C is alone, with a startup
+    /// package (the neutral package) on each instance of `startup`.
+    fn start_with(group: &[&'static str], startup: &[&'static str]) -> Self {
         let root = TempDir::new().expect("tempdir");
-        let ids = BTreeMap::from([(A, instance_id()), (B, instance_id()), (C, instance_id())]);
-        let device = ids[A].min(ids[B]);
-        let states = [A, B, C]
+        let aliases = [A, B, C]
             .into_iter()
-            .map(|alias| (alias, Arc::new(FakeState::default())))
+            .chain(
+                group
+                    .iter()
+                    .copied()
+                    .filter(|alias| ![A, B, C].contains(alias)),
+            )
+            .collect::<Vec<_>>();
+        let ids = aliases
+            .iter()
+            .map(|alias| (*alias, instance_id()))
+            .collect::<BTreeMap<_, _>>();
+        let device = group
+            .iter()
+            .map(|alias| ids[*alias])
+            .min()
+            .expect("the group's members");
+        let states = aliases
+            .iter()
+            .map(|alias| (*alias, Arc::new(FakeState::default())))
             .collect::<BTreeMap<_, _>>();
         for state in states.values() {
             // The fake's opens report a passed native open, so a preparation passes (gate_403).
             state.observed_open.store(true, Ordering::Release);
         }
-        // B's startup package, the neutral package, finished on its target page.
-        states[B]
-            .physical_task_geometry
-            .store(true, Ordering::Release);
-        states[B]
-            .transition_capture_after_input
-            .store(true, Ordering::Release);
+        // Each startup package, the neutral package, finished on its target page.
+        for alias in startup {
+            states[*alias]
+                .physical_task_geometry
+                .store(true, Ordering::Release);
+            states[*alias]
+                .transition_capture_after_input
+                .store(true, Ordering::Release);
+        }
         let package = root.path().join("startup-package.zip");
         fs::write(&package, neutral_contained_task_package(true))
             .expect("write the startup package");
-        let startup = ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+        let startup_request = ContainedTaskRequest::new(package.to_string_lossy().into_owned())
             .and_then(|request| request.with_response_deadline_ms(60_000))
             .expect("the startup package's request");
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let config = config(&root)
             .with_runtime_clock(clock.clone())
             .with_stuck_recovery(
-                [A, B, C]
-                    .into_iter()
+                aliases
+                    .iter()
                     .map(|alias| {
                         (
-                            alias.to_owned(),
+                            (*alias).to_owned(),
                             InstanceStuckRecovery {
                                 enabled: false,
                                 cooldown_secs: 600,
@@ -114,12 +163,19 @@ impl Group {
                     })
                     .collect(),
             )
-            .with_startup_packages(BTreeMap::from([(B.to_owned(), startup)]))
-            .with_device_keys(BTreeMap::from([(ids[A], device), (ids[B], device)]))
-            .with_device_group_names(BTreeMap::from([
-                (A.to_owned(), GROUP.to_owned()),
-                (B.to_owned(), GROUP.to_owned()),
-            ]));
+            .with_startup_packages(
+                startup
+                    .iter()
+                    .map(|alias| ((*alias).to_owned(), startup_request.clone()))
+                    .collect(),
+            )
+            .with_device_keys(group.iter().map(|alias| (ids[*alias], device)).collect())
+            .with_device_group_names(
+                group
+                    .iter()
+                    .map(|alias| ((*alias).to_owned(), GROUP.to_owned()))
+                    .collect(),
+            );
         let entries = states
             .iter()
             .map(|(alias, state)| ((*alias).to_owned(), ids[alias], Arc::clone(state)))
@@ -172,6 +228,146 @@ impl Group {
         wait_until("the pause reaches released", || {
             pause_stage(&self.host, alias) == Some(InstancePauseStage::Released)
         });
+    }
+
+    /// A pause of `alias` in `pause_mode` (a person's `stand`, or a tool's `quiet_or_lift` as a
+    /// recording's, an installer's or a placement's hold asks for it): its answer.
+    fn pause(&self, alias: &str, pause_mode: SchedulingPauseMode) -> RuntimeReceipt {
+        self.process_request(&self.request(RuntimeOperation::PauseScheduling {
+            scope: instance_scope(alias),
+            pause_reason: SchedulingPauseReason::new("resume_defer_hold").expect("pause reason"),
+            drain_timeout_ms: 1_000,
+            pause_mode,
+        }))
+    }
+
+    /// A person's lease of `alias`: a client's `AcquireLease` on a connection of its own, granted
+    /// at once on the free device, which it then holds as a run of `alias` holds it between two
+    /// steps (no device step in flight, the device's admission guard free).
+    fn person_lease(&self, alias: &str) -> PersonLease {
+        let connection = self.connection();
+        let lease = self.process_on(
+            RuntimeOperation::acquire_lease(
+                alias,
+                IdentifierIssuer::new()
+                    .expect("issuer")
+                    .mint_holder_id()
+                    .expect("holder"),
+            ),
+            connection,
+        );
+        let Some(RuntimeResult::LeaseGranted { token }) = lease.result() else {
+            panic!("a person's lease of {alias}: {lease:?}");
+        };
+        assert_eq!(
+            self.claims(alias).0,
+            Some(ClaimKind::ClientLease),
+            "the person's lease holds the device"
+        );
+        PersonLease {
+            token: token.clone(),
+            connection,
+        }
+    }
+
+    /// The person's lease `lease` released by its own client.
+    fn end_person_lease(&self, lease: PersonLease) {
+        let released = self.process_on(
+            RuntimeOperation::ReleaseLease { token: lease.token },
+            lease.connection,
+        );
+        assert_eq!(
+            released.state(),
+            RuntimeReceiptState::Completed,
+            "{released:?}"
+        );
+    }
+
+    /// The routine gate of `alias`, read now.
+    fn routine_gate(&self, alias: &str) -> ClaimGate {
+        self.host
+            .routine_gate_for_test(alias)
+            .expect("the routine gate")
+    }
+
+    /// Whether a policy dispatch of `alias` could go to its device now: the admission's own read
+    /// of the device's occupancy (no holder, no eligible waiting claim of any member, no run).
+    fn dispatch_could_go(&self, alias: &str) -> bool {
+        self.host
+            .policy_instance_free_for_test(alias)
+            .expect("the device's occupancy")
+    }
+
+    /// `alias`'s startup package scheduled while a pause holds it (`enqueue_startup_claim`, one
+    /// startup claim per instance): the request of its new claim, which waits behind the pause.
+    fn schedule_startup(&self, alias: &str) -> RequestId {
+        assert_eq!(
+            self.host
+                .schedule_startup_package_for_test(alias)
+                .expect("schedule the startup package"),
+            StartupPackageDisposition::Scheduled
+        );
+        self.last_queued_request()
+    }
+
+    /// How many times the claim of `request_id` was cancelled in its queue (`scheduler.denied
+    /// lease.queue_cancelled` under its request).
+    fn queue_cancellations(&self, request_id: RequestId) -> usize {
+        self.of_request(request_id)
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.payload(),
+                    EventPayload::Scheduler(SchedulerPayload::Denied(payload))
+                        if payload.diagnostic_code() == DiagnosticCode::LeaseQueueCancelled
+                )
+            })
+            .count()
+    }
+
+    /// The claim of `request_id` was cancelled once in its queue and never given the device.
+    #[track_caller]
+    fn assert_cancelled_never_granted(&self, request_id: RequestId) {
+        let records = self.of_request(request_id);
+        assert_eq!(
+            self.queue_cancellations(request_id),
+            1,
+            "cancelled once: {records:#?}"
+        );
+        assert!(
+            records.iter().all(|event| !matches!(
+                event.event_type(),
+                EventType::LeaseGranted | EventType::LeaseTransferred
+            )),
+            "never given the device: {records:#?}"
+        );
+    }
+
+    /// Nothing of `alias`'s backends ran after `after`: no open observed, no self-check recorded
+    /// and no preparation finished under the instance.
+    #[track_caller]
+    fn assert_nothing_prepared_of(&self, alias: &str, after: u64) {
+        let records = all_events(&self.host)
+            .into_iter()
+            .filter(|event| {
+                event.sequence() > after && event.links().instance_id() == Some(&self.ids[alias])
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            !records.iter().any(|event| matches!(
+                event.payload(),
+                EventPayload::Runtime(RuntimePayload::DeviceSelfCheck(_))
+            )),
+            "no self-check of {alias}: {records:#?}"
+        );
+        assert!(
+            !phases(&records).iter().any(|(_, phase)| matches!(
+                phase,
+                RuntimeLifecyclePhase::BackendOpenObserved
+                    | RuntimeLifecyclePhase::InstancePreparationFinished { .. }
+            )),
+            "no open and no preparation of {alias}: {records:#?}"
+        );
     }
 
     /// A resume of `alias`'s pause, with a person's word when `person_dealt_with`.
@@ -896,5 +1092,331 @@ fn resume_defer_t6_a_resume_with_a_persons_word_ends_the_wait_and_defers_the_rec
     let [(_, Some(_), true)] = reconnects.as_slice() else {
         panic!("one reconnect of B, which passed: {reconnects:?}");
     };
+    group.close();
+}
+
+// ---- T7 to T10: fix round 1, on the production shape (A, B and D one device, C alone).
+
+/// The answer of a pause quiet within its caller's time: Completed, `SchedulingPaused` with its
+/// drain, and no cause (neither standing nor lifted).
+#[track_caller]
+fn assert_quiet(receipt: &RuntimeReceipt) {
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    assert!(
+        matches!(
+            receipt.result(),
+            Some(RuntimeResult::SchedulingPaused {
+                drained: Some(_),
+                ..
+            })
+        ),
+        "{receipt:?}"
+    );
+    assert!(
+        receipt.outcome().causes().is_empty(),
+        "a pause quiet in its caller's time has no cause: {receipt:?}"
+    );
+}
+
+/// The answer of a resume whose own reconnect ran at once and passed: Completed, its self-check
+/// with no failure code, and no cause (nothing deferred).
+#[track_caller]
+fn assert_reconnected(receipt: &RuntimeReceipt) {
+    assert!(
+        matches!(
+            receipt.result(),
+            Some(RuntimeResult::SchedulingResumed {
+                selfcheck: Some(actingcommand_contract::SchedulingResumeSelfCheck {
+                    failure_code: None,
+                    ..
+                }),
+                ..
+            })
+        ),
+        "{receipt:?}"
+    );
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    assert!(
+        receipt.outcome().causes().is_empty(),
+        "nothing deferred: {receipt:?}"
+    );
+}
+
+/// T7 (fix round 1, the review's M1; S1). A, B and D are one device; B's pause is `released` and a
+/// person's lease of A holds the device. B's resume is deferred (`holder_kind` `client_lease`), and
+/// the record of its lift names the resume's request (`request_id`). A tool's hold of B
+/// (`quiet_or_lift`, as a recording's, an installer's or a placement's) is then answered Completed
+/// and quiet, at stage `released`: it cancelled B's deferred claim (`scheduler.denied
+/// lease.queue_cancelled`, never granted), and A's lease still holds the device. Released while A
+/// still holds the device, B is deferred once more; held and released again once A's lease ended,
+/// B finds the device free and is reconnected at once under its own resume. No reconnect of B ran
+/// for the cancelled claims.
+#[test]
+fn resume_defer_t7_a_tools_hold_of_a_deferred_member_is_quiet_and_its_release_reconnects() {
+    let group = Group::start_three(&[]);
+    group.hold(B);
+    let person = group.person_lease(A);
+    let before = group.head();
+
+    let resume = group.resume_request(B, false);
+    let resumed = group.process_request(&resume);
+    assert_deferred(&resumed, A_PERSON);
+    let first_claim = group.last_queued_request();
+    let deferrals = group.deferrals_after(B, before);
+    let [deferral] = deferrals.as_slice() else {
+        panic!("one record of the lift: {deferrals:?}");
+    };
+    assert_eq!(
+        deferral.value("request_id"),
+        Some(&json!(resume.request_id())),
+        "the record names the resume's request"
+    );
+    assert_eq!(
+        group.claims(B),
+        (
+            Some(ClaimKind::ClientLease),
+            vec![ClaimKind::ResumeReconnect]
+        ),
+        "A's lease holds the device and B's deferred reconnect waits"
+    );
+
+    let held = group.pause(B, SchedulingPauseMode::QuietOrLift);
+    assert_quiet(&held);
+    assert_eq!(
+        group.pause_of(B).map(|(_, stage)| stage),
+        Some(InstancePauseStage::Released),
+        "the tool's hold is quiet"
+    );
+    group.assert_cancelled_never_granted(first_claim);
+    assert_eq!(
+        group.claims(B),
+        (Some(ClaimKind::ClientLease), vec![]),
+        "A's lease still holds the device and nothing of B waits"
+    );
+
+    let again = group.resume_request(B, false);
+    let deferred_again = group.process_request(&again);
+    assert_deferred(&deferred_again, A_PERSON);
+    let second_claim = group.last_queued_request();
+    assert_ne!(
+        second_claim, first_claim,
+        "a new claim of the second resume"
+    );
+    assert_eq!(
+        group.claims(B),
+        (
+            Some(ClaimKind::ClientLease),
+            vec![ClaimKind::ResumeReconnect]
+        ),
+        "B's reconnect is deferred once more"
+    );
+
+    assert_quiet(&group.pause(B, SchedulingPauseMode::QuietOrLift));
+    group.assert_cancelled_never_granted(second_claim);
+    group.end_person_lease(person);
+    assert_eq!(group.claims(B), (None, vec![]), "the device is free");
+    assert!(
+        group.reconnects_after(B, before).is_empty(),
+        "no reconnect of B ran for the cancelled claims"
+    );
+
+    let last = group.resume_request(B, false);
+    let reconnected = group.process_request(&last);
+    assert_reconnected(&reconnected);
+    let reconnects = group.reconnects_after(B, before);
+    let [(_, under, true)] = reconnects.as_slice() else {
+        panic!("one reconnect of B, which passed: {reconnects:?}");
+    };
+    assert_eq!(
+        *under,
+        Some(last.request_id()),
+        "under B's last resume, at once"
+    );
+    group.close();
+}
+
+/// T8 (fix round 1, the review's M1). As T7's start, a person's pause of B (`stand`) instead: it
+/// does not wait for A's lease; it is answered Completed with no standing cause, at stage
+/// `released`, B's deferred claim cancelled and never granted. A's lease then ends: the device is
+/// free and nothing of B waits for it; B's backends were never opened (no open, no self-check, no
+/// preparation, no lease of B), and B's pause stands as it was.
+#[test]
+fn resume_defer_t8_a_persons_pause_of_a_deferred_member_is_released_without_waiting() {
+    let group = Group::start_three(&[]);
+    group.hold(B);
+    let person = group.person_lease(A);
+    let before = group.head();
+    let resumed = group.process_request(&group.resume_request(B, false));
+    assert_deferred(&resumed, A_PERSON);
+    let claim = group.last_queued_request();
+
+    let paused = group.pause(B, SchedulingPauseMode::Stand);
+    assert_quiet(&paused);
+    let held = group.pause_of(B);
+    assert_eq!(
+        held.map(|(_, stage)| stage),
+        Some(InstancePauseStage::Released),
+        "B's pause is released while A's lease still holds the device"
+    );
+    group.assert_cancelled_never_granted(claim);
+    assert_eq!(
+        group.claims(B),
+        (Some(ClaimKind::ClientLease), vec![]),
+        "A's lease still holds the device and nothing of B waits"
+    );
+
+    group.end_person_lease(person);
+    assert_eq!(
+        group.claims(B),
+        (None, vec![]),
+        "the device is free and nothing of B waits for it"
+    );
+    assert!(
+        group.reconnects_after(B, before).is_empty(),
+        "no preparation of B"
+    );
+    assert!(group.grants_after(B, before).is_empty(), "no lease of B");
+    group.assert_nothing_prepared_of(B, before);
+    assert_eq!(group.pause_of(B), held, "B's pause stands as it was");
+    group.close();
+}
+
+/// T9 (fix round 1, the review's test gap; RD3, read directly). As T7's start: B is deferred behind
+/// a person's lease of A. While its claim waits, B holds no pause and yet its routine gate is
+/// closed (D's stays open), and a dispatch of B could not go to its device. A's lease ended, B's
+/// deferred reconnect has the device and holds its first input open in the fake: the granted claim
+/// no longer holds B's gate, and no dispatch of B, nor of D, could go to the device while it runs.
+/// Once it passed and the device is idle, a dispatch of B could go. No dispatch is sent: this
+/// fixture has no policy catalog (module documentation), so the admission's own read of the device
+/// stands for one.
+#[test]
+fn resume_defer_t9_a_deferred_members_gate_and_device_stay_held_until_its_reconnect_ran() {
+    let group = Group::start_three(&[]);
+    group.hold(B);
+    let person = group.person_lease(A);
+    let before = group.head();
+    let resumed = group.process_request(&group.resume_request(B, false));
+    assert_deferred(&resumed, A_PERSON);
+
+    assert_eq!(group.pause_of(B), None, "B holds no pause");
+    assert_eq!(
+        group.routine_gate(B),
+        ClaimGate::RoutineHeld,
+        "B's deferred reconnect keeps its routine gate closed"
+    );
+    assert_eq!(
+        group.routine_gate(D),
+        ClaimGate::Open,
+        "another member's gate is its own"
+    );
+    assert!(
+        !group.dispatch_could_go(B),
+        "a dispatch of B finds its device held"
+    );
+
+    let (entered, opening) = mpsc::channel();
+    let (go, released) = mpsc::channel();
+    *group.states[B].open_hold.lock().expect("fake open hold") = Some((entered, released));
+    group.end_person_lease(person);
+    opening
+        .recv_timeout(GATE_WAIT)
+        .expect("B's deferred reconnect holds its first input open");
+    assert_eq!(
+        group.claims(B).0,
+        Some(ClaimKind::ResumeReconnect),
+        "B's deferred reconnect holds the device"
+    );
+    assert_eq!(
+        group.routine_gate(B),
+        ClaimGate::Open,
+        "the granted claim no longer holds B's gate"
+    );
+    assert!(
+        !group.dispatch_could_go(B),
+        "no dispatch of B while its reconnect runs"
+    );
+    assert!(
+        !group.dispatch_could_go(D),
+        "nor of another member of its device"
+    );
+
+    go.send(()).expect("B's open goes on");
+    wait_until("B's reconnect", || {
+        !group.reconnects_after(B, before).is_empty()
+    });
+    wait_until("the device is idle", || group.claims(B) == (None, vec![]));
+    let reconnects = group.reconnects_after(B, before);
+    let [(_, Some(_), true)] = reconnects.as_slice() else {
+        panic!("one reconnect of B, which passed: {reconnects:?}");
+    };
+    assert_eq!(group.routine_gate(B), ClaimGate::Open);
+    assert!(
+        group.dispatch_could_go(B),
+        "once the reconnect ran, a dispatch of B could go"
+    );
+    group.close();
+}
+
+/// T10 (fix round 1, the review's S4). A, B and D are one device; A and B are paused (`released`)
+/// and each has its startup claim waiting behind its pause. B's startup package scheduled again
+/// replaces B's claim alone (`enqueue_startup_claim`): B's first claim is cancelled once and never
+/// granted, A's is not cancelled. B's startup claims then cancelled as a stop or a failed
+/// preparation cancels them (`cancel_queued_startup_claims`): B's second claim is cancelled, A's is
+/// not, and A's waits alone.
+#[test]
+fn resume_defer_t10_a_members_startup_claims_are_cancelled_without_another_members() {
+    let group = Group::start_three(&[A, B]);
+    group.hold(A);
+    group.hold(B);
+    let a_claim = group.schedule_startup(A);
+    let b_first = group.schedule_startup(B);
+    assert_eq!(
+        group.claims(B),
+        (
+            None,
+            vec![ClaimKind::StartupPackage, ClaimKind::StartupPackage]
+        ),
+        "A's and B's startup claims wait behind their pauses"
+    );
+
+    let b_second = group.schedule_startup(B);
+    group.assert_cancelled_never_granted(b_first);
+    assert_eq!(
+        group.queue_cancellations(a_claim),
+        0,
+        "A's startup claim is not B's to replace"
+    );
+    assert_eq!(
+        group.claims(B),
+        (
+            None,
+            vec![ClaimKind::StartupPackage, ClaimKind::StartupPackage]
+        ),
+        "A's claim and B's new one wait"
+    );
+
+    group
+        .host
+        .cancel_queued_startup_claims_for_test(B)
+        .expect("cancel B's startup claims");
+    group.assert_cancelled_never_granted(b_second);
+    assert_eq!(
+        group.queue_cancellations(a_claim),
+        0,
+        "A's startup claim is not B's to cancel"
+    );
+    assert_eq!(
+        group.claims(A),
+        (None, vec![ClaimKind::StartupPackage]),
+        "A's startup claim still waits"
+    );
     group.close();
 }

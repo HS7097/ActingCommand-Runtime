@@ -2250,9 +2250,11 @@ impl HostShared {
     /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"): cancels the deferred reconnect
     /// `claim` of `instance_id`'s resume while it still waits in the device's queue (`scheduler.denied
     /// lease.queue_cancelled` under its request, its payload forgotten, so the member's routine gate
-    /// no longer reads it), when the resume's lift or the person's word failed. `false` when it was
-    /// granted meanwhile: its worker finds the resume's hold unmarked and releases the key without a
-    /// preparation (`run_deferred_resume_reconnect`).
+    /// no longer reads it), when the resume's lift or the person's word failed, and since fix round
+    /// 1 when an instance pause of the member comes ([`Self::cancel_deferred_resume_reconnects`]).
+    /// `false` when it was granted meanwhile: its worker finds the resume's hold unmarked, or the
+    /// member paused again, and releases the key without a preparation
+    /// (`run_deferred_resume_reconnect`).
     pub(super) fn cancel_deferred_resume_reconnect(
         &self,
         instance_id: InstanceId,
@@ -2265,6 +2267,43 @@ impl HostShared {
         self.cancel_host_claim(instance_id, claim, connection_id)
     }
 
+    /// RESUME-DEFER fix round 1 (`contracts/scheduling-pause.md`, "A member whose device another
+    /// member holds"): an instance pause of `instance_id`, of either mode, cancels every deferred
+    /// reconnect of the member's resumes that still waits in the device's queue, each as
+    /// [`Self::cancel_deferred_resume_reconnect`] cancels one (`scheduler.denied
+    /// lease.queue_cancelled` under the claim's request, its payload forgotten, so the member's
+    /// routine gate no longer reads it). Nothing is kept for later: the resume path takes its
+    /// reconnect claim on every resume of a `released` pause, with no mark of a reconnect owed, so
+    /// the member's next resume reconnects, or defers again, as any resume does. A claim granted
+    /// before its cancellation finds the member paused and prepares nothing
+    /// ([`Self::run_deferred_resume_reconnect`]). The payloads are read under the host claims' lock
+    /// alone and that lock is let go before each cancellation, which takes the device's queue-order
+    /// lock, then the scheduler's, the queued requests', the ledger's append and the host claims'
+    /// again, the order of every `cancel_host_claim`. Only a failure of the Runtime is returned.
+    pub(super) fn cancel_deferred_resume_reconnects(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        let claims = lock(
+            &self.host_claim_work,
+            HostLocation::ReadDeferredResumeReconnect,
+        )?
+        .iter()
+        .filter_map(|(claim, work)| match work {
+            HostClaimWork::DeferredResumeReconnect(pending)
+                if pending.instance_id == instance_id =>
+            {
+                Some(*claim)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+        for claim in claims {
+            self.cancel_deferred_resume_reconnect(instance_id, claim)?;
+        }
+        Ok(())
+    }
+
     /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"; the coordinator's rulings RD3,
     /// RD7): a granted claim of [`Self::queue_deferred_resume_reconnect`] on the device's worker.
     /// It first waits for the resume's hold (`resumed`), so it starts after the resume's lift and,
@@ -2272,7 +2311,12 @@ impl HostShared {
     /// resume let go unmarked (its lift or the person's word failed, and the claim was granted
     /// before its cancellation could take it from the queue) prepares nothing: the key is released
     /// at once, as the resume's own claim is released then, so no preparation runs on an instance
-    /// whose pause still holds. Otherwise it is the resume's reconnect on the claim's key
+    /// whose pause still holds. Fix round 1: nor does a claim granted while an instance pause of
+    /// the member holds it again (a person's or a tool's, either mode, any stage, asked after the
+    /// lift: its cancellation of this claim found it granted already), read in the pause table as
+    /// a held start's preparation reads it (`run_held_start_preparation`); the global pause is no
+    /// such pause, and the reconnect runs under it. Otherwise it is the resume's reconnect on the
+    /// claim's key
     /// (`prepare_on_operator_claim`, shown as the resume's reconnect): the emulator status read,
     /// the close of a session the member still holds, the opens, the self-check facts and the
     /// availability they gate, and the key's release, to the ladder a failed preparation admitted
@@ -2289,6 +2333,16 @@ impl HostShared {
     ) -> RuntimeHostResult<()> {
         let resumed = *lock(&pending.resumed, HostLocation::RunDeferredResumeReconnect)?;
         if !resumed {
+            return self.release_host_key(&key);
+        }
+        // Fix round 1: the member paused again since the resume's lift prepares nothing; its next
+        // resume reconnects it.
+        let paused_again = lock(
+            &self.scheduling_pause,
+            HostLocation::RunDeferredResumeReconnect,
+        )?
+        .holds_instance(&pending.instance_alias);
+        if paused_again {
             return self.release_host_key(&key);
         }
         let validated = key.request.validate().map_err(|_| {

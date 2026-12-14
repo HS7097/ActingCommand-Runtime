@@ -1515,8 +1515,12 @@ of a device group of several:
   reconnect waits in the device's queue on a claim of the Runtime's own, with the member's routine
   gate closed until it is granted, so it comes before the member's startup package and dispatch
   (`scheduling_resume_reconnect_deferred`, [scheduling-pause.md](scheduling-pause.md), "A member
-  whose device another member holds"). A fenced member, the member's own holder and a device held
-  for another member's unconfirmed close still refuse it `lease_queue_expired`.
+  whose device another member holds"). A fenced member and the member's own holder still refuse it
+  `lease_queue_expired`, and a device held for another member's unconfirmed close still refuses it
+  (`device_held_for_member_close`, or `lease_queue_expired` caused by it when the hold came while
+  the claim waited). A pause of the member asked meanwhile cancels the waiting reconnect claim
+  first, so the pause does not wait for the other member's holder, and the member's next resume
+  reconnects it.
 - **A player hold** holds the device, not dispatch ([player-hold.md](player-hold.md): "a hold holds
   the device"). A hold on one member holds the device for the whole group: while a person uses
   one member by hand, the whole device waits.

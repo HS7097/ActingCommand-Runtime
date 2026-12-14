@@ -6327,3 +6327,14 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_resume_defer::resume_defer_t6_a_resume_with_a_persons_word_ends_the_wait_and_defers_the_reconnect",
 ]
 incident = ["RESUME-DEFER"]
+
+# RESUME-DEFER fix round 1 (the independent review's M1, S1, S4 and its test gap; tests T7 to T10): an instance pause of either mode first cancels the member's deferred reconnect claims that still wait (scheduler.denied lease.queue_cancelled), before its hand-back reads the member's queued entries, so the pause is quiet as without the deferral; a deferred reconnect granted while an instance pause holds the member prepares nothing; the deferral's record and cause carry request_id, the resume's request; cancelling a member's startup claims (cancel_queued_startup_claims, enqueue_startup_claim) leaves the other members' on its device. On the production shape (A, B and D one device group, C alone); the holder is a person's lease of A, which leaves the device's admission guard free as a run of A does between two steps. T7: a quiet_or_lift hold of the deferred B is quiet and cancels the claim, A's lease untouched; B released while A holds is deferred again; released once the device is free, B reconnects at once under its own resume. T8: a stand pause of the deferred B reaches released at once; once A's lease ends nothing of B is opened or prepared. T9: while B's claim waits its routine gate is closed and a dispatch of B could not go; while its granted reconnect runs no dispatch of any member could go; afterwards one of B could (the admission's occupancy read directly: the fixture has no catalog to send one). T10: A's startup claim survives both ways of cancelling B's. No existing test changes its expectations
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_resume_defer::resume_defer_t7_a_tools_hold_of_a_deferred_member_is_quiet_and_its_release_reconnects",
+    "actingcommand-runtime-host::lib::tests::gate_resume_defer::resume_defer_t8_a_persons_pause_of_a_deferred_member_is_released_without_waiting",
+    "actingcommand-runtime-host::lib::tests::gate_resume_defer::resume_defer_t9_a_deferred_members_gate_and_device_stay_held_until_its_reconnect_ran",
+    "actingcommand-runtime-host::lib::tests::gate_resume_defer::resume_defer_t10_a_members_startup_claims_are_cancelled_without_another_members",
+]
+incident = ["RESUME-DEFER"]

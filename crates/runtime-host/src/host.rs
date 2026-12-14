@@ -5186,6 +5186,21 @@ impl RuntimeHost {
             .is_none())
     }
 
+    /// RESUME-DEFER fix round 1, test builds: the routine gate of the instance `instance_alias`
+    /// names, read now as its routine claims are judged by it (`routine_gate`).
+    #[cfg(test)]
+    pub(crate) fn routine_gate_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<ClaimGate> {
+        let shared = self.shared_ref(HostLocation::ReadRoutineGate)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.routine_gate(instance_id)
+    }
+
     /// Workflow #427-A, test builds and the `test-hooks` feature: requests the host's stop as
     /// its close does first, without closing it, so that a test orders a handed-off run's worker
     /// after the request.
@@ -6160,6 +6175,25 @@ impl RuntimeHost {
             .map_err(|failure| *failure.error)?;
         shared
             .schedule_startup_package(pending)
+            .map_err(|failure| *failure.error)
+    }
+
+    /// RESUME-DEFER fix round 1 (the review's S4), tests: cancels the queued startup claims of
+    /// `instance_alias` as a stop or a failed preparation does (`cancel_queued_startup_claims`).
+    #[cfg(test)]
+    pub(crate) fn cancel_queued_startup_claims_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(
+            crate::codes::test_spellings::TestLocation::ScheduleStartupPackageForTest,
+        )?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared
+            .cancel_queued_startup_claims(instance_id)
             .map_err(|failure| *failure.error)
     }
 

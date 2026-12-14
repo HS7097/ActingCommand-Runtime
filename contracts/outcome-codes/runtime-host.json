@@ -26087,14 +26087,15 @@
       "uncertain": false,
       "values": {
         "holder_kind": "required",
-        "timeout_ms": "required"
+        "timeout_ms": "required",
+        "request_id": "required"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.164",
-      "description": "RESUME-DEFER (contracts/scheduling-pause.md, \"Resume\"): the result: a resume (a person's or a tool's) of a member of a device group of several, its pause in stage released (or, with person_dealt_with, a member that waits for a person), whose reconnect claim was not granted within its wait (timeout_ms) while another member's lease held the device (holder_kind that lease's kind), lifted the pause, and with person_dealt_with ended the wait, without the reconnect; the operation: the resume. The reconnect is queued on a claim of the Runtime's own of the resume's kind (resume_reconnect), which keeps the member's routine gate closed until it is granted: it runs once the device is free, before the member's startup package and dispatch, under that claim's own request. The cause of the resume's success code and one device_state_observed record under the pause's links; the answer's self-check has both sides ok false, no values and no failure_code. A fenced member, a member alone on its device, a device the member holds itself and a device held for another member's unconfirmed close are still refused lease_queue_expired. Nothing failed.",
+      "description": "RESUME-DEFER (contracts/scheduling-pause.md, \"Resume\"): the result: a resume (a person's or a tool's) of a member of a device group of several, its pause in stage released (or, with person_dealt_with, a member that waits for a person), whose reconnect claim was not granted within its wait (timeout_ms) while another member's lease held the device (holder_kind that lease's kind), lifted the pause, and with person_dealt_with ended the wait, without the reconnect; the operation: the resume (request_id its request). The reconnect is queued on a claim of the Runtime's own of the resume's kind (resume_reconnect), which keeps the member's routine gate closed until it is granted: it runs once the device is free, before the member's startup package and dispatch, under that claim's own request. An instance pause of the member asked meanwhile cancels that claim (lease.queue_cancelled) and the member's next resume reconnects it. The cause of the resume's success code and one device_state_observed record under the pause's links; the resume's own records keep its claim wait's scheduler.denied lease.queue_expired. The answer's self-check has both sides ok false, no values and no failure_code. Still refused as before: a fenced member, a member alone on its device and a device the member holds itself (lease_queue_expired), and a device held for another member's unconfirmed close (device_held_for_member_close when that hold stands as the claim is asked, lease_queue_expired caused by it when it came while the claim waited). Nothing failed.",
       "common_causes": "Another application of the same device held it when the resume came: its scheduled run, its own resume's reconnect (a console resuming several applications of one device at once), or a tool's release of its holds one application after another.",
-      "handling": "None. The reconnect follows on its own once the device is free; a failed one is recorded as every reconnect's (instance_preparation_finished with its failure) and leaves the application unavailable until a self-check passes. A restart before it ran prepares every application anyway."
+      "handling": "None. The reconnect follows on its own once the device is free; a failed one is recorded as every reconnect's (instance_preparation_finished with its failure) and leaves the application unavailable until a self-check passes. A restart before it ran prepares every application anyway. While the reconnect waits, the application's status shows nothing of it (its lease and queue counts are the device's): this record, found by the resume's request_id, and the resume's answer say it."
     }
   },
   "locations": {
@@ -33467,7 +33468,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.164",
-      "description": "A Runtime host operation (RESUME-DEFER, contracts/scheduling-pause.md \"Resume\"): a member's resume whose reconnect claim another member's lease kept past its wait: the read of the device's lease right after that wait, the resume's hold that the deferred reconnect waits for until the lift is done, and the cancellation of the queued reconnect when the lift or the person's word fails."
+      "description": "A Runtime host operation (RESUME-DEFER, contracts/scheduling-pause.md \"Resume\"): a member's resume whose reconnect claim another member's lease kept past its wait: the read of the device's lease right after that wait, the resume's hold that the deferred reconnect waits for until the lift is done, and the cancellation of the queued reconnect when the lift or the person's word fails or an instance pause of the member comes."
     },
     "queue_deferred_resume_reconnect": {
       "owner": "runtime-host",
@@ -33483,7 +33484,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.164",
-      "description": "A Runtime host operation (RESUME-DEFER): such a resume's reconnect on its claim's key on the device's worker, once the resume's hold is let go: the preparation phase of an instance resume's reconnect, and the key's release (the release alone when the resume's lift or the person's word failed)."
+      "description": "A Runtime host operation (RESUME-DEFER): such a resume's reconnect on its claim's key on the device's worker, once the resume's hold is let go: the preparation phase of an instance resume's reconnect, and the key's release (the release alone when the resume's lift or the person's word failed, or when an instance pause of the member holds it again)."
     },
     "read_deferred_resume_reconnect": {
       "owner": "runtime-host",
@@ -33491,7 +33492,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.164",
-      "description": "A Runtime host operation (RESUME-DEFER): the routine gate's read of whether a deferred reconnect of the member's resume still waits for its claim's grant, while which the member's routine entries stay held."
+      "description": "A Runtime host operation (RESUME-DEFER): the routine gate's read of whether a deferred reconnect of the member's resume still waits for its claim's grant, while which the member's routine entries stay held, and an instance pause's read of the member's waiting deferred reconnects, which it cancels."
     }
   }
 }
