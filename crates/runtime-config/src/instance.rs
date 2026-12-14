@@ -62,7 +62,9 @@
 //! member: the instance's own display layout rule, no default (absent is none), settable, the
 //! three together or none (checked with the instance). Workflow #392 DA-V adds
 //! `execution.template_variants`, in the entry's `execution` member: the instance's template
-//! variants in order, no default (absent is none), settable, checked with the instance.
+//! variants in order, no default (absent is none), settable, checked with the instance. Workflow
+//! #522 S1 adds `display_layout.scale.factor_milli` and the word `factor` of
+//! `display_layout.scale.by`: a rule that gives its factor, checked with the instance.
 
 use crate::codes::ConfigValueProblem;
 use crate::display_layout;
@@ -359,6 +361,9 @@ pub(crate) static ROWS: &[KeyRow] = &[
     display_layout::INSTANCE_ROWS[0],
     display_layout::INSTANCE_ROWS[1],
     display_layout::INSTANCE_ROWS[2],
+    // Workflow #522 S1 (`actingd-config` revision 49): the factor of a rule by `factor`, per
+    // instance only, no default row, settable.
+    display_layout::INSTANCE_ROWS[3],
     // Workflow #392 DA-V (`actingd-config` revision 47): the instance's template variants, in
     // order; reported only for an entry that names them or an instruction that sets them (no
     // default row: absent is none), settable, so a configuration without them renders the rows it

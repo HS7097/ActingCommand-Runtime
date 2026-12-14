@@ -2690,7 +2690,7 @@ tests = [
 ]
 incident = ["#392 DA-2b-A"]
 
-# Workflow #392 DA-2b-A fix round 1 (0.12.123; contracts/display-adapter.md section 8, "Translations", the invariant): under a translation of an uncropped frame whose anchor area holds the base, every box of positive size inside a 12x6 base is placed inside the scale frame, a positional box with its own size and a search hint with at least its own, under room across (15x6 by height), room down (12x9 by width), an anchor area of the base's size moved by a left inset (14x6) and room moved by insets on both axes (16x8 by height on the safe area); under an anchor area narrower than the base (10x6 by height) the search hint (3, 0, 1, 1) collapses
+# Workflow #392 DA-2b-A fix round 1 (0.12.123; contracts/display-adapter.md section 8, "Translations", the invariant): under a translation of an uncropped frame whose anchor area holds the base, every box of positive size inside a 12x6 base is placed inside the scale frame, a positional box with its own size and a search hint with at least its own, under room across (15x6 by height), room down (12x9 by width), an anchor area of the base's size moved by a left inset (14x6) and room moved by insets on both axes (16x8 by height on the safe area); under an anchor area narrower than the base (10x6 by height) the search hint (3, 0, 1, 1) collapses (Workflow #522 S1: it is the envelope of its two landings, (2, 0, 2, 1))
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2698,18 +2698,18 @@ tests = [
 ]
 incident = ["#392 DA-2b-A"]
 
-# Workflow #392 DA-2b-A fix round 1 (0.12.123; the independent review of the slice; contracts/display-adapter.md section 8, "Translations"): under a declaration by height on the screen, a reading mark's frame goes to its recognition thread with its map, so a 60x30 plain text area at (1100, 500) is read at (1380, 500) of the 1560x720 scale frame and at (1101, 500) of the 1281x720 scale frame of 1334x750, and at its declared place on 1280x720, giving its value and no miss (1); a translation whose anchor area is smaller than the base along either axis, 1440x1080 and 1920x1200 by height, 2520x1080 by width and a 1280x720 frame with a top inset of 40 under anchors on the safe area, is refused display_map_unresolved translation_unsupported at display_map_build with the frame's and the base's sizes, and a run on the first two ends there with no recognition, no effect intent and no input (2); adapted by Workflow #392 DA-2b-B (0.12.123): a linear_steps run on 1560x720 and 1334x750 recognises its page, taps (430, 110) in base pixels and arrives, as on 1280x720 and 2560x1440 (3); a still_frames region across the first third line is cut where its centre's zone moves it, (560, 100, 20, 20) on 1560x720, and at its declared box on 1280x720 (4)
+# Workflow #392 DA-2b-A fix round 1 (0.12.123; the independent review of the slice; contracts/display-adapter.md section 8, "Translations"): under a declaration by height on the screen, a reading mark's frame goes to its recognition thread with its map, so a 60x30 plain text area at (1100, 500) is read at (1380, 500) of the 1560x720 scale frame and at (1101, 500) of the 1281x720 scale frame of 1334x750, and at its declared place on 1280x720, giving its value and no miss (1); a translation whose anchor area is smaller than the base along either axis, 1440x1080 and 1920x1200 by height, 2520x1080 by width and a 1280x720 frame with a top inset of 40 under anchors on the safe area, is refused display_map_unresolved translation_unsupported at display_map_build with the frame's and the base's sizes, and a run on the first two ends there with no recognition, no effect intent and no input (2; Workflow #522 S1, renamed, its retirement in ci/retired-gates.toml: the same four frames and 2400x1080 under an instance's rule by the factor 1735 pass the gate as translations onto their scale frames, 960x720, 1152x720, 1280x549, 1280x720 and 1383x622, each scene carrying the map); adapted by Workflow #392 DA-2b-B (0.12.123): a linear_steps run on 1560x720 and 1334x750 recognises its page, taps (430, 110) in base pixels and arrives, as on 1280x720 and 2560x1440 (3); a still_frames region across the first third line is cut where its centre's zone moves it, (560, 100, 20, 20) on 1560x720, and at its declared box on 1280x720 (4)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_reading_mark_on_a_translated_frame_reads_its_placed_region",
-    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_translation_whose_anchor_area_is_smaller_than_the_base_is_refused_at_the_gate",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::s1_a_translation_whose_anchor_area_is_smaller_than_the_base_passes_the_gate",
     "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_a_linear_step_on_a_translated_frame_taps_in_base_pixels",
     "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_still_frames_region_is_cut_where_its_centre_puts_it",
 ]
 incident = ["#392 DA-2b-A", "#392 DA-2b-B"]
 
-# Workflow #392 DA-2b-B (0.12.123; the coordinator's work order; the owner's ruling of 2026-12-03; contracts/display-adapter.md sections 8 and 10): the input side sends under a translation whose anchor area holds the base, 1560x720 and 1334x750 by height, and refuses one narrower than the base, 1440x1080 by height, translation_unsupported at display_input_map (1); a point drawn in a box moves with the zones the box moved with: on 1560x720 the tap (421, 310) drawn in (420, 300, 40, 40), its centre in the middle third, leaves at (561, 310), drawn in no box at (421, 310), and on 2340x1080 at (842, 465) inside the box's device box (840, 450, 60, 60), a swipe from the first third to the last at (152, 152) and (2222, 902) (2); a box found on the scale frame goes back to the one base box placed there, (760, 288), (1430, 288) and (400, 100) of 1560x720 from (620, 288), (1150, 288) and (400, 100), (620, 288) and (1151, 288) of 1334x750 from (620, 288) and (1150, 288), each mapped back onto itself, a point by its own zone, (784, 312) from (644, 312), and a box or a point between two zones' stretches is between_zones at display_input_map; under the identity each is itself (3)
+# Workflow #392 DA-2b-B (0.12.123; the coordinator's work order; the owner's ruling of 2026-12-03; contracts/display-adapter.md sections 8 and 10): the input side sends under a translation whose anchor area holds the base, 1560x720 and 1334x750 by height, and refuses one narrower than the base, 1440x1080 by height, translation_unsupported at display_input_map (1; Workflow #522 S1: it sends under that one too); a point drawn in a box moves with the zones the box moved with: on 1560x720 the tap (421, 310) drawn in (420, 300, 40, 40), its centre in the middle third, leaves at (561, 310), drawn in no box at (421, 310), and on 2340x1080 at (842, 465) inside the box's device box (840, 450, 60, 60), a swipe from the first third to the last at (152, 152) and (2222, 902) (2); a box found on the scale frame goes back to the one base box placed there, (760, 288), (1430, 288) and (400, 100) of 1560x720 from (620, 288), (1150, 288) and (400, 100), (620, 288) and (1151, 288) of 1334x750 from (620, 288) and (1150, 288), each mapped back onto itself, a point by its own zone, (784, 312) from (644, 312), and a box or a point between two zones' stretches is between_zones at display_input_map; under the identity each is itself (3)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2813,7 +2813,7 @@ tests = [
 ]
 incident = ["#392 DA-3"]
 
-# Workflow #392 DA-3 (work order point 2; contracts/display-adapter.md section 10): the input side admits the identity and a pure scale and refuses a translation and a cropped frame translation_unsupported and a turned frame orientation_mismatch, display_map_unresolved at display_input_map with the frame's and the base's sizes; adapted by Workflow #392 DA-2b-B (0.12.123): it admits the translation the capture side admits (2340x1080 by height, its anchor area 1560x720) and refuses one whose anchor area is narrower than the base (1440x1080 by height)
+# Workflow #392 DA-3 (work order point 2; contracts/display-adapter.md section 10): the input side admits the identity and a pure scale and refuses a translation and a cropped frame translation_unsupported and a turned frame orientation_mismatch, display_map_unresolved at display_input_map with the frame's and the base's sizes; adapted by Workflow #392 DA-2b-B (0.12.123): it admits the translation the capture side admits (2340x1080 by height, its anchor area 1560x720) and refuses one whose anchor area is narrower than the base (1440x1080 by height; Workflow #522 S1: admits it too)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -5642,3 +5642,27 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::scan::gate_redrag_far::kernel_path::redrag_far_t5_without_a_seed_the_drag_after_an_absorbed_one_presses_at_its_parts_centre",
 ]
 incident = ["REDRAG-FAR"]
+
+# Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 6 and 9, and its section 三之二; contracts/display-adapter.md sections 2.3, 3, 4, 8 and 10): the display adapter. A rule by factor takes its factor in thousandths reduced (1735: 347/200) and reads no scale area: on 2400x1080 for 1280x720 the scale frame is 1383x622, the rooms 103 across and -98 down, points of the three thirds at 100, 691, 1303 across and 100, 311, 602 down, the record naming factor, 347/200 and no scale area, the input side sending under it; a rule by factor with no factor is collapsed, 999 scale_below_base, 1500 on 1920x1080 the pure scale 3/2 (1). Under a room of at least 0 every search hint of a 12x6 base is placed corner by corner as before, under the identity, a pure scale, room across, room down, insets and a factor of 2 (2). Under a negative room a search hint is the envelope of its two landings: on 2400x1080 (100, 200, 40, 80) is (100, 151, 40, 129) and (100, 450, 40, 60) is (100, 352, 40, 109), and every box of a 12x6 base on 10x6 by height and 20x10 by a factor of 2 is the hand envelope, never smaller than itself, covering both landings (3). A search hint over the whole base is the whole 1383x622 scale frame (4). A positional box keeps its size and moves with its centre, cut at the frame: (0, 0, 40, 720) is (0, 0, 40, 622) (5). A found box goes back to the first base box, by start, middle, end: (600, 420, 20, 20) to the middle's (549, 469, 20, 20), and a tap drawn in it leaves at the device pixel of the found box (6). With the anchors on the safe area, insets 30 left and right: the anchor area (17, 0, 1349, 622), room 69 across, the end moved by 86, the record naming declared insets (7)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-display-adapter::lib::gate_522_s1::s1_a_factor_of_1735_on_2400x1080_gives_a_1383x622_scale_frame_with_rooms_103_and_minus_98",
+    "actingcommand-display-adapter::lib::gate_522_s1::s1_under_a_room_of_at_least_0_a_search_hint_is_placed_corner_by_corner",
+    "actingcommand-display-adapter::lib::gate_522_s1::s1_under_a_negative_room_a_search_hint_covers_both_of_its_landings",
+    "actingcommand-display-adapter::lib::gate_522_s1::s1_a_search_hint_over_the_whole_base_is_the_whole_scale_frame",
+    "actingcommand-display-adapter::lib::gate_522_s1::s1_a_positional_box_keeps_its_size_and_is_cut_at_the_frame",
+    "actingcommand-display-adapter::lib::gate_522_s1::s1_a_found_box_goes_back_to_a_base_box_whose_input_lands_where_it_was_found",
+    "actingcommand-display-adapter::lib::gate_522_s1::s1_a_factor_with_its_anchors_on_the_safe_area",
+]
+incident = ["#522 S1"]
+
+# Workflow #522 S1 (contracts/runtime-config.md, "An instance's display layout"; actingd-config revision 49; the coordinator's ruling of 12-14, item 2): instance.<id>.display_layout.scale.by factor with instance.<id>.display_layout.scale.factor_milli, 1000 to 8000. In the file it renders three explicit settable rows and reads as the factor with no scale area, 1000 and 8000 and anchors on the safe area too, its declaration carrying the factor; 999 and 8001 out_of_range and a text wrong_type at rendering; a rule of before reads as before (1). section_check for the first key missing or not allowed: factor without its factor, without anchor_area, with scale.area; height or width with a factor; height without scale.area; the factor alone (2). An instruction sets the three in one request, is refused without the factor or with scale.area (section_check) and for 8001 (out_of_range), and clears them (3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_522_s1::s1_a_rule_by_a_factor_reads_from_the_file_within_1000_to_8000",
+    "actingcommand-runtime-config::lib::gate_522_s1::s1_a_rule_by_a_factor_is_whole_and_names_no_scale_area",
+    "actingcommand-runtime-config::lib::gate_522_s1::s1_an_instruction_sets_and_clears_a_rule_by_a_factor_in_one_request",
+]
+incident = ["#522 S1"]

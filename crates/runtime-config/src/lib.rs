@@ -280,6 +280,10 @@ mod gate_392_da_v;
 #[cfg(test)]
 mod gate_392_rm1;
 
+// Workflow #522 S1: an instance's rule that gives its factor, `display_layout.scale.factor_milli`.
+#[cfg(test)]
+mod gate_522_s1;
+
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]
 mod gate_act2;

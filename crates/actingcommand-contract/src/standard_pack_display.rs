@@ -72,7 +72,17 @@ pub struct StandardPackDisplayLayout {
 #[serde(deny_unknown_fields)]
 pub struct DisplayLayoutScale {
     pub by: DisplayScaleBy,
+    /// The area `s` is measured on. Under `by` `factor` nothing is measured: the screen, which no
+    /// reader takes for the safe area.
     pub area: DisplayArea,
+    /// Workflow #522 S1 (`contracts/display-adapter.md` section 2.3): the factor in thousandths of
+    /// a rule by `factor`, which only an instance's own rule gives
+    /// (`instance.<id>.display_layout.scale.factor_milli`, 1000 to 8000) and a run carries in this
+    /// declaration; `None` under `height` and `width`. Never read from or written to a file: the
+    /// game root's `display-layout.json` has no such member (it is unknown there, `malformed`) and
+    /// its `by` `factor` is `display_layout_invalid`.
+    #[serde(skip)]
+    pub factor_milli: Option<u32>,
 }
 
 /// The nearest correction (model 392 §5.3): how far around a mapped search hint a translated map
@@ -88,6 +98,9 @@ pub struct DisplayLayoutCorrection {
 /// is unknown, missing or not of its type, empty for the whole document), `game` the game
 /// directory `game` (any valid game identifier when `None`, for a repository root;
 /// `game_mismatch`), and `correction.radius_px` within 0..=64 (`display_layout_invalid`).
+/// Workflow #522 S1: `scale.by` `factor`, a factor given and not measured, belongs to an
+/// instance's own rule, which knows its display's size; a game root that writes it is
+/// `display_layout_invalid` at `/scale/by`, and the file's shape does not change.
 pub fn parse_standard_pack_display_layout(
     bytes: &[u8],
     game: Option<&str>,
@@ -97,6 +110,13 @@ pub fn parse_standard_pack_display_layout(
         StandardPackRootIssue::new(file, StandardPackProblem::Malformed, misfit_pointer(bytes))
     })?;
     check_game(file, &layout.game, game)?;
+    if layout.scale.by == DisplayScaleBy::Factor {
+        return Err(StandardPackRootIssue::new(
+            file,
+            StandardPackProblem::DisplayLayoutInvalid,
+            "/scale/by",
+        ));
+    }
     if layout.correction.radius_px > MAX_DISPLAY_CORRECTION_RADIUS_PX {
         return Err(StandardPackRootIssue::new(
             file,
@@ -320,6 +340,7 @@ mod tests {
                 scale: DisplayLayoutScale {
                     by: DisplayScaleBy::Height,
                     area: DisplayArea::Screen,
+                    factor_milli: None,
                 },
                 anchor_area: DisplayArea::Screen,
                 correction: DisplayLayoutCorrection { radius_px: 16 },
@@ -335,6 +356,7 @@ mod tests {
                 DisplayLayoutScale {
                     by: DisplayScaleBy::Width,
                     area: DisplayArea::SafeArea,
+                    factor_milli: None,
                 },
                 DisplayArea::SafeArea,
                 64
@@ -477,5 +499,59 @@ mod tests {
             .expect("a game root");
         assert!(root.pages.is_none() && root.interrupts.is_none() && root.navigation.is_none());
         assert!(root.display_layout.is_some());
+    }
+
+    /// Workflow #522 S1: the file's shape does not change. `scale.by` `factor`, which only an
+    /// instance's own rule writes, is `display_layout_invalid` at `/scale/by`, by the parser and
+    /// by the root reader; a member `factor_milli` of `scale` is unknown there, `malformed` at
+    /// `/scale/factor_milli`, with `by` `height` and with `by` `factor` alike; a file of the
+    /// shape it had reads with no factor.
+    #[test]
+    fn s1_a_game_root_that_scales_by_a_factor_is_refused() {
+        use StandardPackProblem as Problem;
+        let mut with_factor = replaced("/scale/by", json!("factor"));
+        with_factor["scale"]["factor_milli"] = json!(1735);
+        let cases = [
+            (
+                "by factor",
+                replaced("/scale/by", json!("factor")),
+                issue(Problem::DisplayLayoutInvalid, "/scale/by"),
+            ),
+            (
+                "factor_milli by height",
+                added("/scale", "factor_milli", json!(1735)),
+                issue(Problem::Malformed, "/scale/factor_milli"),
+            ),
+            (
+                "factor_milli by factor",
+                with_factor,
+                issue(Problem::Malformed, "/scale/factor_milli"),
+            ),
+        ];
+        let bundle = bundle();
+        for (case, value, expected) in cases {
+            let bytes = serde_json::to_vec(&value).expect("case JSON");
+            assert_eq!(
+                parse_standard_pack_display_layout(&bytes, Some(GAME)),
+                Err(expected.clone()),
+                "{case}"
+            );
+            assert_eq!(
+                read_root(Some(&bundle), &value).map(|_| ()),
+                Err(expected),
+                "{case}: the root reader"
+            );
+        }
+        let read = parse_standard_pack_display_layout(
+            &serde_json::to_vec(&layout()).expect("layout JSON"),
+            Some(GAME),
+        )
+        .expect("a declaration of the shape it had");
+        assert_eq!(read.scale.factor_milli, None);
+        assert!(
+            !serde_json::to_string(&read)
+                .expect("the declaration encodes")
+                .contains("factor_milli")
+        );
     }
 }

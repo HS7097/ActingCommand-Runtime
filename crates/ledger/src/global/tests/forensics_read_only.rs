@@ -1734,7 +1734,7 @@ fn da3_fix2_a_scaled_run_read_on_a_page_without_its_geometry_record_pairs_its_in
                         base_width: 16,
                         base_height: 9,
                         scale_by: DisplayScaleBy::Width,
-                        scale_area: DisplayArea::Screen,
+                        scale_area: Some(DisplayArea::Screen),
                         anchor_area: DisplayArea::Screen,
                         insets_source: None,
                         declared: false,

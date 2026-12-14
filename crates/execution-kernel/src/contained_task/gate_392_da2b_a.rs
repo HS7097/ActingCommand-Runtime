@@ -28,9 +28,10 @@
 // recognition thread with its map, so the mark is read at its placed region (a 60x30 number at
 // (1100, 500), in the last third, which an OCR provider reads as 42 where the number's colour is
 // and as no text elsewhere); a translation whose anchor area is smaller than the base along either
-// axis is refused at the gate as before DA-2b-A, with no recognition and no input; a linear step's
-// click on a translated frame was refused before it was drawn (DA-2b-B: it is drawn in base
-// pixels); a still-frames region is cut where its centre's zone moves it.
+// axis was refused at the gate as before DA-2b-A, with no recognition and no input (Workflow #522
+// S1: it passes the gate onto its scale frame); a linear step's click on a translated frame was
+// refused before it was drawn (DA-2b-B: it is drawn in base pixels); a still-frames region is cut
+// where its centre's zone moves it.
 
 use super::observation_window::StillScreen;
 use super::readings::ReadingRelay;
@@ -877,24 +878,6 @@ fn number_frame((device, scale): ((u32, u32), (u32, u32))) -> Frame {
     .expect("a device frame")
 }
 
-/// Asserts that `error` is `display_map_unresolved` (`translation_unsupported`) at `stage` with
-/// the sizes of a `frame` frame and of the base.
-fn assert_translation_unsupported(error: &ContainedTaskError, stage: &str, frame: (u32, u32)) {
-    assert_eq!(error.code().as_str(), "display_map_unresolved", "{frame:?}");
-    let outcome = error.outcome();
-    let values = outcome.values();
-    for (key, expected) in [
-        ("display_problem", json!("translation_unsupported")),
-        ("stage", json!(stage)),
-        ("frame_width", json!(frame.0)),
-        ("frame_height", json!(frame.1)),
-        ("base_width", json!(BASE.0)),
-        ("base_height", json!(BASE.1)),
-    ] {
-        assert_eq!(values.get(key), Some(&expected), "{frame:?} {key}");
-    }
-}
-
 /// Fix round 1, the review's first finding: a reading's frame goes to its recognition thread with
 /// its map, so the thread reads the mark at its placed region. Under the declaration the home
 /// page's mark is read at (1380, 500, 60, 30) of the 1560x720 scale frame (moved by the room 280)
@@ -1023,24 +1006,33 @@ fn inset_geometry(width: u32, height: u32, top: u32) -> CaptureGeometryObservati
 }
 
 /// Fix round 1, the review's second finding: a translation whose anchor area is smaller than the
-/// base along either axis has a negative room there, where a box can collapse, so the gate refuses
-/// it as before DA-2b-A: `display_map_unresolved` (`translation_unsupported`) at
-/// `display_map_build` with the frame's and the base's sizes. Under the declaration by height a 4:3
-/// frame (1440x1080, its scale frame 960x720) and a 16:10 one (1920x1200, 1152x720); under one by
-/// width a frame wider than the base's ratio (2520x1080, 1280x549); and a 1280x720 frame whose top
-/// 40 rows lie outside the safe area under a declaration by width with the anchors on the safe area
-/// (the anchor area 1280x680, the scale frame the base's size). A run on the 4:3 and the 16:10
-/// frames ends there: no recognition, no effect intent and no input.
+/// base along either axis has a negative room there, and the gate refused it as before DA-2b-A.
+/// Workflow #522 S1 (the coordinator's ruling of 12-14, item 3; it replaces that refusal): the gate
+/// passes such an uncropped, upright frame, resampled once to its scale frame, whose scene carries
+/// the map. Under the declaration by height a 4:3 frame (1440x1080, its scale frame 960x720) and a
+/// 16:10 one (1920x1200, 1152x720); under one by width a frame wider than the base's ratio
+/// (2520x1080, 1280x549); a 1280x720 frame whose top 40 rows lie outside the safe area under a
+/// declaration by width with the anchors on the safe area (the anchor area 1280x680, the scale frame
+/// the base's size); and, under an instance's rule by the factor 1735 (347/200), 2400x1080, its
+/// scale frame 1383x622 (a room of -98 down).
 #[test]
-fn da2b_a_a_translation_whose_anchor_area_is_smaller_than_the_base_is_refused_at_the_gate() {
+fn s1_a_translation_whose_anchor_area_is_smaller_than_the_base_passes_the_gate() {
     let task = task(false);
     let mut inset = home_frame(1280, 720);
     inset.geometry = inset_geometry(1280, 720, 40);
-    for (frame, layout) in [
-        (home_frame(1440, 1080), declaration()),
-        (home_frame(1920, 1200), declaration()),
-        (home_frame(2520, 1080), declaration_by("width", "screen")),
-        (inset, declaration_by("width", "safe_area")),
+    let mut by_factor = declaration();
+    by_factor.scale.by = actingcommand_contract::DisplayScaleBy::Factor;
+    by_factor.scale.factor_milli = Some(1735);
+    for (frame, layout, scale_frame) in [
+        (home_frame(1440, 1080), declaration(), (960, 720)),
+        (home_frame(1920, 1200), declaration(), (1152, 720)),
+        (
+            home_frame(2520, 1080),
+            declaration_by("width", "screen"),
+            (1280, 549),
+        ),
+        (inset, declaration_by("width", "safe_area"), (1280, 720)),
+        (home_frame(2400, 1080), by_factor, (1383, 622)),
     ] {
         let size = (frame.width, frame.height);
         match task
@@ -1048,28 +1040,23 @@ fn da2b_a_a_translation_whose_anchor_area_is_smaller_than_the_base_is_refused_at
             .resolution
             .validate_frame(&frame, Some(&layout))
         {
-            Err(error) => assert_translation_unsupported(&error, "display_map_build", size),
-            Ok(scale) => panic!("{size:?} is refused, not mapped as {:?}", scale.map()),
+            Ok(scale) => {
+                assert_eq!(scale.map().kind(), DisplayMapKind::Translate, "{size:?}");
+                assert!(!scale.map().anchors_hold_the_base(), "{size:?}");
+                assert_eq!(
+                    scale.map().scale_frame_extent(),
+                    CaptureExtent::new(scale_frame.0, scale_frame.1).expect("an extent"),
+                    "{size:?}"
+                );
+                let scene = scale.scene().expect("the scale frame's scene");
+                assert_eq!((scene.width(), scene.height()), scale_frame, "{size:?}");
+                assert!(
+                    scene.layout().is_some(),
+                    "{size:?}: the scene carries the map"
+                );
+            }
+            Err(error) => panic!("{size:?} passes the gate, not refused as {error:?}"),
         }
-    }
-    for size in [(1440, 1080), (1920, 1200)] {
-        let mut runtime = ScriptedRuntime::new(vec![vec![ScriptedFrame::rgb(
-            size.0,
-            size.1,
-            &vec![HOME; (size.0 * size.1) as usize],
-        )]])
-        .with_display_layout(declaration());
-        let error = run_failure(task.run(&mut runtime));
-        assert_translation_unsupported(&error, "display_map_build", size);
-        assert!(runtime.inputs().is_empty(), "{size:?}: no input");
-        assert!(
-            !runtime.traces().iter().any(|trace| matches!(
-                trace,
-                ContainedTaskTrace::RecognitionCompleted { .. }
-                    | ContainedTaskTrace::EffectIntent { .. }
-            )),
-            "{size:?}: no recognition and no effect intent"
-        );
     }
 }
 

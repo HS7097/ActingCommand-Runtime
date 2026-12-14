@@ -117,7 +117,8 @@ pub fn instance_template_variants(
 /// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11; `contracts/runtime-config.md`,
 /// "An instance's display layout"): the display layout rule the Runtime instance whose registry id
 /// is `instance_id` declares in effect, as `facts`, a snapshot of the Runtime's facts, holds it: the
-/// rows of its three keys `instance.<instance id>.display_layout.*` in `config.parameters.instance`,
+/// rows of its keys `instance.<instance id>.display_layout.*` (Workflow #522 S1: four, the factor of
+/// a rule by `factor` among them) in `config.parameters.instance`,
 /// read by the configuration's own reading (`EffectiveConfig::display_layout_rule`, the one the
 /// Runtime settles the instance's rule with), as [`instance_template_allowance`] reads the
 /// allowance. None where the fact holds none of the three. Refused, never read as none: a
@@ -133,8 +134,11 @@ pub fn instance_display_rule(
     Option<actingcommand_runtime_config::InstanceDisplayRule>,
     actingcommand_contract::outcome::Outcome,
 > {
-    use actingcommand_runtime_config::display_layout::{ANCHOR_AREA, SCALE_AREA, SCALE_BY};
-    let keys = [SCALE_BY, SCALE_AREA, ANCHOR_AREA]
+    use actingcommand_runtime_config::display_layout::{
+        ANCHOR_AREA, SCALE_AREA, SCALE_BY, SCALE_FACTOR_MILLI,
+    };
+    // Workflow #522 S1: and the factor of a rule by `factor`, the fourth key.
+    let keys = [SCALE_BY, SCALE_AREA, ANCHOR_AREA, SCALE_FACTOR_MILLI]
         .map(|member| actingcommand_runtime_config::instance_key(instance_id, member));
     let parameters = instance_parameters(facts, &keys)?;
     actingcommand_runtime_config::EffectiveConfig::from_manifest(
