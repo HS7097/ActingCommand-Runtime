@@ -44,8 +44,8 @@ const PENDING: &str = "fact_refresh_pending";
 
 /// A host on `root` for the registered instance `registered`, its Runtime clock a manual one at
 /// `at`, the instance binding the recognition maintenance package the root holds (written at the
-/// root's first start).
-fn start(
+/// root's first start). PAUSE-LOUD's T6 (`gate_pause_loud`) starts it too.
+pub(super) fn start(
     root: &TempDir,
     registered: InstanceId,
     at: u64,
@@ -129,7 +129,7 @@ fn severe() -> PolicyExecutionInput {
 
 /// The reading selected and admitted at `at` on the root's first start, settled `RUN_MS` later as
 /// a severe failure, which pauses its pair as every severe failure does; the settlement's instant.
-fn fail_severely(host: &RuntimeHost, clock: &ManualRuntimeClock, at: u64) -> u64 {
+pub(super) fn fail_severely(host: &RuntimeHost, clock: &ManualRuntimeClock, at: u64) -> u64 {
     let evaluation = evaluate_at(host, clock, at, 31);
     let refresh = admit_reading(host, &evaluation, true);
     clock.advance(RUN_MS);

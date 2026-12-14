@@ -1230,7 +1230,8 @@ A pair paused by this code shows in `actingd suspended` under `suspended` (`fail
 code and its values, `artifact_id` among them, `pause_cause` `unrecorded_screen`, `previous`
 `null`, `effective_class` `severe`, `lifts_when` `content_hash_changes`), in `ac_diagnose` (its
 `suspended` rows and `failures_grouped` by the code), and in `ac_schedule` as a candidate row
-whose `why` is `policy_task_paused`.
+whose `why` is `policy_task_paused`. Since 0.12.163 it is also told once, in the daemon's log and
+a `runtime.failed` record of the instance, with the frame's `artifact_id` ("Telling a pause").
 
 ## Why a pair is paused (Workflow #469 H2)
 
@@ -1265,6 +1266,37 @@ streak's dispatch that names its failure, which can be on a start that loaded th
 start's journal holds the dispatches the pair's value record names, and once the pause was lifted,
 a run that a condition ended leaves the streak as it was ("Condition termination and owed reruns
 (Workflow #386 SR-2)", "Settlement") while the value record names that run, not the paused one.
+
+## Telling a pause (PAUSE-LOUD, since 0.12.163)
+
+A pair a settlement holds paused (`paused_task`, whatever its `pause_cause`; not a pair of the fact
+refresh, which no pause holds, and not the first interrupted settlement in a row, which the restart
+lifts, "Lifting (R19)") waits for a person, so it is told, as a remedy stop is
+([remedies.md](remedies.md), 5.5):
+
+- The pause is written once as a `policy.planning_signal_observed` of kind `goal_missed` whose
+  `signal_id` is `signal:task_pause:held:<hex>`, `<hex>` being the lowercase SHA-256 of the UTF-8
+  bytes `task \0 instance \0 decision_id` of the paused dispatch; its `instance_id` is the instance
+  alias, its `task_id` the task, its time the execution record's, and its outcome
+  `policy_task_pause_held` (warning) with `task_id`, `instance_id`, `decision_id`, `pause_cause`,
+  `failure_code` (left out for a spelling the catalog does not register) and the failure's
+  `artifact_id` when it names one. It is checked against the planning-signal projection before it
+  is written, so it is written once per paused dispatch, across restarts too. The live settlement
+  and a reconciliation's settlement (at a start or online) write it; a replay writes nothing.
+- Where that record is new the pause is also **told**: its outcome goes to the daemon's log and
+  into one `runtime.failed` record under the instance's links, asked at warning severity.
+- A start tells what it restores untold: for each pair its decision memory holds paused, it
+  computes the `signal_id` from the pair and the streak's dispatch, and where the projection has no
+  such record (a pause settled before 0.12.163, or one whose record a stop cut off) it writes and
+  tells it from the execution record the dispatch journal holds. A pause whose record is there is
+  not told again. Where the projection cannot be read, nothing is written or told and the read's
+  failure is a daemon line of a skipped step (a fatal one stops the start); where the journal
+  holds no execution record of the paused dispatch ("Why a pair is paused", last paragraph),
+  nothing of the pause is written or told and the start writes one info `runtime.failed`
+  `policy_task_pause_unread` (`task_id`, `instance_id`, `decision_id`) under the instance's links,
+  also in the daemon's log.
+- A lift is not told. The pair paused again after a lift is another dispatch, another `<hex>`,
+  written and told once more.
 
 ## Settlement of an accumulating failure
 

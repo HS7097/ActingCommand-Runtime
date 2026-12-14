@@ -2138,6 +2138,22 @@ actingcommand_contract::outcome_codes! {
         /// writes on its side is the kernel's code.
         ContainedTaskResourceReadingRecovered => "contained_task_resource_reading_recovered": info / none,
         // ---- MARK-LOUD: end
+        // ---- PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): begin
+        /// Warning (since 0.12.163). A settlement held its pair (task, instance) paused
+        /// (`paused_task`, whatever its `pause_cause`): written once per paused dispatch as a
+        /// `goal_missed` planning signal `signal:task_pause:held:<hex>` and, where that record is
+        /// new, told: the daemon's log and one `runtime.failed` record under the instance's links
+        /// (keys `task_id`, `instance_id` the alias, `decision_id` the paused dispatch,
+        /// `pause_cause`, `failure_code`, `artifact_id` when the failure carries one). A start
+        /// writes and tells the pause of a pair it restores paused whose record is missing.
+        PolicyTaskPauseHeld => "policy_task_pause_held": warning / none,
+        /// Info (since 0.12.163). A start restored a pair paused whose
+        /// `signal:task_pause:held:` record is missing, and its dispatch journal holds no execution
+        /// record of the paused dispatch to write it from: nothing is written of the pause and
+        /// nothing told; one `runtime.failed` record under the instance's links and a line of the
+        /// daemon's log say so (keys `task_id`, `instance_id` the alias, `decision_id`).
+        PolicyTaskPauseUnread => "policy_task_pause_unread": info / none,
+        // ---- PAUSE-LOUD: end
     }
 }
 

@@ -16,7 +16,8 @@ use actingcommand_contract::{
     PolicyControlStateRecord, PolicyDailyCount, PolicyDispatchClockRecord,
     PolicyExecutionEventData, PolicyExecutionOutcome, PolicyFailureClass, PolicyFailureDisposition,
     PolicyFailureRecord, PolicyFailureStreakRecord, PolicyJournalDispatchRecord,
-    PolicyRetryRoundRecord, RuntimeErrorCode, scheduled_failure_code_str,
+    PolicyPlanningSignalEventData, PolicyPlanningSignalKind, PolicyRetryRoundRecord,
+    RuntimeErrorCode, scheduled_failure_code_str,
 };
 use actingcommand_policy::{
     ActivityProfile, ActivityWindowOccurrence, CompiledCatalog, DispatchIntent, DispatchTerms,
@@ -82,6 +83,93 @@ pub(crate) fn pause_cause(failure: &PolicyFailureRecord) -> Option<PauseCause> {
         PauseCause::RetriesExhausted
     };
     Some(cause)
+}
+
+/// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the `signal_id` prefix of a
+/// pair's pause, `signal:task_pause:held:<hex>`.
+pub(crate) const PAUSE_HELD_SIGNAL_PREFIX: &str = "signal:task_pause:held:";
+
+/// PAUSE-LOUD: the `signal_id` of the pause of the pair (`task_id`, `instance_id`) by its dispatch
+/// `decision_id`: [`PAUSE_HELD_SIGNAL_PREFIX`] and the lowercase SHA-256 of the UTF-8 bytes
+/// `task \0 instance \0 decision_id`, as a remedy round's `<hex>` is
+/// (`contracts/remedies.md` section 5.5).
+pub(crate) fn pause_held_signal_id(task_id: &str, instance_id: &str, decision_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(task_id.as_bytes());
+    hasher.update([0_u8]);
+    hasher.update(instance_id.as_bytes());
+    hasher.update([0_u8]);
+    hasher.update(decision_id.as_bytes());
+    format!("{PAUSE_HELD_SIGNAL_PREFIX}{:x}", hasher.finalize())
+}
+
+/// PAUSE-LOUD: whether a failure of the pair's task `task_id` settled with `disposition`, its code
+/// `failure_code` `count` times in a row, holds the pair: a pause (`paused_task`) of a pair that
+/// is not the fact refresh's, which no pause holds, and that is not the first interrupted
+/// settlement in a row, which the restart that recorded it lifts ("Lifting (R19)"). The lift check
+/// is not read: a pause is held from its settlement until a lift lets its pair run.
+fn pause_holds(
+    task_id: &str,
+    disposition: PolicyFailureDisposition,
+    failure_code: &CodeStr,
+    count: u16,
+) -> bool {
+    disposition == PolicyFailureDisposition::PausedTask
+        && task_id != FACT_REFRESH_TASK_ID
+        && !interruption_lifted_by_restart(failure_code, count)
+}
+
+/// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the `goal_missed` planning
+/// signal that tells the pause the execution record `data` wrote, or `None` when the record holds
+/// no pair ([`pause_holds`]; a success, a stop, a condition end and a failure that did not pause
+/// its pair hold none). Its id is [`pause_held_signal_id`] of the record's pair and dispatch, its
+/// `instance_id` the alias and its `task_id` the task; its outcome is `policy_task_pause_held`
+/// with `task_id`, `instance_id`, `decision_id`, the `pause_cause` of the record
+/// ([`pause_cause`]), the failure's code as `failure_code` (a registered code; a relayed spelling
+/// the catalog does not register is left out) and the failure's `artifact_id` when it names one;
+/// it is observed at the record's own time. Read from the record alone, so the live settlement, a
+/// reconciliation and a start build the same signal from the same record.
+pub(crate) fn pause_held_signal(
+    data: &PolicyExecutionEventData,
+) -> Option<PolicyPlanningSignalEventData> {
+    let PolicyExecutionOutcome::Failed { failure } = &data.outcome else {
+        return None;
+    };
+    let failure_code = scheduled_failure_code_str(&failure.outcome);
+    if failure.condition.is_some()
+        || !pause_holds(
+            &data.task_id,
+            failure.disposition,
+            &failure_code,
+            failure.consecutive_same_error,
+        )
+    {
+        return None;
+    }
+    let mut outcome = Outcome::new(HostCode::PolicyTaskPauseHeld)
+        .task_id(data.task_id.as_str())
+        .instance_id(data.instance_id.as_str())
+        .decision_id(data.decision_id.as_str())
+        .pause_cause(pause_cause(failure)?);
+    if let Some(code) = failure_code.registered() {
+        outcome = outcome.failure_code(code);
+    }
+    if let Some(artifact_id) = failure
+        .outcome
+        .value("artifact_id")
+        .and_then(serde_json::Value::as_str)
+    {
+        outcome = outcome.artifact_id(artifact_id);
+    }
+    Some(PolicyPlanningSignalEventData {
+        signal_id: pause_held_signal_id(&data.task_id, &data.instance_id, &data.decision_id),
+        instance_id: data.instance_id.clone(),
+        task_id: Some(data.task_id.clone()),
+        kind: PolicyPlanningSignalKind::GoalMissed,
+        outcome,
+        observed_at_unix_ms: data.observed_at_unix_ms,
+        detection_budget: None,
+    })
 }
 
 /// Workflow #490 ENTRY-A (`contracts/policy-suspension.md`, "A failure at the entry"): whether the
@@ -857,6 +945,29 @@ impl PolicyControlState {
                 streak.pause_cause = pause_cause(failure);
             }
         }
+    }
+
+    /// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): each pair the decision
+    /// memory holds paused ([`pause_holds`] of its streak), as (task, instance, the decision id of
+    /// the dispatch whose settlement paused it), in key order. What a start tells when the pause's
+    /// record is missing.
+    pub(crate) fn held_pauses(&self) -> Vec<(String, String, String)> {
+        let mut held = Vec::new();
+        for ((task_id, instance_id), streak) in &self.failure_streaks {
+            if pause_holds(
+                task_id,
+                streak.disposition,
+                &streak.failure_code,
+                streak.count,
+            ) {
+                held.push((
+                    task_id.clone(),
+                    instance_id.clone(),
+                    streak.decision_id.clone(),
+                ));
+            }
+        }
+        held
     }
 
     #[cfg(test)]

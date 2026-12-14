@@ -6300,3 +6300,17 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_450_fl2::mark_loud_t4_a_list_that_warns_and_gives_no_reading_writes_one_warning",
 ]
 incident = ["MARK-LOUD"]
+
+# PAUSE-LOUD (the coordinator's rulings PL1 to PL7 and its tests T1 to T6; contracts/policy-suspension.md, "Telling a pause"): a pair a settlement holds paused (paused_task, any pause_cause; not the fact refresh's, not the first interrupted settlement in a row) is written once as a goal_missed planning signal signal:task_pause:held:<hex> (<hex> the SHA-256 of task, alias and decision_id), outcome policy_task_pause_held (warning: task_id, instance_id, decision_id, pause_cause, failure_code, artifact_id when the failure names one), checked against the planning-signal projection first, and told where that record is new: one Warning runtime.failed of the same outcome under the instance's links and the daemon's log. A start writes and tells a pause it restores whose record is missing and nothing of one whose record is there; a lift tells nothing. On gate_469_h2's budget fixture (fresh starts per run, a reporter as the daemon's log): T1, a screen the package never recorded (artifact_id named) pauses at once: one record with every value, one runtime.failed, one log line; T2, a recoverable failure twice under escalation_threshold 2: nothing at the retry, one told repeated_failure pause at the second; T3, the root's seeding and loading restarts after a told pause write and tell nothing and the pair is still paused; T4, a settlement on a thread that settles as a build before this slice (no record): the next start (seeding) writes and tells it once from the execution record (values, artifact_id and time as live), the loading start after it nothing; T6, a retry, a condition end, a stopped run and the first interrupted settlement write nothing, nor does the next start. T5 on gate_336_pkgs3's packages: a told severe pause, a lift by the main package changed in place (dispatched, nothing told), the new run's severe failure a second record told once more. T6's fact refresh on gate_490_fr1's chain fixture: its severe failure (paused_task recorded) writes nothing, nor does the next start. Existing tests that count planning signals or runtime.failed records in a scenario with a pause filter them by code or prefix, or count by run, and are unchanged; gate_336_pkgs3 and gate_490_fr1 gave a few fixture helpers pub(super) for T5 and T6
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_pause_loud::pause_loud_t1_an_unrecorded_screen_pause_is_recorded_and_told_once",
+    "actingcommand-runtime-host::lib::tests::gate_pause_loud::pause_loud_t2_a_repeated_failure_pause_is_told_with_its_cause",
+    "actingcommand-runtime-host::lib::tests::gate_pause_loud::pause_loud_t3_a_restart_tells_a_recorded_pause_no_more",
+    "actingcommand-runtime-host::lib::tests::gate_pause_loud::pause_loud_t4_a_pause_without_its_record_is_told_once_at_the_next_start",
+    "actingcommand-runtime-host::lib::tests::gate_pause_loud::pause_loud_t5_a_lift_is_not_told_and_a_pause_after_it_is_told_again",
+    "actingcommand-runtime-host::lib::tests::gate_pause_loud::pause_loud_t6_a_settlement_that_holds_no_pair_writes_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_pause_loud::pause_loud_t6_a_fact_refresh_pause_writes_nothing",
+]
+incident = ["PAUSE-LOUD"]

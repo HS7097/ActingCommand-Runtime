@@ -2282,6 +2282,9 @@ pub(crate) struct PolicyHost {
     /// Workflow #386 SR-2b-1: the `policy_rerun_exhausted` records of settled runs not recorded
     /// yet (`take_rerun_signals`). Memory only.
     rerun_signals: Vec<PolicyPlanningSignalEventData>,
+    /// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the pause signals of the
+    /// execution records committed since they were last taken (`take_pause_signals`). Memory only.
+    pause_signals: Vec<PolicyPlanningSignalEventData>,
     /// Workflow #386 SR-2b-2: the owed reruns' exhaustions, stage watches and recorded
     /// `policy_rerun_*` records. Memory only.
     reruns: rerun::RerunState,
@@ -2917,6 +2920,22 @@ fn recorded_break_ins(
     Ok(break_ins)
 }
 
+/// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): a pair the decision memory
+/// holds paused, as a start reads it to tell its pause ([`PolicyHost::held_pauses`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldPause {
+    pub(crate) task_id: String,
+    /// The instance's alias.
+    pub(crate) instance_id: String,
+    /// The dispatch whose settlement paused the pair.
+    pub(crate) decision_id: String,
+    /// The pause's `signal:task_pause:held:` id, from the three above.
+    pub(crate) signal_id: String,
+    /// The signal the execution record of the paused dispatch makes; `None` when the dispatch
+    /// journal holds no such record of the same pair.
+    pub(crate) signal: Option<PolicyPlanningSignalEventData>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct DetectionQuotaState {
     windows: BTreeMap<(String, String), DetectionQuotaUsage>,
@@ -2964,6 +2983,7 @@ impl PolicyHost {
             values_through: 0,
             pruned_pairs: BTreeSet::new(),
             rerun_signals: Vec::new(),
+            pause_signals: Vec::new(),
             reruns: rerun::RerunState::default(),
             no_progress: NoProgressMemory::default(),
             capped: CappedMemory::default(),
@@ -8082,7 +8102,52 @@ impl PolicyHost {
         )?;
         dispatch.execution = Some(data.clone());
         dispatch.settled_late = late;
+        // PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): a record that holds
+        // its pair queues its pause signal for the settlement's recorder; a late settlement
+        // changes nothing of the decision memory and holds nothing. A replay never passes here.
+        if !late && let Some(signal) = crate::policy_control::pause_held_signal(data) {
+            self.pause_signals.push(signal);
+        }
         Ok(())
+    }
+
+    /// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the pause signals queued
+    /// since the last call ([`Self::commit_execution`]), for their recorder (the start, the live
+    /// settlement and the policy evaluation), which tells each one it records anew.
+    pub(crate) fn take_pause_signals(&mut self) -> Vec<PolicyPlanningSignalEventData> {
+        std::mem::take(&mut self.pause_signals)
+    }
+
+    /// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): each pair the decision
+    /// memory holds paused ([`PolicyControlState::held_pauses`]), with its pause's `signal_id`
+    /// and the signal the execution record of its paused dispatch makes, when the dispatch
+    /// journal holds that record and it holds the same pair. What a start tells when the
+    /// planning-signal projection lacks the pause's record.
+    pub(crate) fn held_pauses(&self) -> Vec<HeldPause> {
+        self.control
+            .held_pauses()
+            .into_iter()
+            .map(|(task_id, instance_id, decision_id)| {
+                let signal_id = crate::policy_control::pause_held_signal_id(
+                    &task_id,
+                    &instance_id,
+                    &decision_id,
+                );
+                let signal = self
+                    .seen_dispatches
+                    .get(&decision_id)
+                    .and_then(|dispatch| dispatch.execution.as_ref())
+                    .and_then(crate::policy_control::pause_held_signal)
+                    .filter(|signal| signal.signal_id == signal_id);
+                HeldPause {
+                    task_id,
+                    instance_id,
+                    decision_id,
+                    signal_id,
+                    signal,
+                }
+            })
+            .collect()
     }
 
     pub(crate) fn planning_signal(
