@@ -663,13 +663,11 @@ impl ContainedTaskRuntime for ScriptedRuntime {
         runner: &str,
     ) -> Result<ExternalRunnerSupport, Self::Error> {
         self.external_runner_asks.push(runner.to_owned());
-        Ok(
-            if self.external_runners.iter().any(|known| *known == runner) {
-                ExternalRunnerSupport::Configured
-            } else {
-                ExternalRunnerSupport::Unknown
-            },
-        )
+        Ok(if self.external_runners.contains(&runner) {
+            ExternalRunnerSupport::Configured
+        } else {
+            ExternalRunnerSupport::Unknown
+        })
     }
 
     fn run_external(

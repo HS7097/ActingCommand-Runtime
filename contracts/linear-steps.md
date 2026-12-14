@@ -1802,6 +1802,11 @@ one does. Layer by layer, in this order:
 | the package declares no `store_update` (STORE-FG-1, since 0.12.29: a store update package is never a layer), is no `recognize_only` package and declares no stability termination, post-admission OCR, OCR fields, resource readings, resource adjustments (Workflow #384 D2-S3), designated scheduling operation, select step with `on_empty` (Workflow #308 SEL-L4b: its early end on its own page would leave the dependent package short of its entry page), ending page of a `linear_steps` task (Workflow #463 K2, since 0.12.61, "Endings": a run that ends on it ends short of its target page), stage `end_pages` (Workflow #411 B5: an end page ends the run short of its target pages too), a keyed `on_max_runs` or a keyed `on_guard_refused` (Workflow #411 B16 part 1, B22: a keyed end stops the run on the operation's page, short of its target pages); its game, server and resolution are those of the package that names it | `contained_task_prerequisite_incompatible`, detail `reason=<store_update\|recognize_only\|stability_termination\|post_admission_ocr\|resource_readings\|resource_adjustments\|select_on_empty\|linear_endings\|phase_end_pages\|max_runs_end\|guard_refused_end\|designated_operation\|game\|server\|resolution>` |
 | the maximum steps of the whole chain and the dependent package add up to at most 1000 | `contained_task_prerequisite_step_limit` |
 
+A package whose step plan holds an external step (Workflow #501 S3 fix round 1, "External steps")
+is refused where the table checks the other declarations, `contained_task_prerequisite_incompatible`,
+`reason=external_step`: a layer runs to its dependent package's entry and lends the instance to no
+runner on the way.
+
 Each refusal is denied (`package_invalid`) with detail `layer=<n> package_id=<id>` (plus
 `declared_package_id=<id>` for a mismatch and `reason=<reason>` for an incompatible package; the
 step limit's detail is `maximum_executed_steps=<n>`), writes no `task.*` record and has no task terminal, so it never starts the stuck-recovery ladder; a
@@ -1960,7 +1965,10 @@ entry" below), which takes the same registry package.
 dependent package when it declares nothing, or below the last declared prerequisite package when
 that is a `linear_steps` package that declares nothing. It is looked up by the game and server of
 that layer's control and passes the same checks as a declared layer (the table of "Prerequisite
-packages"); a refusal has the same code, with `source=return_home` at the end of its detail. The
+packages"); a refusal has the same code, with `source=return_home` at the end of its detail. A
+package with an external step (Workflow #501 S3 fix round 1) is so refused, `reason=external_step
+source=return_home`, configured or not, and as a request's own recovery package it is refused
+`contained_task_home_recovery_package_incompatible` (below). The
 return-home layer is not one of the three declared layers, so a chain has at most four; it falls
 back no further, and there is none without a `standard_packs.root`, without a root of the game,
 when its bundle names no return-home package for the server, or when that package is already in

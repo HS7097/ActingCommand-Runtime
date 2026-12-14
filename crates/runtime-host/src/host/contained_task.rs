@@ -2437,9 +2437,9 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
         self.inner.key_input_support(key)
     }
 
-    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): a layer's external step
-    /// runs on the run's instance, so the run's configuration answers for its runner and the run
-    /// runs it.
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): no layer holds an external
+    /// step (fix round 1: such a package is refused as a layer before it runs); were one to reach
+    /// here, it would run on the run's instance, the run's configuration answering for its runner.
     fn external_runner_support(
         &mut self,
         runner: &str,

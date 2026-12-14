@@ -4323,6 +4323,8 @@ impl PreparedContainedTask {
             && self.program.again.is_none()
             // Workflow #506 S4, fix round 1: nor one that presses a dialog's maximum.
             && !self.presses_maximum()
+            // Workflow #501 S3, fix round 1: nor one with an external step.
+            && !self.declares_external_steps()
             && self.control.stability_termination.is_none()
             && self.post_admission_ocr.is_none()
             && self.post_admission_fields.is_none()
@@ -4523,6 +4525,10 @@ impl PreparedContainedTask {
             // runs to its dependent package's entry and spends nothing; the refusal before the
             // run's first capture asks the run's own package only.
             Some(linear::PRESSES_MAXIMUM)
+        } else if self.declares_external_steps() {
+            // Workflow #501 S3, fix round 1 (`contracts/linear-steps.md`, "Prerequisite packages",
+            // "Return-home fallback"): nor does a layer lend the instance to an external runner.
+            Some(external_step::EXTERNAL_STEP)
         } else {
             self.scheduling_outcome_incompatibility()
         }
@@ -4537,6 +4543,14 @@ impl PreparedContainedTask {
                 .as_ref()
                 .is_some_and(linear::TaskPresses::asks_maximum)
         })
+    }
+
+    /// Workflow #501 S3, fix round 1: whether the task's step plan holds an external step.
+    fn declares_external_steps(&self) -> bool {
+        self.program
+            .operations
+            .iter()
+            .any(|operation| operation.external.is_some())
     }
 
     /// #433 RH-1 (board #433 A2, register §1.269): the one rule an entry layer's

@@ -28,6 +28,10 @@
 //! [`super::ContainedTaskRuntime::external_runner_support`]); one it does not refuses the run there
 //! with `external_runner_unknown`. A runtime without external runners (the offline simulation, a
 //! fixture) names none.
+//!
+//! Fix round 1: a package with an external step is no prerequisite, return-home or entry recovery
+//! package ([`EXTERNAL_STEP`]): a layer runs to its dependent package's entry, and lends the instance
+//! to no runner on the way.
 
 use super::{ContainedTaskError, TaskControl, TaskOperation};
 use crate::codes::ExecutionKernelCode;
@@ -37,6 +41,11 @@ use std::time::Duration;
 
 /// The operation member that declares an external step.
 pub(super) const EXTERNAL_MEMBER: &str = "external";
+
+/// Fix round 1 (the coordinator's ruling): the incompatibility word of a package whose step plan
+/// holds an external step, which is no prerequisite, return-home or entry recovery package
+/// (`contained_task_prerequisite_incompatible`, `reason=external_step`).
+pub(super) const EXTERNAL_STEP: &str = "external_step";
 
 /// The longest a runner's identifier is, in bytes (lowercase ASCII letters, digits and `_`).
 const MAX_RUNNER_BYTES: usize = 32;
@@ -182,7 +191,7 @@ impl TaskExternalEffect {
             .args
             .iter()
             .flatten()
-            .map(|written| read_argument(written, control).map_err(&refuse))
+            .map(|written| read_argument(written, control, &refuse))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(LinearExternal {
             runner: self.runner.clone(),
@@ -201,22 +210,27 @@ fn runner_valid(runner: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-/// One element of an external step's `args` (K2), or the `reason` of its refusal: one that holds
+/// One element of an external step's `args` (K2), or its refusal, which `refuse` builds from its
+/// `reason` (the step plan's own `contained_task_linear_invalid`, naming the step): one that holds
 /// `://` anywhere (`external_url`); one written `{...}` is a placeholder of the closed set, a
 /// `{var:<name>}` naming a variable `control` does not declare being `external_variable` and a
 /// `{pack_file:<path>}` `external_pack_file` (not built), any other `external_argument`; every other
 /// element is a literal, which holds no `{` or `}` (`external_argument`: a placeholder is the whole
 /// element, never a part of one).
-fn read_argument(written: &str, control: &TaskControl) -> Result<ExternalArgument, &'static str> {
+fn read_argument(
+    written: &str,
+    control: &TaskControl,
+    refuse: &dyn Fn(&'static str) -> ContainedTaskError,
+) -> Result<ExternalArgument, ContainedTaskError> {
     if written.contains(URL_MARK) {
-        return Err("external_url");
+        return Err(refuse("external_url"));
     }
     let Some(inner) = written
         .strip_prefix('{')
         .and_then(|rest| rest.strip_suffix('}'))
     else {
         if written.contains(['{', '}']) {
-            return Err("external_argument");
+            return Err(refuse("external_argument"));
         }
         return Ok(ExternalArgument::Literal(written.to_owned()));
     };
@@ -233,12 +247,12 @@ fn read_argument(written: &str, control: &TaskControl) -> Result<ExternalArgumen
                 {
                     Ok(ExternalArgument::Variable(name.to_owned()))
                 } else {
-                    Err("external_variable")
+                    Err(refuse("external_variable"))
                 }
             } else if inner.starts_with(PACK_FILE_PREFIX) {
-                Err("external_pack_file")
+                Err(refuse("external_pack_file"))
             } else {
-                Err("external_argument")
+                Err(refuse("external_argument"))
             }
         }
     }

@@ -12,7 +12,9 @@
 // own code, `contained_task_linear_external_unconfirmed`, where the destination does not come) and
 // another exit code fails the step naming the runner and the code; every end without such an exit
 // fails it with its own code and no effect completion. Admission holds K2 and K3, each refusal its
-// own `reason`; a page graph refuses the step; a package with one needs `package` 47.
+// own `reason`; a page graph refuses the step; a package with one needs `package` 47. Fix round 1
+// (the coordinator's ruling): a package with one is no prerequisite, return-home or entry recovery
+// package (`contained_task_prerequisite_incompatible`, `reason=external_step`).
 //
 // Every expected value comes from those lines and the package values below, never from the code.
 // The packages are synthetic `neutral` packages admitted by the kernel's whole admission
@@ -26,7 +28,7 @@
 use super::tests::admission_deadline;
 use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
 use super::*;
-use actingcommand_contract::package_edge_holds;
+use actingcommand_contract::{MaintenanceUse, package_edge_holds};
 use actingcommand_device::CaptureBackendName;
 use serde_json::{Value, json};
 use std::io::{Cursor, Write};
@@ -43,6 +45,9 @@ const SPAWN_FAILED: &str = ExecutionKernelCode::ExternalRunSpawnFailed.as_str();
 const HANDSHAKE_FAILED: &str = ExecutionKernelCode::ExternalRunHandshakeFailed.as_str();
 const TIMED_OUT: &str = ExecutionKernelCode::ExternalRunTimedOut.as_str();
 const EXIT_NONZERO: &str = ExecutionKernelCode::ExternalRunExitNonzero.as_str();
+const PREREQUISITE_INCOMPATIBLE: &str = SharedCode::ContainedTaskPrerequisiteIncompatible.as_str();
+const ENTRY_RECOVERY_INCOMPATIBLE: &str =
+    SharedCode::ContainedTaskHomeRecoveryPackageIncompatible.as_str();
 
 const STEP_MS: u64 = 5_000;
 const ARRIVAL_MS: u64 = 1_000;
@@ -51,6 +56,9 @@ const TASK_MS: u64 = 120_000;
 const MAX_MS: u64 = 30_000;
 // The runner the package names and the device's configuration names.
 const RUNNER: &str = "stage_runner";
+// The base path's package id, and the id of a dependent package it would run before as a layer.
+const LAYER: &str = "neutral.linear.external";
+const DEPENDENT: &str = "neutral.linear.dependent";
 // The package's one variable, which an argument names.
 const VARIABLE: &str = "stage";
 // The detector pages.
@@ -91,7 +99,7 @@ fn path_screens() -> Vec<Vec<ScriptedFrame>> {
 fn control(max_steps: usize) -> Value {
     json!({
         "schema_version": "Lab-1y.control.v2",
-        "package_id": "neutral.linear.external",
+        "package_id": LAYER,
         "execution_mode": "linear_steps",
         "game": "neutral",
         "server": "test",
@@ -860,4 +868,148 @@ fn s3_a_package_with_an_external_step_needs_revision_47_and_an_earlier_range_ref
     assert!(package_edge_holds(earlier, without_external));
     admitted("an external step", &path_task(external_step()));
     admitted("no external step", &path_task(tap("run", "list", "done")));
+}
+
+// The base path with a tap `run` from the list to done in place of the external step, under the
+// base path's package id.
+fn tapped_layer() -> PreparedContainedTask {
+    admitted("no external step", &path_task(tap("run", "list", "done")))
+}
+
+// The dependent package: the base path with a tap `run`, under its own id, declaring
+// `prerequisite` as its prerequisite package where one is given.
+fn dependent(prerequisite: Option<&str>) -> PreparedContainedTask {
+    let mut control = control(3);
+    control["package_id"] = json!(DEPENDENT);
+    if let Some(prerequisite) = prerequisite {
+        control["prerequisite_package_id"] = json!(prerequisite);
+    }
+    load_with(&control, &path_task(tap("run", "list", "done")))
+        .unwrap_or_else(|error| panic!("the dependent package: refused: {error}"))
+}
+
+// The kernel's shared prerequisite-chain predicate on the first layer of `dependent`'s chain (the
+// return-home package `return_home` where it declares none), admitting `layer` there: the link as
+// `(package id, from the return-home configuration)`, and the layer's admission.
+fn first_layer_admission(
+    dependent: &PreparedContainedTask,
+    return_home: Option<&str>,
+    layer: &PreparedContainedTask,
+) -> ((String, bool), Result<(), ContainedTaskError>) {
+    let mut chain = crate::PrerequisiteChain::new(dependent.package_descriptor());
+    let link = chain.next(return_home).expect("the chain's first layer");
+    chain
+        .begin(&link, true)
+        .unwrap_or_else(|error| panic!("the first layer's begin: {error}"));
+    let admission = chain.admit(&link, layer.package_descriptor());
+    ((link.package_id, link.return_home), admission)
+}
+
+// Fix round 1 (the coordinator's ruling; contracts/linear-steps.md, "Prerequisite packages"): a
+// package with an external step is no prerequisite package (`external_step`). A dependent package
+// that declares it as its prerequisite package has the layer refused at its admission in the chain,
+// `contained_task_prerequisite_incompatible`, detail `layer=1 package_id=neutral.linear.external
+// reason=external_step`; run as a prerequisite package it is refused with the same code before any
+// capture, the runtime never asked about its runner nor to run anything. The same path with a tap
+// in place of the step is a prerequisite package, admitted by the same chain.
+#[test]
+fn s3_fix1_a_package_with_an_external_step_is_no_prerequisite_package() {
+    let layer = admitted("an external step", &path_task(external_step()));
+    assert_eq!(layer.prerequisite_incompatibility(), Some("external_step"));
+    assert!(!layer.is_prerequisite_compatible());
+
+    let declares = dependent(Some(LAYER));
+    let (link, admission) = first_layer_admission(&declares, None, &layer);
+    assert_eq!(link, (LAYER.to_owned(), false));
+    let error = admission.expect_err("a prerequisite package with an external step: admitted");
+    assert_eq!(error.code().as_str(), PREREQUISITE_INCOMPATIBLE, "{error}");
+    assert_eq!(
+        error.detail(),
+        Some("layer=1 package_id=neutral.linear.external reason=external_step"),
+        "{error}"
+    );
+
+    let mut runtime = device(vec![ExternalStepAnswer::Exited { exit_code: 0 }]);
+    let error = failed("as a prerequisite", layer.run_as_prerequisite(&mut runtime));
+    assert_eq!(error.code().as_str(), PREREQUISITE_INCOMPATIBLE, "{error}");
+    assert_eq!(runtime.captures(), 0);
+    assert!(runtime.external_runner_asks().is_empty());
+    assert!(runtime.external_requests().is_empty());
+    assert!(runtime.inputs().is_empty(), "{:?}", runtime.inputs());
+
+    let tapped = tapped_layer();
+    assert_eq!(tapped.prerequisite_incompatibility(), None);
+    assert!(tapped.is_prerequisite_compatible());
+    let (link, admission) = first_layer_admission(&declares, None, &tapped);
+    assert_eq!(link, (LAYER.to_owned(), false));
+    admission.unwrap_or_else(|error| panic!("a prerequisite package with a tap: refused: {error}"));
+}
+
+// Fix round 1 (contracts/linear-steps.md, "Return-home fallback"): nor is it a return-home package,
+// configured or not, nor a request's entry recovery package (`external_step`). A dependent package
+// that declares no prerequisite package falls back to it as its return-home layer, refused at its
+// admission in the chain, `contained_task_prerequisite_incompatible`, detail `layer=1
+// package_id=neutral.linear.external reason=external_step source=return_home`; its return-home use
+// answers `external_step`; run as an entry recovery package it is refused
+// `contained_task_home_recovery_package_incompatible` before any capture, the runtime never asked
+// about its runner nor to run anything. The same path with a tap in place of the step is each.
+#[test]
+fn s3_fix1_a_package_with_an_external_step_is_no_return_home_package() {
+    let layer = admitted("an external step", &path_task(external_step()));
+    let descriptor = layer.package_descriptor();
+    for configured_return_home in [false, true] {
+        assert_eq!(
+            descriptor.prerequisite_incompatibility_with(
+                "neutral",
+                "test",
+                (1, 1),
+                configured_return_home
+            ),
+            Some("external_step"),
+            "configured return home {configured_return_home}"
+        );
+    }
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::ReturnHome),
+        Some("external_step")
+    );
+    assert!(!layer.is_entry_recovery_compatible());
+
+    let falls_back = dependent(None);
+    let (link, admission) = first_layer_admission(&falls_back, Some(LAYER), &layer);
+    assert_eq!(link, (LAYER.to_owned(), true));
+    let error = admission.expect_err("a return-home package with an external step: admitted");
+    assert_eq!(error.code().as_str(), PREREQUISITE_INCOMPATIBLE, "{error}");
+    assert_eq!(
+        error.detail(),
+        Some("layer=1 package_id=neutral.linear.external reason=external_step source=return_home"),
+        "{error}"
+    );
+
+    let mut runtime = device(vec![ExternalStepAnswer::Exited { exit_code: 0 }]);
+    let error = failed(
+        "as an entry recovery package",
+        layer.run_entry_recovery(&mut runtime),
+    );
+    assert_eq!(
+        error.code().as_str(),
+        ENTRY_RECOVERY_INCOMPATIBLE,
+        "{error}"
+    );
+    assert_eq!(runtime.captures(), 0);
+    assert!(runtime.external_runner_asks().is_empty());
+    assert!(runtime.external_requests().is_empty());
+    assert!(runtime.inputs().is_empty(), "{:?}", runtime.inputs());
+
+    let tapped = tapped_layer();
+    assert_eq!(
+        tapped
+            .package_descriptor()
+            .use_incompatibility(MaintenanceUse::ReturnHome),
+        None
+    );
+    assert!(tapped.is_entry_recovery_compatible());
+    let (link, admission) = first_layer_admission(&falls_back, Some(LAYER), &tapped);
+    assert_eq!(link, (LAYER.to_owned(), true));
+    admission.unwrap_or_else(|error| panic!("a return-home package with a tap: refused: {error}"));
 }
